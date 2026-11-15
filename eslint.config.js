@@ -13,7 +13,7 @@ const pluginPrettierRecommended = require('eslint-plugin-prettier/recommended');
 module.exports = [
   {
     name: 'Global Ignores',
-    ignores: ['dist', 'node_modules', 'coverage', 'build', 'eslint.config.js'],
+    ignores: ['dist', 'node_modules', 'coverage', 'build', 'eslint.config.js', 'gui'],
   },
   js.configs.recommended,
   ...tseslint.configs.strict,

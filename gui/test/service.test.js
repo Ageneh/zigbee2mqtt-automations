@@ -1,0 +1,324 @@
+import assert from 'node:assert/strict';
+import { createServer as createNetServer } from 'node:net';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Aedes } from 'aedes';
+import mqtt from 'mqtt';
+import { createApp } from '../server/app.js';
+import { AutomationsBridge } from '../server/bridge.js';
+import { normalizeBasePath, stripPrefix } from '../server/config.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(here, '..', 'dist');
+const BASE_TOPIC = 'zigbee2mqtt';
+
+/**
+ * Start an in-process broker and return its URL and a stop function.
+ *
+ * @returns {Promise<{url: string, stop: () => Promise<void>}>} broker handle
+ */
+async function startBroker() {
+  const broker = await Aedes.createBroker();
+  const server = createNetServer(broker.handle);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    url: `mqtt://127.0.0.1:${port}`,
+    stop: () =>
+      new Promise((resolve) => {
+        server.close(() => {
+          const closed = broker.close();
+          if (closed && typeof closed.then === 'function') closed.then(resolve);
+          else resolve();
+        });
+      }),
+  };
+}
+
+/**
+ * The smallest thing that behaves like the extension on the wire: it answers every op and can be
+ * told to answer with an error instead.
+ *
+ * @param {string} url broker URL
+ * @returns {Promise<{client: import('mqtt').MqttClient, requests: Array<{op: string, payload: any}>, fail: Set<string>, publish: (topic: string, body: unknown) => void, stop: () => Promise<void>}>} stub
+ */
+async function startStub(url) {
+  const client = mqtt.connect(url, { reconnectPeriod: 0 });
+  const requests = [];
+  const fail = new Set();
+  await new Promise((resolve, reject) => {
+    client.once('connect', resolve);
+    client.once('error', reject);
+  });
+  await new Promise((resolve) => client.subscribe(`${BASE_TOPIC}/automations/request/+`, resolve));
+  client.on('message', (topic, payload) => {
+    const op = topic.slice(`${BASE_TOPIC}/automations/request/`.length);
+    const body = JSON.parse(payload.toString('utf8'));
+    requests.push({ op, payload: body });
+    const transaction = body.transaction;
+    if (fail.has(op)) {
+      client.publish(
+        `${BASE_TOPIC}/automations/response/${op}`,
+        JSON.stringify({ status: 'error', error: `stub refused ${op}`, data: { reason: 'refused' }, transaction }),
+      );
+      return;
+    }
+    client.publish(`${BASE_TOPIC}/automations/response/${op}`, JSON.stringify({ status: 'ok', data: { op, echo: body }, transaction }));
+  });
+  return {
+    client,
+    requests,
+    fail,
+    publish: (topic, body) => client.publish(`${BASE_TOPIC}/automations/${topic}`, JSON.stringify(body), { retain: true }),
+    stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
+  };
+}
+
+describe('service', () => {
+  let broker;
+  let stub;
+  let bridge;
+  let server;
+  let origin;
+
+  before(async () => {
+    broker = await startBroker();
+    stub = await startStub(broker.url);
+    bridge = new AutomationsBridge({
+      mqtt: { url: broker.url, baseTopic: BASE_TOPIC },
+      requestTimeoutMs: 1500,
+    }).start();
+    await new Promise((resolve) => bridge.once('connection', resolve));
+    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${server.address().port}`;
+    stub.publish('state', { version: 1, loaded_at: '2026-11-15T00:00:00Z', automations: [{ name: 'Motion on', active: true, kind: 'event' }], scenes: ['Evening'] });
+    await new Promise((resolve) => bridge.once('state', resolve));
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await bridge.stop();
+    await stub.stop();
+    await broker.stop();
+  });
+
+  it('reports health', async () => {
+    const response = await fetch(`${origin}/api/health`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.mqtt.connected, true);
+    assert.equal(body.state_loaded, true);
+  });
+
+  it('serves the retained state and the automation list from it', async () => {
+    const state = await (await fetch(`${origin}/api/state`)).json();
+    assert.equal(state.automations[0].name, 'Motion on');
+    const list = await (await fetch(`${origin}/api/automations`)).json();
+    assert.deepEqual(list, [{ name: 'Motion on', active: true, kind: 'event' }]);
+  });
+
+  it('forwards read', async () => {
+    const response = await fetch(`${origin}/api/automations/Motion%20on`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.op, 'read');
+    assert.equal(body.echo.name, 'Motion on');
+    assert.match(body.echo.transaction, /^gui-/);
+  });
+
+  it('forwards save with the definition and the expected hash', async () => {
+    const response = await fetch(`${origin}/api/automations`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Night', definition: { trigger: [{ entity: 'Door' }], action: [{ entity: 'Lamp' }] }, expected_hash: 'abc' }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.op, 'save');
+    assert.equal(body.echo.name, 'Night');
+    assert.equal(body.echo.expected_hash, 'abc');
+    assert.deepEqual(body.echo.definition, { trigger: [{ entity: 'Door' }], action: [{ entity: 'Lamp' }] });
+  });
+
+  it('forwards validate', async () => {
+    const response = await fetch(`${origin}/api/automations/validate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ definition: { trigger: [], action: [] } }),
+    });
+    const body = await response.json();
+    assert.equal(body.op, 'validate');
+  });
+
+  it('forwards remove', async () => {
+    const response = await fetch(`${origin}/api/automations/Night`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expected_hash: 'abc' }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.op, 'remove');
+    assert.equal(body.echo.expected_hash, 'abc');
+  });
+
+  for (const action of ['enable', 'disable']) {
+    it(`forwards ${action}`, async () => {
+      const response = await fetch(`${origin}/api/automations/Motion%20on/${action}`, { method: 'POST' });
+      const body = await response.json();
+      assert.equal(body.op, action);
+      assert.equal(body.echo.name, 'Motion on');
+    });
+  }
+
+  it('forwards test with entity state overrides', async () => {
+    const response = await fetch(`${origin}/api/automations/Motion%20on/test`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ entity_state: { Lamp: { state: 'ON' } } }),
+    });
+    const body = await response.json();
+    assert.equal(body.op, 'test');
+    assert.deepEqual(body.echo.entity_state, { Lamp: { state: 'ON' } });
+  });
+
+  it('forwards run with the honour_conditions flag', async () => {
+    const response = await fetch(`${origin}/api/automations/Motion%20on/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ honour_conditions: true }),
+    });
+    const body = await response.json();
+    assert.equal(body.op, 'run');
+    assert.equal(body.echo.honour_conditions, true);
+  });
+
+  it('forwards history with its query', async () => {
+    const response = await fetch(`${origin}/api/history?name=Motion%20on&limit=5`);
+    const body = await response.json();
+    assert.equal(body.op, 'history');
+    assert.equal(body.echo.name, 'Motion on');
+    assert.equal(body.echo.limit, 5);
+  });
+
+  it('forwards every scene op', async () => {
+    assert.equal((await (await fetch(`${origin}/api/scenes`)).json()).op, 'scenes');
+
+    const saved = await (
+      await fetch(`${origin}/api/scenes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Morning', entries: [{ entity: 'Lamp', payload: 'turn_on' }] }),
+      })
+    ).json();
+    assert.equal(saved.op, 'scene_save');
+    assert.deepEqual(saved.echo.entries, [{ entity: 'Lamp', payload: 'turn_on' }]);
+
+    const run = await (await fetch(`${origin}/api/scenes/Morning/run`, { method: 'POST' })).json();
+    assert.equal(run.op, 'scene_run');
+
+    const removed = await (await fetch(`${origin}/api/scenes/Morning`, { method: 'DELETE' })).json();
+    assert.equal(removed.op, 'scene_remove');
+  });
+
+  it('forwards reload', async () => {
+    const response = await fetch(`${origin}/api/reload`, { method: 'POST' });
+    assert.equal((await response.json()).op, 'reload');
+  });
+
+  it('turns an extension error response into a 502 with its details', async () => {
+    stub.fail.add('read');
+    try {
+      const response = await fetch(`${origin}/api/automations/Anything`);
+      assert.equal(response.status, 502);
+      const body = await response.json();
+      assert.equal(body.error, 'stub refused read');
+      assert.deepEqual(body.details, { reason: 'refused' });
+    } finally {
+      stub.fail.delete('read');
+    }
+  });
+
+  it('answers 504 when the extension does not reply', async () => {
+    const silent = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: 'nobody-home' }, requestTimeoutMs: 150 }).start();
+    await new Promise((resolve) => silent.once('connection', resolve));
+    await assert.rejects(() => silent.request('list', {}), /no response to list/);
+    await silent.stop();
+  });
+
+  it('rejects an unknown endpoint and a bad body', async () => {
+    assert.equal((await fetch(`${origin}/api/nope`)).status, 404);
+    const bad = await fetch(`${origin}/api/automations`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not json' });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /not valid JSON/);
+  });
+
+  it('streams state and events over server-sent events', async () => {
+    const controller = new AbortController();
+    const response = await fetch(`${origin}/api/events`, { signal: controller.signal });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const readUntil = async (needle) => {
+      const deadline = Date.now() + 3000;
+      while (!buffer.includes(needle) && Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+      }
+      return buffer.includes(needle);
+    };
+    assert.equal(await readUntil('event: state'), true);
+    stub.publish('event', { at: '2026-11-15T00:00:01Z', name: 'Motion on', type: 'ran', actions: [] });
+    assert.equal(await readUntil('event: event'), true);
+    assert.match(buffer, /"type":"ran"/);
+    controller.abort();
+  });
+
+  it('serves the built frontend with relative assets and a strict content security policy', async () => {
+    const response = await fetch(`${origin}/`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-security-policy'), /default-src 'self'/);
+    const html = await response.text();
+    assert.match(html, /src="\.\/assets\//);
+    assert.equal(/src="https?:/.test(html), false);
+    assert.equal(/href="https?:/.test(html), false);
+
+    const assetPath = html.match(/src="\.\/(assets\/[^"]+)"/)[1];
+    const asset = await fetch(`${origin}/${assetPath}`);
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get('content-type'), /javascript/);
+  });
+
+  it('serves the app shell for an unknown path without an extension', async () => {
+    const response = await fetch(`${origin}/automations/Motion%20on`);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /<div id="app">/);
+  });
+
+  it('works behind a path prefix announced by a proxy', async () => {
+    const health = await fetch(`${origin}/prefix/api/health`, { headers: { 'x-forwarded-prefix': '/prefix' } });
+    assert.equal(health.status, 200);
+    const page = await fetch(`${origin}/prefix/`, { headers: { 'x-forwarded-prefix': '/prefix' } });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /src="\.\/assets\//);
+    const bare = await fetch(`${origin}/prefix`, { headers: { 'x-forwarded-prefix': '/prefix' }, redirect: 'manual' });
+    assert.equal(bare.status, 301);
+    assert.equal(bare.headers.get('location'), '/prefix/');
+  });
+
+  it('normalises and strips a configured prefix', () => {
+    assert.equal(normalizeBasePath(''), '');
+    assert.equal(normalizeBasePath('/'), '');
+    assert.equal(normalizeBasePath('ui/'), '/ui');
+    assert.equal(normalizeBasePath('ui'), '/ui');
+    assert.deepEqual(stripPrefix('/ui/api/health', '/ui', undefined), { path: '/api/health', prefix: '/ui' });
+    assert.deepEqual(stripPrefix('/api/health', '/ui', undefined), { path: '/api/health', prefix: '/ui' });
+    assert.deepEqual(stripPrefix('/api/health', '', '/ingress'), { path: '/api/health', prefix: '/ingress' });
+  });
+});

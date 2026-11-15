@@ -2,3 +2,6 @@
 node_modules/
 # Branding explorations (finals live in branding/)
 branding-options/
+
+# The console is built, not committed
+gui/dist/

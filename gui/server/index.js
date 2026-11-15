@@ -1,0 +1,36 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from './app.js';
+import { AutomationsBridge } from './bridge.js';
+import { loadConfig } from './config.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(here, '..', 'dist');
+
+const config = loadConfig();
+const bridge = new AutomationsBridge(config).start();
+bridge.on('error', (error) => console.error(`[gui] mqtt: ${error.message}`));
+
+const server = createApp({ config, bridge, distDir });
+
+server.listen(config.port, config.bind, () => {
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : config.port;
+  console.log(`[gui] listening on http://${config.bind}:${port}${config.basePath}/`);
+  console.log(`[gui] mqtt ${config.mqtt.url}, base topic ${config.mqtt.baseTopic}`);
+});
+
+/**
+ * Stop accepting connections, close the MQTT client, then exit.
+ *
+ * @param {string} signal the signal that asked for the stop
+ */
+async function shutdown(signal) {
+  console.log(`[gui] ${signal}: stopping`);
+  server.close();
+  await bridge.stop();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

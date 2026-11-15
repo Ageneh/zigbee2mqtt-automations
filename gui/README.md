@@ -1,0 +1,101 @@
+# Automations console
+
+A web console for the zigbee2mqtt automations extension. It is a separate service: it never runs
+inside zigbee2mqtt, so a bug in the console cannot take z2m down.
+
+## How it fits together
+
+```
+browser ──REST + SSE──> this service ──MQTT──> z2m ──> automations extension
+```
+
+The service holds one MQTT connection and mirrors the extension's retained state. The browser only
+ever talks to this service; it never speaks MQTT itself and never reaches the internet.
+
+The extension exposes everything under `<base_topic>/automations/`:
+
+| Topic | Kind | What it carries |
+|---|---|---|
+| `state` | retained | every automation with its active flag, trigger kind, next fire, pending `for` timer, last run and last error; plus the scene names |
+| `event` | not retained | one record per trigger, failed condition, run and error |
+| `request/<op>` → `response/<op>` | request/response | one pair per operation, every request carrying a `transaction` that the response echoes |
+
+Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `test`, `run`,
+`history`, `scenes`, `scene_save`, `scene_remove`, `scene_run`, `reload`.
+
+## Running it
+
+```sh
+cd gui
+npm install
+npm run build      # builds the frontend into gui/dist
+npm start          # serves API + frontend on the configured port
+```
+
+`npm run dev` does the same without a build step, serving whatever is in `gui/dist`.
+
+## Configuration
+
+Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is required.
+
+| Setting | Environment | Config file | Default |
+|---|---|---|---|
+| HTTP port | `Z2M_GUI_PORT` | `port` | `8099` |
+| Bind address | `Z2M_GUI_BIND` | `bind` | `127.0.0.1` |
+| Path prefix | `Z2M_GUI_BASE_PATH` | `basePath` | none |
+| Config directory | `Z2M_GUI_CONFIG_DIR` | — | `./data` |
+| MQTT URL | `Z2M_GUI_MQTT_URL` | `mqtt.url` | `mqtt://127.0.0.1:1883` |
+| MQTT base topic | `Z2M_GUI_MQTT_BASE_TOPIC` | `mqtt.baseTopic` | `zigbee2mqtt` |
+| MQTT username | `Z2M_GUI_MQTT_USERNAME` | `mqtt.username` | none |
+| MQTT password | `Z2M_GUI_MQTT_PASSWORD` | `mqtt.password` | none |
+| Request timeout | `Z2M_GUI_REQUEST_TIMEOUT_MS` | `requestTimeoutMs` | `5000` |
+
+```json
+{
+  "port": 8099,
+  "bind": "127.0.0.1",
+  "mqtt": { "url": "mqtt://127.0.0.1:1883", "baseTopic": "zigbee2mqtt" }
+}
+```
+
+## Access control
+
+zigbee2mqtt has no permission model, so this service has none either. It binds `127.0.0.1` by
+default and offers no login: it is meant to be reached through a reverse proxy, a VPN or Home
+Assistant ingress. Exposing it to a network you do not trust is the host's decision, and the host's
+job to put authentication in front of it.
+
+## Home Assistant add-on readiness
+
+Nothing here packages the add-on; the service is simply built so that packaging it later needs no
+rewrite.
+
+- The port is configuration, default `8099`, never `80`.
+- Every asset reference is relative (`vite base: './'`), so the app can be mounted at any path.
+- A path prefix is tolerated: either the configured `basePath`, or the `X-Forwarded-Prefix` header
+  a proxy or ingress sends. Both a proxy that strips the prefix and one that does not are handled.
+- The configuration directory comes from `Z2M_GUI_CONFIG_DIR`, so an add-on can mount it.
+- No absolute host path is baked in and nothing depends on the working directory beyond the
+  documented default.
+- The served page carries a `Content-Security-Policy` that allows only same-origin resources, so a
+  page load cannot reach an external service.
+
+## Screens
+
+- **Automations** — name, active state, trigger kind, next fire, last run and last error.
+- **Automation detail** — the definition, a test panel (trigger match and every condition, running
+  nothing), a run panel, the history for that automation, and enable, disable, edit and remove.
+  Editing is structured and goes through `validate` then `save`; removal asks first.
+- **Scenes** — list, run, create, edit, remove.
+- **Event feed** — the live stream of triggers, failed conditions, runs and errors.
+
+## Tests
+
+```sh
+cd gui
+npm test
+```
+
+The suite starts an in-process broker (`aedes`, a dev dependency of this package only) and a stub
+that answers the topic contract, then exercises every REST route, the error and timeout mapping,
+the event stream, static serving, the path prefix, and the security policy.

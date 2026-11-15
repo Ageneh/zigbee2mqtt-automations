@@ -1,0 +1,372 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { stripPrefix } from './config.js';
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+// No origin but this one is ever allowed, so a page load cannot reach an external service even if
+// a future component tried to.
+const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+
+const MAX_BODY_BYTES = 1024 * 1024;
+
+// A request the client got wrong. Distinct from a bridge failure so the status code is honest.
+class BadRequestError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'BadRequestError';
+    this.status = 400;
+  }
+}
+
+/**
+ * @typedef {object} AppOptions
+ * @property {{basePath: string, requestTimeoutMs: number}} config service configuration
+ * @property {import('./bridge.js').AutomationsBridge} bridge the MQTT bridge
+ * @property {string} distDir directory holding the built frontend
+ */
+
+/**
+ * Build the HTTP server: the REST surface, the event stream, and the built frontend.
+ *
+ * @param {AppOptions} options wiring
+ * @returns {http.Server} the server, not yet listening
+ */
+export function createApp({ config, bridge, distDir }) {
+  const server = http.createServer((request, response) => {
+    handle(request, response).catch((error) => {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+    });
+  });
+
+  /**
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   */
+  async function handle(request, response) {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, request.headers['x-forwarded-prefix']);
+    if (prefix && url.pathname === prefix) {
+      // A page loaded without its trailing slash resolves relative asset paths against the parent.
+      response.writeHead(301, { location: `${prefix}/${url.search}` });
+      response.end();
+      return;
+    }
+
+    setCommonHeaders(response, request);
+
+    if (pathname === '/api/events') {
+      openEventStream(request, response);
+      return;
+    }
+    if (pathname.startsWith('/api/')) {
+      await handleApi(request, response, pathname.slice('/api'.length), url);
+      return;
+    }
+    serveStatic(response, pathname);
+  }
+
+  /**
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   * @param {string} route path below /api
+   * @param {URL} url parsed request URL
+   */
+  async function handleApi(request, response, route, url) {
+    const segments = route.split('/').filter((segment) => segment.length > 0).map((segment) => decodeURIComponent(segment));
+    const method = request.method ?? 'GET';
+
+    try {
+      if (segments.length === 0) {
+        sendJson(response, 404, { error: 'unknown endpoint' });
+        return;
+      }
+      if (segments[0] === 'health' && method === 'GET') {
+        sendJson(response, 200, { ok: true, mqtt: { connected: bridge.connected }, state_loaded: bridge.state !== undefined });
+        return;
+      }
+      if (segments[0] === 'state' && method === 'GET') {
+        if (!bridge.state) {
+          sendJson(response, 503, { error: 'the extension has not published its state yet' });
+          return;
+        }
+        sendJson(response, 200, bridge.state);
+        return;
+      }
+      if (segments[0] === 'history' && method === 'GET') {
+        const name = url.searchParams.get('name') ?? undefined;
+        const limit = url.searchParams.get('limit') ?? undefined;
+        const data = await bridge.request('history', { name, limit: limit === undefined ? undefined : Number(limit) });
+        sendJson(response, 200, data);
+        return;
+      }
+      if (segments[0] === 'reload' && method === 'POST') {
+        sendJson(response, 200, await bridge.request('reload', {}));
+        return;
+      }
+      if (segments[0] === 'scenes') {
+        await handleScenes(request, response, segments, method);
+        return;
+      }
+      if (segments[0] === 'automations') {
+        await handleAutomations(request, response, segments, method);
+        return;
+      }
+      sendJson(response, 404, { error: 'unknown endpoint' });
+    } catch (error) {
+      sendBridgeError(response, error);
+    }
+  }
+
+  /**
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   * @param {string[]} segments path segments
+   * @param {string} method HTTP method
+   */
+  async function handleAutomations(request, response, segments, method) {
+    if (segments.length === 1 && method === 'GET') {
+      sendJson(response, 200, bridge.state?.automations ?? []);
+      return;
+    }
+    if (segments.length === 1 && method === 'POST') {
+      const body = await readJsonBody(request);
+      sendJson(response, 200, await bridge.request('save', { name: body.name, definition: body.definition, expected_hash: body.expected_hash }));
+      return;
+    }
+    if (segments.length === 2 && segments[1] === 'validate' && method === 'POST') {
+      const body = await readJsonBody(request);
+      sendJson(response, 200, await bridge.request('validate', { name: body.name, definition: body.definition }));
+      return;
+    }
+    if (segments.length === 2 && method === 'GET') {
+      sendJson(response, 200, await bridge.request('read', { name: segments[1] }));
+      return;
+    }
+    if (segments.length === 2 && method === 'DELETE') {
+      const body = await readJsonBody(request, true);
+      sendJson(response, 200, await bridge.request('remove', { name: segments[1], expected_hash: body.expected_hash }));
+      return;
+    }
+    if (segments.length === 3 && method === 'POST') {
+      const name = segments[1];
+      const action = segments[2];
+      const body = await readJsonBody(request, true);
+      if (action === 'enable' || action === 'disable') {
+        sendJson(response, 200, await bridge.request(action, { name }));
+        return;
+      }
+      if (action === 'test') {
+        sendJson(response, 200, await bridge.request('test', { name, entity_state: body.entity_state }));
+        return;
+      }
+      if (action === 'run') {
+        sendJson(response, 200, await bridge.request('run', { name, honour_conditions: body.honour_conditions === true }));
+        return;
+      }
+    }
+    sendJson(response, 404, { error: 'unknown endpoint' });
+  }
+
+  /**
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   * @param {string[]} segments path segments
+   * @param {string} method HTTP method
+   */
+  async function handleScenes(request, response, segments, method) {
+    if (segments.length === 1 && method === 'GET') {
+      sendJson(response, 200, await bridge.request('scenes', {}));
+      return;
+    }
+    if (segments.length === 1 && method === 'POST') {
+      const body = await readJsonBody(request);
+      sendJson(response, 200, await bridge.request('scene_save', { name: body.name, entries: body.entries }));
+      return;
+    }
+    if (segments.length === 2 && method === 'DELETE') {
+      sendJson(response, 200, await bridge.request('scene_remove', { name: segments[1] }));
+      return;
+    }
+    if (segments.length === 3 && segments[2] === 'run' && method === 'POST') {
+      sendJson(response, 200, await bridge.request('scene_run', { name: segments[1] }));
+      return;
+    }
+    sendJson(response, 404, { error: 'unknown endpoint' });
+  }
+
+  /**
+   * Server-sent events: the retained state on connect, then every state and event message.
+   *
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   */
+  function openEventStream(request, response) {
+    response.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    const write = (type, data) => {
+      response.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    if (bridge.state) write('state', bridge.state);
+    write('connection', { connected: bridge.connected });
+
+    const onState = (state) => write('state', state);
+    const onEvent = (event) => write('event', event);
+    const onConnection = (status) => write('connection', status);
+    bridge.on('state', onState);
+    bridge.on('event', onEvent);
+    bridge.on('connection', onConnection);
+
+    const keepAlive = setInterval(() => response.write(': keep-alive\n\n'), 25000);
+    keepAlive.unref?.();
+    request.on('close', () => {
+      clearInterval(keepAlive);
+      bridge.off('state', onState);
+      bridge.off('event', onEvent);
+      bridge.off('connection', onConnection);
+    });
+  }
+
+  /**
+   * @param {http.ServerResponse} response outgoing response
+   * @param {string} pathname request path
+   */
+  function serveStatic(response, pathname) {
+    const indexFile = path.join(distDir, 'index.html');
+    if (!fs.existsSync(indexFile)) {
+      sendText(response, 503, 'The frontend is not built. Run "npm run build" in gui/ and restart the service.');
+      return;
+    }
+    const requested = pathname === '/' ? '/index.html' : pathname;
+    const candidate = path.normalize(path.join(distDir, requested));
+    const inside = candidate === distDir || candidate.startsWith(`${distDir}${path.sep}`);
+    if (inside && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      sendFile(response, candidate);
+      return;
+    }
+    if (path.extname(requested) !== '') {
+      sendText(response, 404, 'Not found');
+      return;
+    }
+    // Single-page app: every unknown path without an extension is the app shell.
+    sendFile(response, indexFile);
+  }
+
+  return server;
+}
+
+/**
+ * @param {http.ServerResponse} response outgoing response
+ * @param {http.IncomingMessage} request incoming request
+ */
+function setCommonHeaders(response, request) {
+  response.setHeader('content-security-policy', CONTENT_SECURITY_POLICY);
+  response.setHeader('x-content-type-options', 'nosniff');
+  response.setHeader('referrer-policy', 'no-referrer');
+  response.setHeader('x-frame-options', 'SAMEORIGIN');
+  response.setHeader('cache-control', 'no-store');
+  void request;
+}
+
+/**
+ * @param {http.ServerResponse} response outgoing response
+ * @param {number} status HTTP status
+ * @param {unknown} body JSON body
+ */
+function sendJson(response, status, body) {
+  const payload = JSON.stringify(body ?? null);
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(payload) });
+  response.end(payload);
+}
+
+/**
+ * @param {http.ServerResponse} response outgoing response
+ * @param {number} status HTTP status
+ * @param {string} text body
+ */
+function sendText(response, status, text) {
+  response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+  response.end(text);
+}
+
+/**
+ * @param {http.ServerResponse} response outgoing response
+ * @param {string} file absolute path inside the build directory
+ */
+function sendFile(response, file) {
+  const type = CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream';
+  const body = fs.readFileSync(file);
+  response.writeHead(200, { 'content-type': type, 'content-length': body.length });
+  response.end(body);
+}
+
+/**
+ * @param {unknown} error error thrown while answering
+ * @param {http.ServerResponse} response outgoing response
+ */
+function sendBridgeError(response, error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const body = { error: message };
+  if (error && typeof error === 'object' && 'data' in error && error.data !== undefined) body.details = error.data;
+  let status = 502;
+  if (error && typeof error === 'object' && 'timeout' in error && error.timeout) status = 504;
+  if (error instanceof BadRequestError) status = 400;
+  sendJson(response, status, body);
+}
+
+/**
+ * Read and parse a JSON body. An empty body is allowed and yields `{}`.
+ *
+ * @param {http.IncomingMessage} request incoming request
+ * @param {boolean} [allowEmpty] whether an empty body is acceptable
+ * @returns {Promise<Record<string, unknown>>} parsed body
+ */
+function readJsonBody(request, allowEmpty = false) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    request.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new BadRequestError('request body too large'));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (text.length === 0) {
+        if (allowEmpty) resolve({});
+        else reject(new BadRequestError('request body is required'));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new BadRequestError('request body must be a JSON object'));
+          return;
+        }
+        resolve(parsed);
+      } catch (error) {
+        reject(new BadRequestError(`request body is not valid JSON: ${error.message}`));
+      }
+    });
+    request.on('error', reject);
+  });
+}
