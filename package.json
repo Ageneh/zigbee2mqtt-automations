@@ -1,7 +1,7 @@
 {
-  "name": "zigbee2mqtt-automations",
-  "version": "3.0.0",
-  "description": "Automations extension for zigbee2mqtt",
+  "name": "z2auto",
+  "version": "3.0.1",
+  "description": "z2auto - automations and scenes extension for zigbee2mqtt",
   "author": "Luligu",
   "license": "Apache-2.0",
   "repository": {

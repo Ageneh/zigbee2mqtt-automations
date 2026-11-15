@@ -1,6 +1,15 @@
-# <img src="matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp; zigbee2mqtt-automations
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/m1-hex-bulb/export/logo-z2auto-dark@2x.png">
+    <img src="branding/m1-hex-bulb/export/logo-z2auto@2x.png" alt="z2auto" width="347">
+  </picture>
+</p>
+
+# z2auto
 
 Automations and scenes extension for zigbee2mqtt (www.zigbee2mqtt.io)
+
+z2auto is a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations), distributed under the Apache-2.0 license. All credit for the original extension goes to its author.
 
 # Features
 
@@ -12,7 +21,7 @@ Automations and scenes extension for zigbee2mqtt (www.zigbee2mqtt.io)
 - Provides comprehensive logging within the zigbee2mqtt logging system for triggers, conditions and actions;
 - Performs thorough validation of the automation configuration file for errors (errors are logged at loading time and the erroneous automation is discarded);
 - Error messages and execution notifications can be displayed as pop-up messages in frontend.
-- User can filter automation events in the frontend by entering [Automations] in the 'Filter by text' field.
+- User can filter automation events in the frontend by entering [z2auto] in the 'Filter by text' field.
 - An automations can be manually triggered by publishing a message to mqtt.
 
 ## Scenes
@@ -47,12 +56,12 @@ A scene consists of one or more actions (scenes can be nested).
 
 ### Method 1
 
-Download the file dist\automation.js and place it in the zigbee2mqtt\data\external_extensions directory (create the directory if it doesn't exist).
+Download the file dist/automations.js and place it in the zigbee2mqtt/data/external_extensions directory (create the directory if it doesn't exist).
 Stop zigbee2mqtt, ensure it has completely stoppped, and then start it again. This method ensures all extensions are loaded.
 
 ### Method 2
 
-In frontend go to Extensions add an extension. Name it automation.js and confirm. In the editor delete the default extension content and copy paste the entire content of automation.js. Save it.
+In frontend go to Extensions add an extension. Name it automations.js and confirm. In the editor delete the default extension content and copy paste the entire content of automations.js. Save it.
 
 # How to set the automations
 
@@ -66,7 +75,7 @@ Don't modify configuration.yaml.
 
 # How to reload the automations when the file automations.yaml has been modified
 
-In the frontend go to Extensions. Select automation.js and save. The extension is reloaded and the automations.yaml ans scenes.yaml are reloaded too.
+In the frontend go to Extensions. Select automations.js and save. The extension is reloaded and the automations.yaml ans scenes.yaml are reloaded too.
 
 # How to execute an automations publishing a command to mqtt
 
@@ -75,6 +84,10 @@ Publish topic: **"zigbee2mqtt-automations/Name"** and a raw message: **"execute"
 # How to execute a scene publishing a command to mqtt
 
 Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** where "Name" is the name of your scene in scenes.yaml..
+
+## MQTT topic names are historical and do not change
+
+The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee2mqtt-scenes`, even though the product is now called z2auto. They are the wire contract that existing automations, scripts and dashboards publish to, so renaming them would silently break every existing setup. Treat them as fixed.
 
 # Config file automations.yaml:
 

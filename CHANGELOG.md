@@ -1,6 +1,20 @@
-# <img src="matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp;zigbee2mqtt-automations changelog
+# <img src="matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp;z2auto changelog
 
 All notable changes to this project will be documented in this file.
+
+## [3.0.1] - 2026-11-15
+
+### Changed
+
+- The project is renamed to **z2auto**. It remains a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations) under the Apache-2.0 license.
+- The npm package name is `z2auto` and the extension logs under the `[z2auto]` prefix. Filter the frontend event list by `[z2auto]`.
+- README and install instructions name the extension file `automations.js` consistently.
+
+### Unchanged, on purpose
+
+- The extension file name `automations.js` and the exported class `AutomationsExtension` stay, because zigbee2mqtt loads the built `dist/automations.js` by file name and existing installs point at it.
+- The MQTT topics `zigbee2mqtt-automations` and `zigbee2mqtt-scenes` stay. They are the wire contract existing automations publish to.
+- The upstream credit assets `bmc-button.svg` and `matterbridge.svg` stay.
 
 If you like this project and find it useful, please consider giving it a star on GitHub at https://github.com/Luligu/matterbridge-zigbee2mqtt and sponsoring it.
 

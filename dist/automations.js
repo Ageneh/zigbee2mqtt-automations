@@ -54,7 +54,7 @@ function runSafely(logger, what, callback) {
         callback();
     }
     catch (error) {
-        logger.error(`[Automations] ${what} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+        logger.error(`[z2auto] ${what} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     }
 }
 var ConfigSunCalc;
@@ -92,16 +92,16 @@ var MessagePayload;
 })(MessagePayload || (MessagePayload = {}));
 class InternalLogger {
     debug(message, ...args) {
-        console.log(`\x1b[46m\x1b[97m[Automations]\x1b[0m \x1b[38;5;247m${message}\x1b[0m`, ...args);
+        console.log(`\x1b[46m\x1b[97m[z2auto]\x1b[0m \x1b[38;5;247m${message}\x1b[0m`, ...args);
     }
     warning(message, ...args) {
-        console.log(`\x1b[46m\x1b[97m[Automations]\x1b[0m \x1b[38;5;220m${message}\x1b[0m`, ...args);
+        console.log(`\x1b[46m\x1b[97m[z2auto]\x1b[0m \x1b[38;5;220m${message}\x1b[0m`, ...args);
     }
     info(message, ...args) {
-        console.log(`\x1b[46m\x1b[97m[Automations]\x1b[0m \x1b[38;5;255m${message}\x1b[0m`, ...args);
+        console.log(`\x1b[46m\x1b[97m[z2auto]\x1b[0m \x1b[38;5;255m${message}\x1b[0m`, ...args);
     }
     error(message, ...args) {
-        console.log(`\x1b[46m\x1b[97m[Automations]\x1b[0m \x1b[38;5;9m${message}\x1b[0m`, ...args);
+        console.log(`\x1b[46m\x1b[97m[z2auto]\x1b[0m \x1b[38;5;9m${message}\x1b[0m`, ...args);
     }
 }
 class AutomationsExtension {
@@ -150,7 +150,7 @@ class AutomationsExtension {
         this.automationsTopicRegex = new RegExp(`^${this.automationsTopic}\/(.*)`);
         // eslint-disable-next-line no-useless-escape
         this.scenesTopicRegex = new RegExp(`^${this.scenesTopic}\/(.*)`);
-        this.logger.info(`[Automations] Loading automation.js`);
+        this.logger.info(`[z2auto] Loading automations.js`);
         if (!this.parseConfig())
             return;
         /*
@@ -171,7 +171,7 @@ class AutomationsExtension {
             });
         });
         this.startMidnightTimeout();
-        this.logger.info(`[Automations] Automation.js loaded`);
+        this.logger.info(`[z2auto] Automations.js loaded`);
     }
     parseConfig() {
         let configScenes = {};
@@ -197,7 +197,7 @@ class AutomationsExtension {
             });
         }
         catch (_error) {
-            this.logger.info(`[Automations] Error loading file scenes.yaml: see stderr for explanation`);
+            this.logger.info(`[z2auto] Error loading file scenes.yaml: see stderr for explanation`);
         }
         let configAutomations = {};
         try {
@@ -205,7 +205,7 @@ class AutomationsExtension {
             configAutomations = (readIfExists(joinPath('automations.yaml')) || {});
         }
         catch (error) {
-            this.logger.error(`[Automations] Error loading file automations.yaml: see stderr for explanation`);
+            this.logger.error(`[z2auto] Error loading file automations.yaml: see stderr for explanation`);
             console.log(error);
             return false;
         }
@@ -215,7 +215,7 @@ class AutomationsExtension {
             }
             catch (error) {
                 // One bad automation must never take the extension, and with it z2m, down (T-41).
-                this.logger.error(`[Automations] Config validation error for [${key}]: ${error instanceof Error ? error.message : String(error)}; automation skipped`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: ${error instanceof Error ? error.message : String(error)}; automation skipped`);
             }
         });
         return true;
@@ -230,7 +230,7 @@ class AutomationsExtension {
      */
     registerAutomation(key, configAutomation) {
         if (!configAutomation || typeof configAutomation !== 'object') {
-            this.logger.error(`[Automations] Config validation error for [${key}]: automation body is empty`);
+            this.logger.error(`[z2auto] Config validation error for [${key}]: automation body is empty`);
             return;
         }
         const actions = toArray(configAutomation.action);
@@ -238,79 +238,79 @@ class AutomationsExtension {
         const triggers = toArray(configAutomation.trigger);
         // Check automation
         if (configAutomation.active === false) {
-            this.logger.info(`[Automations] Automation [${key}] not registered since active is false`);
+            this.logger.info(`[z2auto] Automation [${key}] not registered since active is false`);
             return;
         }
         if (!configAutomation.trigger) {
-            this.logger.error(`[Automations] Config validation error for [${key}]: no triggers defined`);
+            this.logger.error(`[z2auto] Config validation error for [${key}]: no triggers defined`);
             return;
         }
         if (!configAutomation.action) {
-            this.logger.error(`[Automations] Config validation error for [${key}]: no actions defined`);
+            this.logger.error(`[z2auto] Config validation error for [${key}]: no actions defined`);
             return;
         }
         // Check triggers
         for (const trigger of triggers) {
             if (!trigger || typeof trigger !== 'object') {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger is empty`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger is empty`);
                 return;
             }
             const eventTrigger = trigger;
             if (!trigger.time && !trigger.entity) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger entity not defined`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger entity not defined`);
                 return;
             }
             if (!trigger.time && !this.zigbee.resolveEntity(trigger.entity)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger entity #${trigger.entity}# not found`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger entity #${trigger.entity}# not found`);
                 return;
             }
             // A trigger without a criterion never fires: `atribute: occupancy` used to register silently (T-42).
             if (trigger.time === undefined && eventTrigger.action === undefined && eventTrigger.attribute === undefined && eventTrigger.state === undefined) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger has none of action, attribute or state`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger has none of action, attribute or state`);
                 return;
             }
             // A range whose bounds are inverted can never be entered (T-42).
             if (eventTrigger.above !== undefined && eventTrigger.below !== undefined && eventTrigger.above >= eventTrigger.below) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger above ${eventTrigger.above} is not below ${eventTrigger.below}`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger above ${eventTrigger.above} is not below ${eventTrigger.below}`);
                 return;
             }
             // A string duration becomes NaN and Node runs the timer after 1 ms (T-42).
             if (eventTrigger.for !== undefined && !isDurationInSeconds(eventTrigger.for)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: trigger for #${eventTrigger.for}# is not a number of seconds`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: trigger for #${eventTrigger.for}# is not a number of seconds`);
                 return;
             }
         }
         // Check actions
         for (const action of actions) {
             if (!action || typeof action !== 'object') {
-                this.logger.error(`[Automations] Config validation error for [${key}]: action is empty`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: action is empty`);
                 return;
             }
             if (!action.entity && action.scene === undefined) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: action entity or action scene not defined`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: action entity or action scene not defined`);
                 return;
             }
             if (action.entity && !this.zigbee.resolveEntity(action.entity)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: action entity #${action.entity}# not found`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: action entity #${action.entity}# not found`);
                 return;
             }
             if (action.entity && !action.payload) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: action payload not defined`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: action payload not defined`);
                 return;
             }
             if (action.scene !== undefined && !this.scenes[String(action.scene)]) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: action scene #${action.scene}# not found`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: action scene #${action.scene}# not found`);
                 return;
             }
             if (action.turn_off_after !== undefined && !isDurationInSeconds(action.turn_off_after)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: turn_off_after #${action.turn_off_after}# is not a number of seconds`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: turn_off_after #${action.turn_off_after}# is not a number of seconds`);
                 return;
             }
         }
         // Check conditions
         for (const condition of conditions) {
             if (!condition || typeof condition !== 'object') {
-                this.logger.error(`[Automations] Config validation error for [${key}]: condition is empty`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: condition is empty`);
                 return;
             }
             if (!condition.entity &&
@@ -318,31 +318,31 @@ class AutomationsExtension {
                 !condition.before &&
                 !condition.between &&
                 !condition.weekday) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: condition unknown`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: condition unknown`);
                 return;
             }
             if (condition.entity && !this.zigbee.resolveEntity(condition.entity)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: condition entity #${condition.entity}# not found`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: condition entity #${condition.entity}# not found`);
                 return;
             }
             // Time conditions that cannot be parsed used to pass at run time (T-18): reject them here.
             const timeCondition = condition;
             if (timeCondition.after !== undefined && !this.matchTimeString(timeCondition.after)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: condition after #${timeCondition.after}# is not a time`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: condition after #${timeCondition.after}# is not a time`);
                 return;
             }
             if (timeCondition.before !== undefined && !this.matchTimeString(timeCondition.before)) {
-                this.logger.error(`[Automations] Config validation error for [${key}]: condition before #${timeCondition.before}# is not a time`);
+                this.logger.error(`[z2auto] Config validation error for [${key}]: condition before #${timeCondition.before}# is not a time`);
                 return;
             }
             if (timeCondition.between !== undefined) {
                 if (typeof timeCondition.between !== 'string') {
-                    this.logger.error(`[Automations] Config validation error for [${key}]: condition between #${timeCondition.between}# is not a time span`);
+                    this.logger.error(`[z2auto] Config validation error for [${key}]: condition between #${timeCondition.between}# is not a time span`);
                     return;
                 }
                 const [startTimeStr, endTimeStr] = timeCondition.between.split('-');
                 if (!this.matchTimeString(startTimeStr) || !this.matchTimeString(endTimeStr)) {
-                    this.logger.error(`[Automations] Config validation error for [${key}]: condition between #${timeCondition.between}# is not a time span`);
+                    this.logger.error(`[z2auto] Config validation error for [${key}]: condition between #${timeCondition.between}# is not a time span`);
                     return;
                 }
             }
@@ -350,17 +350,17 @@ class AutomationsExtension {
         for (const trigger of triggers) {
             if (trigger.time !== undefined) {
                 const timeTrigger = trigger;
-                this.logger.info(`[Automations] Registering time automation [${key}] trigger: ${timeTrigger.time}`);
+                this.logger.info(`[z2auto] Registering time automation [${key}] trigger: ${timeTrigger.time}`);
                 const suncalcs = Object.values(ConfigSunCalc);
                 if (suncalcs.includes(timeTrigger.time)) {
                     if (!timeTrigger.latitude || !timeTrigger.longitude) {
-                        this.logger.error(`[Automations] Config validation error for [${key}]: latitude and longitude are mandatory for ${trigger.time}`);
+                        this.logger.error(`[z2auto] Config validation error for [${key}]: latitude and longitude are mandatory for ${trigger.time}`);
                         return;
                     }
                     const suncalc = new SunCalc();
                     const times = suncalc.getTimes(new Date(), timeTrigger.latitude, timeTrigger.longitude, timeTrigger.elevation ? timeTrigger.elevation : 0);
-                    this.logger.debug(`[Automations] Sunrise at ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset at ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()} for latitude:${timeTrigger.latitude} longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0}`);
-                    this.log.debug(`[Automations] For latitude:${timeTrigger.latitude} longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0} suncalc are:\n`, times);
+                    this.logger.debug(`[z2auto] Sunrise at ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset at ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()} for latitude:${timeTrigger.latitude} longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0}`);
+                    this.log.debug(`[z2auto] For latitude:${timeTrigger.latitude} longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0} suncalc are:\n`, times);
                     const options = {
                         hour12: false,
                         hour: '2-digit',
@@ -368,7 +368,7 @@ class AutomationsExtension {
                         second: '2-digit',
                     };
                     const time = times[trigger.time].toLocaleTimeString('en-GB', options);
-                    this.log.debug(`[Automations] Registering time automation [${key}] trigger: ${time}`);
+                    this.log.debug(`[z2auto] Registering time automation [${key}] trigger: ${time}`);
                     if (!this.timeAutomations[time])
                         this.timeAutomations[time] = [];
                     this.timeAutomations[time].push({
@@ -391,22 +391,22 @@ class AutomationsExtension {
                     });
                 }
                 else {
-                    this.logger.error(`[Automations] Config validation error for [${key}]: time syntax error for ${trigger.time}`);
+                    this.logger.error(`[z2auto] Config validation error for [${key}]: time syntax error for ${trigger.time}`);
                     return;
                 }
             }
             if (trigger.entity !== undefined) {
                 const eventTrigger = trigger;
                 if (!this.zigbee.resolveEntity(eventTrigger.entity)) {
-                    this.logger.error(`[Automations] Config validation error for [${key}]: trigger entity #${eventTrigger.entity}# not found`);
+                    this.logger.error(`[z2auto] Config validation error for [${key}]: trigger entity #${eventTrigger.entity}# not found`);
                     return;
                 }
-                this.logger.info(`[Automations] Registering event automation [${key}] trigger: entity #${eventTrigger.entity}#`);
+                this.logger.info(`[z2auto] Registering event automation [${key}] trigger: entity #${eventTrigger.entity}#`);
                 const entities = toArray(eventTrigger.entity);
                 for (const entity of entities) {
                     const resolvedEntity = this.zigbee.resolveEntity(entity);
                     if (!resolvedEntity) {
-                        this.logger.error(`[Automations] Config validation error for [${key}]: trigger entity #${entity}# not found`);
+                        this.logger.error(`[z2auto] Config validation error for [${key}]: trigger entity #${entity}# not found`);
                         return;
                     }
                     // Key on the device identity, not the YAML spelling: an IEEE address or a later rename
@@ -455,7 +455,7 @@ class AutomationsExtension {
         timeEvent.setHours(23);
         timeEvent.setMinutes(59);
         timeEvent.setSeconds(59);
-        this.logger.debug(`[Automations] Set timeout to reload for time automations`);
+        this.logger.debug(`[z2auto] Set timeout to reload for time automations`);
         this.midnightTimeout = setTimeout(() => {
             // A throw here used to end the z2m process at midnight (T-40).
             runSafely(this.logger, 'Reload of time automations', () => this.reloadTimeAutomations());
@@ -467,7 +467,7 @@ class AutomationsExtension {
      * Recompute the time automations for the new day and re-arm every time trigger.
      */
     reloadTimeAutomations() {
-        this.logger.info(`[Automations] Run timeout to reload time automations`);
+        this.logger.info(`[z2auto] Run timeout to reload time automations`);
         const newTimeAutomations = {};
         const suncalcs = Object.values(ConfigSunCalc);
         Object.keys(this.timeAutomations).forEach((key) => {
@@ -487,7 +487,7 @@ class AutomationsExtension {
                     };
                     const time = times[timeAutomation.trigger.time].toLocaleTimeString('en-GB', options);
                     // this.log.info(`Registering suncalc time automation at time [${time}] for:`, timeAutomation);
-                    this.logger.info(`[Automations] Registering suncalc time automation at time [${time}] for: ${this.stringify(timeAutomation)}`);
+                    this.logger.info(`[z2auto] Registering suncalc time automation at time [${time}] for: ${this.stringify(timeAutomation)}`);
                     if (!newTimeAutomations[time])
                         newTimeAutomations[time] = [];
                     newTimeAutomations[time].push(timeAutomation);
@@ -495,7 +495,7 @@ class AutomationsExtension {
                 }
                 else {
                     // this.log.info(`Registering normal time automation at time [${key}] for:`, timeAutomation);
-                    this.logger.info(`[Automations] Registering normal time automation at time [${key}] for: ${this.stringify(timeAutomation)}`);
+                    this.logger.info(`[z2auto] Registering normal time automation at time [${key}] for: ${this.stringify(timeAutomation)}`);
                     if (!newTimeAutomations[key])
                         newTimeAutomations[key] = [];
                     newTimeAutomations[key].push(timeAutomation);
@@ -518,11 +518,11 @@ class AutomationsExtension {
         const timeEvent = this.matchTimeString(key);
         if (timeEvent !== undefined) {
             if (timeEvent.getTime() > now.getTime()) {
-                this.logger.debug(`[Automations] Set timeout at ${timeEvent.toLocaleString()} for [${automation.name}]`);
+                this.logger.debug(`[z2auto] Set timeout at ${timeEvent.toLocaleString()} for [${automation.name}]`);
                 const timeout = setTimeout(() => {
                     this.timeTriggerTimeouts.delete(automation);
                     runSafely(this.logger, `Time trigger [${automation.name}]`, () => {
-                        this.logger.debug(`[Automations] Timeout for [${automation.name}]`);
+                        this.logger.debug(`[z2auto] Timeout for [${automation.name}]`);
                         this.runActionsWithConditions(automation, automation.condition, automation.action);
                     });
                 }, timeEvent.getTime() - now.getTime());
@@ -531,11 +531,11 @@ class AutomationsExtension {
                 this.timeTriggerTimeouts.set(automation, timeout);
             }
             else {
-                this.logger.debug(`[Automations] Timeout at ${timeEvent.toLocaleString()} is passed for [${automation.name}]`);
+                this.logger.debug(`[z2auto] Timeout at ${timeEvent.toLocaleString()} is passed for [${automation.name}]`);
             }
         }
         else {
-            this.logger.error(`[Automations] Timeout config error at ${key} for [${automation.name}]`);
+            this.logger.error(`[z2auto] Timeout config error at ${key} for [${automation.name}]`);
         }
     }
     /**
@@ -554,27 +554,27 @@ class AutomationsExtension {
         let attribute;
         let result;
         let actions;
-        // this.log.warning(`[Automations] Trigger check [${automation.name}] update: ${this.stringify(update)} from: ${this.stringify(from)} to: ${this.stringify(to)}`);
+        // this.log.warning(`[z2auto] Trigger check [${automation.name}] update: ${this.stringify(update)} from: ${this.stringify(from)} to: ${this.stringify(to)}`);
         if (configTrigger.action !== undefined) {
             if (!Object.prototype.hasOwnProperty.call(update, 'action')) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no 'action' in update for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no 'action' in update for #${configTrigger.entity}#`);
                 return null;
             }
             trigger = configTrigger;
             actions = toArray(trigger.action);
             result = actions.includes(update.action);
-            this.logger.debug(`[Automations] Trigger check [${automation.name}] trigger is ${result} for #${configTrigger.entity}# action(s): ${this.stringify(actions)}`);
+            this.logger.debug(`[z2auto] Trigger check [${automation.name}] trigger is ${result} for #${configTrigger.entity}# action(s): ${this.stringify(actions)}`);
             return result;
         }
         else if (configTrigger.attribute !== undefined) {
             trigger = configTrigger;
             attribute = trigger.attribute;
             if (!Object.prototype.hasOwnProperty.call(update, attribute) || !Object.prototype.hasOwnProperty.call(to, attribute)) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no '${attribute}' published for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no '${attribute}' published for #${configTrigger.entity}#`);
                 return null;
             }
             if (from[attribute] === to[attribute]) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no '${attribute}' change for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no '${attribute}' change for #${configTrigger.entity}#`);
                 return null;
             }
             // The comparators form one conjunction: the trigger fires when the value enters the set they
@@ -590,40 +590,40 @@ class AutomationsExtension {
             if (trigger.below !== undefined)
                 comparators.push({ label: `< ${trigger.below}`, matches: (value) => value < trigger.below });
             if (comparators.length === 0) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no comparator for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no comparator for #${configTrigger.entity}#`);
                 return false;
             }
             const comparatorLabels = comparators.map((comparator) => comparator.label).join(' and ');
             if (!comparators.every((comparator) => comparator.matches(to[attribute]))) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] '${attribute}' does not match ${comparatorLabels} for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] '${attribute}' does not match ${comparatorLabels} for #${configTrigger.entity}#`);
                 return false;
             }
             if (comparators.every((comparator) => comparator.matches(from[attribute]))) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] '${attribute}' already matched ${comparatorLabels} for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] '${attribute}' already matched ${comparatorLabels} for #${configTrigger.entity}#`);
                 return null;
             }
-            this.logger.debug(`[Automations] Trigger check [${automation.name}] trigger ${comparatorLabels} is true for #${configTrigger.entity}# ${attribute} is ${to[attribute]}`);
+            this.logger.debug(`[z2auto] Trigger check [${automation.name}] trigger ${comparatorLabels} is true for #${configTrigger.entity}# ${attribute} is ${to[attribute]}`);
             return true;
         }
         else if (configTrigger.state !== undefined) {
             trigger = configTrigger;
             attribute = 'state';
             if (!Object.prototype.hasOwnProperty.call(update, attribute) || !Object.prototype.hasOwnProperty.call(to, attribute)) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no '${attribute}' published for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no '${attribute}' published for #${configTrigger.entity}#`);
                 return null;
             }
             if (from[attribute] === to[attribute]) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] no '${attribute}' change for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] no '${attribute}' change for #${configTrigger.entity}#`);
                 return null;
             }
             // Compare the declared list by value, so every listed state fires, and report false when the
             // state moves away so a pending `for` timer is cancelled (T-17).
             const states = toArray(trigger.state);
             if (!states.includes(to[attribute])) {
-                this.logger.debug(`[Automations] Trigger check [${automation.name}] '${attribute}' is not one of ${this.stringify(states)} for #${configTrigger.entity}#`);
+                this.logger.debug(`[z2auto] Trigger check [${automation.name}] '${attribute}' is not one of ${this.stringify(states)} for #${configTrigger.entity}#`);
                 return false;
             }
-            this.logger.debug(`[Automations] Trigger check [${automation.name}] trigger state ${this.stringify(states)} is true for #${configTrigger.entity}# state is ${to[attribute]}`);
+            this.logger.debug(`[z2auto] Trigger check [${automation.name}] trigger state ${this.stringify(states)} is true for #${configTrigger.entity}# state is ${to[attribute]}`);
             return true;
         }
         return false;
@@ -644,24 +644,24 @@ class AutomationsExtension {
     }
     // Return false if condition is false
     checkTimeCondition(automation, condition) {
-        // this.logger.info(`[Automations] checkTimeCondition [${automation.name}]: ${this.stringify(condition)}`);
+        // this.logger.info(`[z2auto] checkTimeCondition [${automation.name}]: ${this.stringify(condition)}`);
         const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
         const now = new Date();
         if (condition.weekday && !condition.weekday.includes(days[now.getDay()])) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${days[now.getDay()]}`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${days[now.getDay()]}`);
             return false;
         }
         if (condition.before) {
             const time = this.matchTimeString(condition.before);
             if (time !== undefined) {
                 if (now.getTime() > time.getTime()) {
-                    this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is false for before: ${condition.before} since now is ${now.toLocaleTimeString()}`);
+                    this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is false for before: ${condition.before} since now is ${now.toLocaleTimeString()}`);
                     return false;
                 }
             }
             else {
                 // An unparsable value used to be ignored, so the condition passed (T-18). Fail closed.
-                this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: before #${condition.before}# is not a time, condition is false`);
+                this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: before #${condition.before}# is not a time, condition is false`);
                 return false;
             }
         }
@@ -669,18 +669,18 @@ class AutomationsExtension {
             const time = this.matchTimeString(condition.after);
             if (time !== undefined) {
                 if (now.getTime() < time.getTime()) {
-                    this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is false for after: ${condition.after} since now is ${now.toLocaleTimeString()}`);
+                    this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is false for after: ${condition.after} since now is ${now.toLocaleTimeString()}`);
                     return false;
                 }
             }
             else {
-                this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: after #${condition.after}# is not a time, condition is false`);
+                this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: after #${condition.after}# is not a time, condition is false`);
                 return false;
             }
         }
         if (condition.between) {
             if (typeof condition.between !== 'string') {
-                this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: between #${condition.between}# is not a time span, condition is false`);
+                this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: between #${condition.between}# is not a time span, condition is false`);
                 return false;
             }
             const [startTimeStr, endTimeStr] = condition.between.split('-');
@@ -690,62 +690,62 @@ class AutomationsExtension {
                 // Internal time span: between: 08:00:00-20:00:00
                 if (startTime.getTime() < endTime.getTime()) {
                     if (now.getTime() < startTime.getTime() || now.getTime() > endTime.getTime()) {
-                        this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}`);
+                        this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}`);
                         return false;
                     }
                 }
                 // External time span: between: 20:00:00-06:00:00
                 else if (startTime.getTime() > endTime.getTime()) {
                     if (now.getTime() < startTime.getTime() && now.getTime() > endTime.getTime()) {
-                        this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}`);
+                        this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}`);
                         return false;
                     }
                 }
             }
             else {
-                this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: between #${condition.between}# is not a time span, condition is false`);
+                this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: between #${condition.between}# is not a time span, condition is false`);
                 return false;
             }
         }
-        this.logger.debug(`[Automations] Condition check [${automation.name}] time condition is true for ${this.stringify(condition)}`);
+        this.logger.debug(`[z2auto] Condition check [${automation.name}] time condition is true for ${this.stringify(condition)}`);
         return true;
     }
     // Return false if condition is false
     checkEntityCondition(automation, condition) {
         if (!condition.entity) {
-            this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: condition entity not specified`);
+            this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: condition entity not specified`);
             return false;
         }
         const entity = this.zigbee.resolveEntity(condition.entity);
         if (!entity) {
-            this.logger.error(`[Automations] Condition check [${automation.name}] config validation error: entity #${condition.entity}# not found`);
+            this.logger.error(`[z2auto] Condition check [${automation.name}] config validation error: entity #${condition.entity}# not found`);
             return false;
         }
         const attribute = condition.attribute || 'state';
         const value = this.state.get(entity)[attribute];
         if (condition.state !== undefined && value !== condition.state) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not '${condition.state}'`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not '${condition.state}'`);
             return false;
         }
         // A comparator without `attribute` used to be skipped entirely, so the condition always
         // passed; compare against the default state attribute instead (T-42).
         if (condition.equal !== undefined && value !== condition.equal) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not equal '${condition.equal}'`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not equal '${condition.equal}'`);
             return false;
         }
         if (condition.not_equal !== undefined && value === condition.not_equal) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' equal to the excluded '${condition.not_equal}'`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' equal to the excluded '${condition.not_equal}'`);
             return false;
         }
         if (condition.below !== undefined && value >= condition.below) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not below '${condition.below}'`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not below '${condition.below}'`);
             return false;
         }
         if (condition.above !== undefined && value <= condition.above) {
-            this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not above '${condition.above}'`);
+            this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is false for entity #${condition.entity}# attribute '${attribute}' is '${value}' not above '${condition.above}'`);
             return false;
         }
-        this.logger.debug(`[Automations] Condition check [${automation.name}] event condition is true for entity #${condition.entity}# attribute '${attribute}' is '${value}'`);
+        this.logger.debug(`[z2auto] Condition check [${automation.name}] event condition is true for entity #${condition.entity}# attribute '${attribute}' is '${value}'`);
         return true;
     }
     runActions(automation, actions) {
@@ -761,7 +761,7 @@ class AutomationsExtension {
             // Check if action is entity and run it
             const entity = this.zigbee.resolveEntity(action.entity);
             if (!entity) {
-                this.logger.error(`[Automations] Entity #${action.entity}# not found so ignoring this action`);
+                this.logger.error(`[z2auto] Entity #${action.entity}# not found so ignoring this action`);
                 continue;
             }
             let data;
@@ -779,7 +779,7 @@ class AutomationsExtension {
                 else {
                     // Skip this action only: a `return` here used to drop every later action and the
                     // execute_once removal as well (T-19).
-                    this.logger.error(`[Automations] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
+                    this.logger.error(`[z2auto] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
                     continue;
                 }
             }
@@ -787,17 +787,17 @@ class AutomationsExtension {
                 data = action.payload;
             }
             else {
-                this.logger.error(`[Automations] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
+                this.logger.error(`[z2auto] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
                 continue;
             }
             if (action.logger === 'info')
-                this.logger.info(`[Automations] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
+                this.logger.info(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
             else if (action.logger === 'warning')
-                this.logger.warning(`[Automations] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
+                this.logger.warning(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
             else if (action.logger === 'error')
-                this.logger.error(`[Automations] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
+                this.logger.error(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
             else
-                this.logger.debug(`[Automations] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
+                this.logger.debug(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
             // this.mqtt.onMessage(`${this.mqttBaseTopic}/${entity.name}/set`, Buffer.from(this.payloadStringify(data)));
             // This is even faster cause we skip one passage.
             this.eventBus.emitMQTTMessage({
@@ -816,7 +816,7 @@ class AutomationsExtension {
     // hands over the very entry it just ran, and removing every entry with that name would also
     // remove the other trigger of a multi-trigger automation (T-47).
     removeAutomation(automation) {
-        this.logger.debug(`[Automations] Uregistering automation [${automation.name}]`);
+        this.logger.debug(`[z2auto] Uregistering automation [${automation.name}]`);
         Object.keys(this.eventAutomations).forEach((entity) => {
             const index = this.eventAutomations[entity].indexOf(automation);
             if (index !== -1) {
@@ -844,7 +844,7 @@ class AutomationsExtension {
     stopActionTurnOffTimeout(automation, action) {
         const timeout = this.turnOffAfterTimeouts[automation.name + action.entity];
         if (timeout) {
-            this.logger.debug(`[Automations] Stop turn_off_after timeout for automation [${automation.name}]`);
+            this.logger.debug(`[z2auto] Stop turn_off_after timeout for automation [${automation.name}]`);
             clearTimeout(timeout);
             delete this.turnOffAfterTimeouts[automation.name + action.entity];
         }
@@ -852,26 +852,26 @@ class AutomationsExtension {
     // Start the turn_off_after timeout
     startActionTurnOffTimeout(automation, action) {
         this.stopActionTurnOffTimeout(automation, action);
-        this.logger.debug(`[Automations] Start ${action.turn_off_after} seconds turn_off_after timeout for automation [${automation.name}]`);
+        this.logger.debug(`[z2auto] Start ${action.turn_off_after} seconds turn_off_after timeout for automation [${automation.name}]`);
         const timeout = setTimeout(() => {
             delete this.turnOffAfterTimeouts[automation.name + action.entity];
             // A throw in this timer callback would end the z2m process (T-40).
             runSafely(this.logger, `Turn_off_after timeout for automation [${automation.name}]`, () => {
                 const entity = this.zigbee.resolveEntity(action.entity);
                 if (!entity) {
-                    this.logger.error(`[Automations] Entity #${action.entity}# not found so ignoring this action`);
+                    this.logger.error(`[z2auto] Entity #${action.entity}# not found so ignoring this action`);
                     this.stopActionTurnOffTimeout(automation, action);
                     return;
                 }
                 const data = action.payload_off ?? { state: ConfigState.OFF };
                 if (action.logger === 'info')
-                    this.logger.info(`[Automations] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
+                    this.logger.info(`[z2auto] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
                 else if (action.logger === 'warning')
-                    this.logger.warning(`[Automations] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
+                    this.logger.warning(`[z2auto] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
                 else if (action.logger === 'error')
-                    this.logger.error(`[Automations] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
+                    this.logger.error(`[z2auto] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
                 else
-                    this.logger.debug(`[Automations] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
+                    this.logger.debug(`[z2auto] Turn_off_after timeout for automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}# `);
                 this.mqtt.onMessage(`${this.mqttBaseTopic}/${entity.name}/set`, node_buffer_1.Buffer.from(this.payloadStringify(data)));
             });
         }, action.turn_off_after * 1000);
@@ -891,7 +891,7 @@ class AutomationsExtension {
     stopTriggerForTimeout(automation) {
         const timeout = this.triggerForTimeouts.get(automation.trigger);
         if (timeout) {
-            this.logger.debug(`[Automations] Stop trigger-for timeout for automation [${automation.name}]`);
+            this.logger.debug(`[z2auto] Stop trigger-for timeout for automation [${automation.name}]`);
             clearTimeout(timeout);
             this.triggerForTimeouts.delete(automation.trigger);
         }
@@ -899,15 +899,15 @@ class AutomationsExtension {
     // Start the trigger_for timeout of this trigger instance
     startTriggerForTimeout(automation) {
         if (automation.trigger.for === undefined || automation.trigger.for === 0) {
-            this.logger.error(`[Automations] Start ${automation.trigger.for} seconds trigger-for timeout error for automation [${automation.name}]`);
+            this.logger.error(`[z2auto] Start ${automation.trigger.for} seconds trigger-for timeout error for automation [${automation.name}]`);
             return;
         }
-        this.logger.debug(`[Automations] Start ${automation.trigger.for} seconds trigger-for timeout for automation [${automation.name}]`);
+        this.logger.debug(`[z2auto] Start ${automation.trigger.for} seconds trigger-for timeout for automation [${automation.name}]`);
         const timeout = setTimeout(() => {
             this.triggerForTimeouts.delete(automation.trigger);
             // A throw in this timer callback would end the z2m process (T-40).
             runSafely(this.logger, `Trigger-for timeout for automation [${automation.name}]`, () => {
-                this.logger.debug(`[Automations] Trigger-for timeout for automation [${automation.name}]`);
+                this.logger.debug(`[z2auto] Trigger-for timeout for automation [${automation.name}]`);
                 this.runActionsWithConditions(automation, automation.condition, automation.action);
             });
         }, automation.trigger.for * 1000);
@@ -926,11 +926,11 @@ class AutomationsExtension {
         }
         const timeout = this.triggerForTimeouts.get(automation.trigger);
         if (timeout) {
-            this.logger.debug(`[Automations] Waiting trigger-for timeout for automation [${automation.name}]`);
+            this.logger.debug(`[z2auto] Waiting trigger-for timeout for automation [${automation.name}]`);
             return;
         }
         else {
-            this.logger.debug(`[Automations] Start automation [${automation.name}]`);
+            this.logger.debug(`[z2auto] Start automation [${automation.name}]`);
         }
         if (automation.trigger.for) {
             this.startTriggerForTimeout(automation);
@@ -958,7 +958,7 @@ class AutomationsExtension {
             for (const automations of Object.values(this.eventAutomations)) {
                 for (const automation of automations) {
                     if (automation.name == automationsMatch[1]) {
-                        this.logger.info(`[Automations] MQTT message for [${automationsMatch[1]}]: "${message.message}"`);
+                        this.logger.info(`[z2auto] MQTT message for [${automationsMatch[1]}]: "${message.message}"`);
                         switch (message.message.trim()) {
                             case MessagePayload.EXECUTE:
                                 this.log.warning(`Executing automation "${automation.name}": ${this.stringify(automation.action, true)}`);
@@ -999,8 +999,8 @@ class AutomationsExtension {
         });
     }
     async stop() {
-        this.logger.debug(`[Automations] Extension unloading`);
-        this.logger.debug(`[Automations] Clearing ${this.triggerForTimeouts.size + this.timeTriggerTimeouts.size} trigger timeouts`);
+        this.logger.debug(`[z2auto] Extension unloading`);
+        this.logger.debug(`[z2auto] Clearing ${this.triggerForTimeouts.size + this.timeTriggerTimeouts.size} trigger timeouts`);
         for (const timeout of this.triggerForTimeouts.values()) {
             clearTimeout(timeout);
         }
@@ -1010,14 +1010,14 @@ class AutomationsExtension {
         }
         this.timeTriggerTimeouts.clear();
         for (const key of Object.keys(this.turnOffAfterTimeouts)) {
-            this.logger.debug(`[Automations] Clearing timeout ${key}`);
+            this.logger.debug(`[z2auto] Clearing timeout ${key}`);
             clearTimeout(this.turnOffAfterTimeouts[key]);
             delete this.turnOffAfterTimeouts[key];
         }
         clearTimeout(this.midnightTimeout);
-        this.logger.debug(`[Automations] Removing listeners`);
+        this.logger.debug(`[z2auto] Removing listeners`);
         this.eventBus.removeListeners(this);
-        this.logger.debug(`[Automations] Extension unloaded`);
+        this.logger.debug(`[z2auto] Extension unloaded`);
     }
     payloadStringify(payload) {
         return this.stringify(payload, false, 255, 255, 35, 220, 159, 1, '"', '"');

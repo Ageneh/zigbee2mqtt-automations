@@ -1,2 +1,4 @@
 # Ignore compiled code
 node_modules/
+# Branding explorations (finals live in branding/)
+branding-options/
