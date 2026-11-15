@@ -115,6 +115,10 @@ export function createApp({ config, bridge, distDir }) {
         sendJson(response, 200, await bridge.request('reload', {}));
         return;
       }
+      if (segments[0] === 'discovery') {
+        await handleDiscovery(request, response, segments, method);
+        return;
+      }
       if (segments[0] === 'scenes') {
         await handleScenes(request, response, segments, method);
         return;
@@ -185,6 +189,34 @@ export function createApp({ config, bridge, distDir }) {
    * @param {string[]} segments path segments
    * @param {string} method HTTP method
    */
+  async function handleDiscovery(request, response, segments, method) {
+    if (segments.length === 1 && method === 'GET') {
+      sendJson(response, 200, bridge.discovery());
+      return;
+    }
+    if (segments.length === 2 && segments[1] === 'permit_join' && method === 'POST') {
+      if (!bridge.connected) {
+        sendJson(response, 409, { error: 'the MQTT broker is not connected, so permit join cannot be opened' });
+        return;
+      }
+      const body = await readJsonBody(request);
+      const time = Number(body.time ?? 240);
+      if (!Number.isInteger(time) || time < 0 || time > 254) {
+        sendJson(response, 400, { error: 'time must be an integer between 0 and 254 seconds' });
+        return;
+      }
+      sendJson(response, 200, await bridge.permitJoin(time));
+      return;
+    }
+    sendJson(response, 404, { error: 'unknown endpoint' });
+  }
+
+  /**
+   * @param {http.IncomingMessage} request incoming request
+   * @param {http.ServerResponse} response outgoing response
+   * @param {string[]} segments path segments
+   * @param {string} method HTTP method
+   */
   async function handleScenes(request, response, segments, method) {
     if (segments.length === 1 && method === 'GET') {
       sendJson(response, 200, await bridge.request('scenes', {}));
@@ -223,13 +255,16 @@ export function createApp({ config, bridge, distDir }) {
       response.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
     };
     if (bridge.state) write('state', bridge.state);
+    write('discovery', bridge.discovery());
     write('connection', { connected: bridge.connected });
 
     const onState = (state) => write('state', state);
     const onEvent = (event) => write('event', event);
+    const onDiscovery = (model) => write('discovery', model);
     const onConnection = (status) => write('connection', status);
     bridge.on('state', onState);
     bridge.on('event', onEvent);
+    bridge.on('discovery', onDiscovery);
     bridge.on('connection', onConnection);
 
     const keepAlive = setInterval(() => response.write(': keep-alive\n\n'), 25000);
@@ -238,6 +273,7 @@ export function createApp({ config, bridge, distDir }) {
       clearInterval(keepAlive);
       bridge.off('state', onState);
       bridge.off('event', onEvent);
+      bridge.off('discovery', onDiscovery);
       bridge.off('connection', onConnection);
     });
   }

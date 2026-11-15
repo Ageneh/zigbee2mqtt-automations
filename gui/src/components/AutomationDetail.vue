@@ -6,6 +6,7 @@ import DefinitionEditor from './DefinitionEditor.vue';
 
 const props = defineProps({
   name: { type: String, required: true },
+  discovery: { type: Object, default: undefined },
 });
 
 const emit = defineEmits(['back', 'changed']);
@@ -243,6 +244,7 @@ onMounted(load);
       v-if="editing"
       :name="name"
       :definition="definition"
+      :discovery="discovery"
       @cancel="editing = false"
       @save="
         (next) => {

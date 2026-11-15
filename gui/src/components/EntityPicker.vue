@@ -1,0 +1,65 @@
+<script setup>
+import { computed, ref, watch } from 'vue';
+
+// A picker over what z2m actually has, with a labelled manual escape hatch for a name that exists
+// in the config file but not in the live state.
+const props = defineProps({
+  modelValue: { type: String, default: '' },
+  options: { type: Array, default: () => [] },
+  placeholder: { type: String, default: 'manual entry' },
+  disabled: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(['update:modelValue']);
+
+const MANUAL = '__manual__';
+const manual = ref(false);
+
+const known = computed(() => new Set(props.options.flatMap((group) => group.items.map((option) => option.value))));
+
+// Keep the value visible when it is not in the list: that is exactly the manual case.
+watch(
+  () => [props.modelValue, props.options],
+  () => {
+    if (props.modelValue !== '' && !known.value.has(props.modelValue)) manual.value = true;
+  },
+  { immediate: true },
+);
+
+function onSelect(event) {
+  const value = event.target.value;
+  if (value === MANUAL) {
+    manual.value = true;
+    return;
+  }
+  manual.value = false;
+  emit('update:modelValue', value);
+}
+
+function onManual(event) {
+  emit('update:modelValue', event.target.value);
+}
+</script>
+
+<template>
+  <div class="fd-stack" style="gap: var(--fd-1)">
+    <select
+      v-if="!manual"
+      class="fd-select"
+      :value="modelValue"
+      :disabled="disabled"
+      data-testid="entity-picker"
+      @change="onSelect"
+    >
+      <option value="">— pick one —</option>
+      <optgroup v-for="group in options" :key="group.label" :label="group.label">
+        <option v-for="option in group.items" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </optgroup>
+      <option :value="MANUAL">Manual entry…</option>
+    </select>
+    <template v-else>
+      <input class="fd-input" :value="modelValue" :placeholder="placeholder" :disabled="disabled" data-testid="entity-manual" @input="onManual" />
+      <button type="button" class="fd-btn fd-btn--sm" :disabled="disabled" @click="manual = false">Pick from list</button>
+    </template>
+  </div>
+</template>

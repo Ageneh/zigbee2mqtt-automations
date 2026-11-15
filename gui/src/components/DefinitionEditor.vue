@@ -1,17 +1,23 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import EntityPicker from './EntityPicker.vue';
+import { entityGroups, sceneGroups } from '../discoveryOptions.js';
 
 // A structured editor: every field the extension understands gets an input. There is deliberately
 // no free-form YAML box, so a definition can only be saved in a shape the extension validates.
 const props = defineProps({
   name: { type: String, required: true },
   definition: { type: Object, required: true },
+  discovery: { type: Object, default: undefined },
 });
+
+const entityOptions = computed(() => entityGroups(props.discovery));
+const sceneOptions = computed(() => sceneGroups(props.discovery));
 
 const emit = defineEmits(['cancel', 'save']);
 
 const TRIGGER_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'text' },
+  { key: 'entity', label: 'entity', type: 'entity' },
   { key: 'time', label: 'time (hh:mm:ss or suncalc)', type: 'text' },
   { key: 'attribute', label: 'attribute', type: 'text' },
   { key: 'action', label: 'action', type: 'text' },
@@ -24,7 +30,7 @@ const TRIGGER_FIELDS = [
 ];
 
 const CONDITION_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'text' },
+  { key: 'entity', label: 'entity', type: 'entity' },
   { key: 'attribute', label: 'attribute', type: 'text' },
   { key: 'state', label: 'state', type: 'text' },
   { key: 'equal', label: 'equal', type: 'text' },
@@ -38,8 +44,8 @@ const CONDITION_FIELDS = [
 ];
 
 const ACTION_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'text' },
-  { key: 'scene', label: 'scene', type: 'text' },
+  { key: 'entity', label: 'entity', type: 'entity' },
+  { key: 'scene', label: 'scene', type: 'scene' },
   { key: 'turn_off_after', label: 'turn_off_after (s)', type: 'number' },
 ];
 
@@ -206,10 +212,11 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="triggers.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in TRIGGER_FIELDS" :key="field.key" class="fd-field">
+            <div v-for="field in TRIGGER_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
-              <input v-model="trigger.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </label>
+              <EntityPicker v-if="field.type === 'entity'" v-model="trigger.fields[field.key]" :options="entityOptions" />
+              <input v-else v-model="trigger.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+            </div>
           </div>
         </div>
       </section>
@@ -227,10 +234,11 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="conditions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in CONDITION_FIELDS" :key="field.key" class="fd-field">
+            <div v-for="field in CONDITION_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
-              <input v-model="condition.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </label>
+              <EntityPicker v-if="field.type === 'entity'" v-model="condition.fields[field.key]" :options="entityOptions" />
+              <input v-else v-model="condition.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+            </div>
           </div>
         </div>
       </section>
@@ -248,10 +256,21 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="actions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in ACTION_FIELDS" :key="field.key" class="fd-field">
+            <div v-for="field in ACTION_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
-              <input v-model="action.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </label>
+              <EntityPicker
+                v-if="field.type === 'entity'"
+                v-model="action.fields[field.key]"
+                :options="entityOptions"
+              />
+              <EntityPicker
+                v-else-if="field.type === 'scene'"
+                v-model="action.fields[field.key]"
+                :options="sceneOptions"
+                placeholder="scene name"
+              />
+              <input v-else v-model="action.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+            </div>
             <label class="fd-field">
               <span class="fd-label">payload</span>
               <select v-model="action.payload.preset" class="fd-select">

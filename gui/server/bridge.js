@@ -1,11 +1,13 @@
 import { EventEmitter } from 'node:events';
 import mqtt from 'mqtt';
+import { buildDiscovery } from './discovery.js';
 
 /**
  * The only thing in the service that speaks MQTT.
  *
- * It holds the connection to the broker, mirrors the extension's retained state, forwards its
- * event stream, and turns a request/response topic pair into one promise.
+ * It holds the connection to the broker, mirrors the extension's retained state, reads z2m's own
+ * retained bridge topics for discovery, forwards its event stream, and turns a request/response
+ * topic pair into one promise.
  */
 export class AutomationsBridge extends EventEmitter {
   /**
@@ -19,13 +21,34 @@ export class AutomationsBridge extends EventEmitter {
     this.state = undefined;
     this.connected = false;
     this.pending = new Map();
+    this.permitPending = new Map();
     this.client = undefined;
     this.nextTransaction = 0;
+
+    // Raw z2m bridge payloads, kept exactly as received so the discovery model is rebuilt from
+    // source every time one of them changes.
+    this.bridge = {
+      devices: undefined,
+      groups: undefined,
+      info: undefined,
+      state: undefined,
+      lastRead: undefined,
+    };
   }
 
   /**
-   * Connect and subscribe. Reconnects are handled by the MQTT client itself; a subscription is
-   * re-issued on every reconnect because a clean session drops it.
+   * The topics this bridge reads from z2m itself. They are all retained, so a subscriber that
+   * connects late still gets the current picture without asking anyone.
+   *
+   * @returns {string[]} bridge topic list
+   */
+  bridgeTopics() {
+    return [`${this.baseTopic}/bridge/devices`, `${this.baseTopic}/bridge/groups`, `${this.baseTopic}/bridge/info`, `${this.baseTopic}/bridge/state`];
+  }
+
+  /**
+   * Connect and subscribe. Reconnects are handled by the MQTT client itself; subscriptions are
+   * re-issued on every reconnect because a clean session drops them.
    */
   start() {
     const { url, username, password } = this.config.mqtt;
@@ -37,7 +60,7 @@ export class AutomationsBridge extends EventEmitter {
     this.client.on('connect', () => {
       this.connected = true;
       this.client.subscribe(
-        [`${this.prefix}/state`, `${this.prefix}/event`, `${this.prefix}/response/+`],
+        [`${this.prefix}/state`, `${this.prefix}/event`, `${this.prefix}/response/+`, ...this.bridgeTopics(), `${this.baseTopic}/bridge/response/+`],
         { qos: 1 },
         (error) => {
           if (error) this.emit('error', error);
@@ -64,6 +87,7 @@ export class AutomationsBridge extends EventEmitter {
         return;
       }
       this.emit('state', this.state);
+      this.emit('discovery', this.discovery());
       return;
     }
     if (topic === `${this.prefix}/event`) {
@@ -100,11 +124,98 @@ export class AutomationsBridge extends EventEmitter {
       } else {
         waiting.resolve(body.data);
       }
+      return;
+    }
+    if (topic.startsWith(`${this.baseTopic}/bridge/response/`)) {
+      this.onBridgeResponse(topic.slice(`${this.baseTopic}/bridge/response/`.length), text);
+      return;
+    }
+    if (topic.startsWith(`${this.baseTopic}/bridge/`)) {
+      this.onBridgeTopic(topic.slice(`${this.baseTopic}/bridge/`.length), text);
     }
   }
 
   /**
-   * Send one request and wait for its response.
+   * Store one retained z2m bridge payload and re-emit the derived discovery model.
+   *
+   * @param {string} name topic below `bridge/` (devices, groups, info, state)
+   * @param {string} text raw payload
+   */
+  onBridgeTopic(name, text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      this.emit('error', new Error(`bridge/${name} carried invalid JSON: ${error.message}`));
+      return;
+    }
+    if (name === 'state') {
+      // z2m publishes a JSON string such as `"online"` or `"offline"`.
+      this.bridge.state = typeof parsed === 'string' ? parsed : parsed?.state ?? null;
+    } else if (name === 'devices' || name === 'groups') {
+      if (!Array.isArray(parsed)) {
+        this.emit('error', new Error(`bridge/${name} was not an array`));
+        return;
+      }
+      this.bridge[name] = parsed;
+    } else if (name === 'info') {
+      this.bridge.info = parsed;
+    } else {
+      return;
+    }
+    this.bridge.lastRead = new Date().toISOString();
+    this.emit('discovery', this.discovery());
+  }
+
+  /**
+   * Resolve a pending `bridge/request/*` promise from z2m's own response topic.
+   *
+   * @param {string} op operation name, e.g. `permit_join`
+   * @param {string} text raw response payload
+   */
+  onBridgeResponse(op, text) {
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      this.emit('error', new Error(`bridge/response/${op} carried invalid JSON: ${error.message}`));
+      return;
+    }
+    const transaction = body.transaction;
+    const waiting = transaction === undefined ? undefined : this.permitPending.get(transaction);
+    if (!waiting) return;
+    this.permitPending.delete(transaction);
+    clearTimeout(waiting.timer);
+    if (body.status === 'error') {
+      const error = new Error(body.error ?? `bridge request ${op} failed`);
+      error.status = body.status;
+      error.data = body.data;
+      error.op = op;
+      waiting.reject(error);
+    } else {
+      waiting.resolve(body.data);
+    }
+  }
+
+  /**
+   * The current discovery model, rebuilt from whatever bridge payloads have arrived.
+   *
+   * @returns {object} discovery model
+   */
+  discovery() {
+    return buildDiscovery({
+      devices: this.bridge.devices,
+      groups: this.bridge.groups,
+      info: this.bridge.info,
+      bridgeState: this.bridge.state,
+      connected: this.connected,
+      lastRead: this.bridge.lastRead,
+      state: this.state,
+    });
+  }
+
+  /**
+   * Send one request to the extension and wait for its response.
    *
    * @param {string} op operation name, used as the topic segment
    * @param {Record<string, unknown>} payload request body
@@ -138,6 +249,43 @@ export class AutomationsBridge extends EventEmitter {
   }
 
   /**
+   * Open or close z2m's permit-join window. This is the one write the console can make, and it is
+   * only ever called from an explicit user action in `app.js`.
+   *
+   * The request shape is z2m's own: `{time}` in seconds, `0` to disable
+   * (zigbee2mqtt/dist/extension/bridge.js `permitJoin`, types/api.d.ts `bridge/request/permit_join`).
+   *
+   * @param {number} time seconds to stay open, 0 to close
+   * @param {number} [timeoutMs] how long to wait for z2m's answer
+   * @returns {Promise<unknown>} z2m's response data
+   */
+  permitJoin(time, timeoutMs = this.config.requestTimeoutMs) {
+    if (!this.client || !this.connected) {
+      return Promise.reject(new Error('not connected to the MQTT broker'));
+    }
+    this.nextTransaction += 1;
+    const transaction = `gui-permit-${process.pid}-${this.nextTransaction}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.permitPending.delete(transaction);
+        const error = new Error(`no response to permit_join within ${timeoutMs} ms`);
+        error.op = 'permit_join';
+        error.timeout = true;
+        reject(error);
+      }, timeoutMs);
+      timer.unref?.();
+      this.permitPending.set(transaction, { resolve, reject, timer });
+      this.client.publish(`${this.baseTopic}/bridge/request/permit_join`, JSON.stringify({ time, transaction }), { qos: 1 }, (error) => {
+        if (error) {
+          clearTimeout(timer);
+          this.permitPending.delete(transaction);
+          reject(error);
+        }
+      });
+    });
+  }
+
+  /**
    * Close the connection and fail everything still waiting.
    */
   async stop() {
@@ -145,6 +293,11 @@ export class AutomationsBridge extends EventEmitter {
       clearTimeout(waiting.timer);
       waiting.reject(new Error('service stopped'));
       this.pending.delete(transaction);
+    }
+    for (const [transaction, waiting] of this.permitPending) {
+      clearTimeout(waiting.timer);
+      waiting.reject(new Error('service stopped'));
+      this.permitPending.delete(transaction);
     }
     if (!this.client) return;
     await new Promise((resolve) => this.client.end(false, {}, resolve));

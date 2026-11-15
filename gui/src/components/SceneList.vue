@@ -1,10 +1,15 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../api.js';
+import EntityPicker from './EntityPicker.vue';
+import { entityGroups } from '../discoveryOptions.js';
 
 const props = defineProps({
   scenes: { type: Array, default: () => [] },
+  discovery: { type: Object, default: undefined },
 });
+
+const entityOptions = computed(() => entityGroups(props.discovery));
 
 const emit = defineEmits(['changed']);
 
@@ -143,10 +148,10 @@ onMounted(load);
           <input v-model="editor.name" class="fd-input" :disabled="editor.name !== ''" />
         </label>
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-row fd-row-wrap">
-          <label class="fd-field">
+          <div class="fd-field">
             <span class="fd-label">entity</span>
-            <input v-model="row.entity" class="fd-input" />
-          </label>
+            <EntityPicker v-model="row.entity" :options="entityOptions" />
+          </div>
           <label class="fd-field" style="flex: 1">
             <span class="fd-label">payload (turn_on, turn_off, toggle or JSON)</span>
             <input v-model="row.payload" class="fd-input fd-input--mono" />

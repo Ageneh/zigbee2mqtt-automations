@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, subscribe } from './api.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
+import DiscoveryPanel from './components/DiscoveryPanel.vue';
 import EventFeed from './components/EventFeed.vue';
 import SceneList from './components/SceneList.vue';
 
@@ -15,6 +16,7 @@ const logoDarkSrc = './branding/logo-z2auto-dark@2x.png';
 const view = ref('automations');
 const selected = ref(undefined);
 const state = ref(undefined);
+const discovery = ref(undefined);
 const events = ref([]);
 const connected = ref(false);
 const error = ref(undefined);
@@ -35,6 +37,15 @@ async function loadState() {
   } catch (failure) {
     // 503 means the extension has not published yet: not an error worth a red banner.
     if (failure.status !== 503) error.value = failure.message;
+  }
+}
+
+async function loadDiscovery() {
+  try {
+    discovery.value = await api.discovery();
+  } catch (failure) {
+    // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
+    error.value = failure.message;
   }
 }
 
@@ -59,10 +70,13 @@ function back() {
 }
 
 onMounted(async () => {
-  await loadState();
+  await Promise.all([loadState(), loadDiscovery()]);
   source = subscribe({
     onState: (next) => {
       state.value = next;
+    },
+    onDiscovery: (next) => {
+      discovery.value = next;
     },
     onEvent,
     onConnection: (status) => {
@@ -100,6 +114,7 @@ onBeforeUnmount(() => source?.close());
         Automations
       </button>
       <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), (selected = undefined)">Scenes</button>
+      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), (selected = undefined)">Discovery</button>
       <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), (selected = undefined)">Event feed</button>
     </nav>
 
@@ -107,11 +122,12 @@ onBeforeUnmount(() => source?.close());
       <div v-if="error" class="fd-error" style="margin-bottom: var(--fd-4)">{{ error }}</div>
 
       <template v-if="view === 'automations'">
-        <AutomationDetail v-if="selected" :name="selected" @back="back" @changed="loadState" />
+        <AutomationDetail v-if="selected" :name="selected" :discovery="discovery" @back="back" @changed="loadState" />
         <AutomationList v-else :automations="automations" @open="open" />
       </template>
 
-      <SceneList v-else-if="view === 'scenes'" :scenes="scenes" @changed="loadState" />
+      <SceneList v-else-if="view === 'scenes'" :scenes="scenes" :discovery="discovery" @changed="loadState" />
+      <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />
       <EventFeed v-else :events="events" :automations="automations" />
     </main>
   </div>

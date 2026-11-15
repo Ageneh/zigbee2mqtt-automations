@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { createServer as createNetServer } from 'node:net';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Aedes } from 'aedes';
+import mqtt from 'mqtt';
+import { createApp } from '../server/app.js';
+import { AutomationsBridge } from '../server/bridge.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(here, '..', 'dist');
+const BASE_TOPIC = 'zigbee2mqtt';
+
+/**
+ * Start an in-process broker and return its URL and a stop function.
+ *
+ * @returns {Promise<{url: string, stop: () => Promise<void>}>} broker handle
+ */
+async function startBroker() {
+  const broker = await Aedes.createBroker();
+  const server = createNetServer(broker.handle);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    url: `mqtt://127.0.0.1:${port}`,
+    stop: () =>
+      new Promise((resolve) => {
+        server.close(() => {
+          const closed = broker.close();
+          if (closed && typeof closed.then === 'function') closed.then(resolve);
+          else resolve();
+        });
+      }),
+  };
+}
+
+/**
+ * A z2m-shaped stub: it answers `bridge/request/permit_join` the way zigbee2mqtt 2.6.1 does and
+ * republishes `bridge/info` with the resulting permit-join state, exactly as `onPermitJoinChanged`
+ * does. It also serves a device and a group so discovery is reachable.
+ *
+ * @param {string} url broker URL
+ * @returns {Promise<{requests: Array<{time: number, transaction?: string}>, publish: (topic: string, body: unknown) => void, stop: () => Promise<void>}>} stub
+ */
+async function startZ2mStub(url) {
+  const client = mqtt.connect(url, { reconnectPeriod: 0 });
+  const requests = [];
+  await new Promise((resolve, reject) => {
+    client.once('connect', resolve);
+    client.once('error', reject);
+  });
+  await new Promise((resolve) => client.subscribe(`${BASE_TOPIC}/bridge/request/permit_join`, resolve));
+
+  const publish = (topic, body, retain = true) => client.publish(`${BASE_TOPIC}/${topic}`, JSON.stringify(body), { retain });
+
+  client.on('message', (topic, payload) => {
+    if (topic !== `${BASE_TOPIC}/bridge/request/permit_join`) return;
+    const body = JSON.parse(payload.toString('utf8'));
+    requests.push({ time: body.time, transaction: body.transaction });
+    const time = Number(body.time);
+    // The answer, then the same `bridge/info` republish z2m performs on every permit-join change.
+    client.publish(`${BASE_TOPIC}/bridge/response/permit_join`, JSON.stringify({ status: 'ok', data: { time }, transaction: body.transaction }));
+    publish('bridge/info', { permit_join: time > 0, permit_join_end: time > 0 ? Date.now() + time * 1000 : undefined });
+  });
+
+  publish('bridge/devices', [
+    {
+      friendly_name: 'Lamp',
+      ieee_address: '0x00158d0001a2b3c4',
+      type: 'Router',
+      definition: { model: 'LED1545G12', vendor: 'IKEA', exposes: [{ type: 'light', features: [{ type: 'binary', property: 'state' }, { type: 'numeric', property: 'brightness' }] }] },
+      endpoints: {},
+    },
+  ]);
+  publish('bridge/groups', [{ id: 1, friendly_name: 'Downstairs', members: [], scenes: [] }]);
+  publish('bridge/info', { permit_join: false });
+  publish('bridge/state', 'online');
+
+  return {
+    requests,
+    publish: (topic, body) => publish(topic, body),
+    stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
+  };
+}
+
+/**
+ * Poll a function until it returns a truthy value or the deadline passes.
+ *
+ * @param {() => Promise<any>} fn probe
+ * @param {string} what description for the failure
+ * @param {number} [timeoutMs] how long to wait
+ * @returns {Promise<any>} the first truthy value
+ */
+async function waitFor(fn, what, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await fn();
+    if (last) return last;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out waiting for ${what}; last value: ${JSON.stringify(last)}`);
+}
+
+describe('discovery and pairing', () => {
+  let broker;
+  let stub;
+  let bridge;
+  let server;
+  let origin;
+
+  const discovery = async () => (await fetch(`${origin}/api/discovery`)).json();
+
+  before(async () => {
+    broker = await startBroker();
+    stub = await startZ2mStub(broker.url);
+    bridge = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
+    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${server.address().port}`;
+    await waitFor(async () => (await discovery()).reachable === true, 'discovery to become reachable');
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await bridge.stop();
+    await stub.stop();
+    await broker.stop();
+  });
+
+  it('serves the live discovery model from the retained bridge topics', async () => {
+    const model = await discovery();
+    assert.equal(model.reachable, true);
+    assert.equal(model.bridge_state, 'online');
+    assert.equal(model.devices.length, 1);
+    assert.equal(model.devices[0].friendly_name, 'Lamp');
+    assert.equal(model.devices[0].capabilities.brightness, true);
+    assert.equal(model.groups[0].friendly_name, 'Downstairs');
+  });
+
+  it('publishes nothing on the permit-join topic before a click', async () => {
+    await discovery();
+    assert.equal(stub.requests.length, 0);
+  });
+
+  it('opens permit join with the exact z2m request shape', async () => {
+    const response = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 240 }),
+    });
+    assert.equal(response.status, 200);
+    const request = await waitFor(() => stub.requests[0], 'the permit-join request');
+    assert.equal(request.time, 240);
+    assert.match(String(request.transaction), /^gui-permit-/);
+
+    const model = await waitFor(async () => {
+      const next = await discovery();
+      return next.permit_join.active ? next : undefined;
+    }, 'permit join to become active');
+    assert.equal(model.permit_join.active, true);
+    // The countdown is the broker's absolute end time, within a second of four minutes from now.
+    assert.ok(model.permit_join.end > Date.now() + 239_000, `end ${model.permit_join.end} is ~4 minutes ahead`);
+    assert.ok(model.permit_join.end <= Date.now() + 240_000, `end ${model.permit_join.end} is not beyond four minutes`);
+  });
+
+  it('closes permit join early with time 0', async () => {
+    const response = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 0 }),
+    });
+    assert.equal(response.status, 200);
+    const request = await waitFor(() => stub.requests.find((entry) => entry.time === 0), 'the early-close request');
+    assert.equal(request.time, 0);
+
+    const model = await waitFor(async () => {
+      const next = await discovery();
+      return next.permit_join.active === false ? next : undefined;
+    }, 'permit join to close');
+    assert.equal(model.permit_join.active, false);
+  });
+
+  it('rejects a bad time value', async () => {
+    const response = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 999 }),
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it('disables the control and says why when the broker is not connected', async () => {
+    const offline = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
+    offline.on('error', () => {});
+    const offlineServer = createApp({ config: { basePath: '', requestTimeoutMs: 300 }, bridge: offline, distDir });
+    await new Promise((resolve) => offlineServer.listen(0, '127.0.0.1', resolve));
+    const offlineOrigin = `http://127.0.0.1:${offlineServer.address().port}`;
+    try {
+      const model = await (await fetch(`${offlineOrigin}/api/discovery`)).json();
+      assert.equal(model.connected, false);
+      assert.equal(model.reachable, false);
+      const response = await fetch(`${offlineOrigin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 240 }),
+      });
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).error, /not connected/);
+    } finally {
+      await new Promise((resolve) => offlineServer.close(resolve));
+      await offline.stop();
+    }
+  });
+});
