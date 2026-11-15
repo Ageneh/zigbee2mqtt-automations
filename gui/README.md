@@ -1,7 +1,11 @@
-# Automations console
+# z2auto console
 
-A web console for the zigbee2mqtt automations extension. It is a separate service: it never runs
-inside zigbee2mqtt, so a bug in the console cannot take z2m down.
+The web console of z2auto, the automations and scenes extension for zigbee2mqtt. It is a separate
+service: it never runs inside zigbee2mqtt, so a bug in the console cannot take z2m down.
+
+The branding comes from `branding/m1-hex-bulb/export/` at the repository root and is copied into
+`gui/public/branding/`, because the built app cannot reach outside its own root. Every reference to
+it is relative, so the console keeps its logo, wordmark and favicon when served under a prefix.
 
 ## How it fits together
 

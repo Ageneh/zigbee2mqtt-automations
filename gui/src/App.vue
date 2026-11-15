@@ -6,6 +6,12 @@ import AutomationList from './components/AutomationList.vue';
 import EventFeed from './components/EventFeed.vue';
 import SceneList from './components/SceneList.vue';
 
+// Bound rather than written into the template: a literal `src="./..."` is treated by the Vue
+// compiler as an asset import, while a runtime string stays a plain relative URL, which is what
+// keeps the logo reachable when the console is mounted under a path prefix.
+const logoSrc = './branding/logo-z2auto@2x.png';
+const logoDarkSrc = './branding/logo-z2auto-dark@2x.png';
+
 const view = ref('automations');
 const selected = ref(undefined);
 const state = ref(undefined);
@@ -75,7 +81,13 @@ onBeforeUnmount(() => source?.close());
 <template>
   <div class="fd-shell">
     <header class="fd-topbar">
-      <div class="fd-brand">Automations <span>console</span></div>
+      <div class="fd-brand">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" :srcset="logoDarkSrc" />
+          <img class="fd-brand-logo" :src="logoSrc" alt="z2auto" />
+        </picture>
+        <span>console</span>
+      </div>
       <div class="fd-topbar-spacer" />
       <span class="fd-pill" :class="connected ? 'fd-pill--ok' : 'fd-pill--warn'" data-testid="connection">
         {{ connected ? 'broker connected' : 'broker offline' }}

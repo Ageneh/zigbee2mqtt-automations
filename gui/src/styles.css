@@ -149,9 +149,19 @@ a {
 }
 
 .fd-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--fd-3);
   font-size: var(--fd-size-title);
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+/* The lockup is 494x160; 22px tall keeps the topbar height and the wordmark legible. */
+.fd-brand-logo {
+  display: block;
+  height: 22px;
+  width: auto;
 }
 
 .fd-brand span {
