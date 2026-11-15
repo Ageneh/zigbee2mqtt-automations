@@ -89,6 +89,21 @@ Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** wher
 
 The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee2mqtt-scenes`, even though the product is now called z2auto. They are the wire contract that existing automations, scripts and dashboards publish to, so renaming them would silently break every existing setup. Treat them as fixed.
 
+# Web console
+
+A separate web console lives in `gui/`. It is a small Node service plus a Vue frontend; it never runs inside zigbee2mqtt and talks to the extension over MQTT. See [gui/README.md](gui/README.md) to run it and to configure it.
+
+The extension exposes the console's topic contract under your `base_topic`:
+
+| Topic | Retained | Payload |
+|---|---|---|
+| `<base_topic>/automations/state` | yes | every automation with its active flag, trigger kind, next fire, pending `for` timer, last run and last error, plus the scene names |
+| `<base_topic>/automations/event` | no | one record per trigger, failed condition, run and error |
+| `<base_topic>/automations/request/<op>` | no | a request body; every request carries a `transaction` |
+| `<base_topic>/automations/response/<op>` | no | `{status: "ok" \| "error", data, error?, transaction?}` |
+
+Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `test`, `run`, `history`, `scenes`, `scene_save`, `scene_remove`, `scene_run`, `reload`. `save`, `remove`, `scene_save` and `scene_remove` persist to `automations.yaml` and `scenes.yaml` and apply in-process, so no zigbee2mqtt restart is needed. `reload` re-reads both files without reconstructing the extension.
+
 # Config file automations.yaml:
 
 ```

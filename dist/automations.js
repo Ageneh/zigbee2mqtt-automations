@@ -211,7 +211,6 @@ class AutomationsExtension {
         this.automationsTopicRegex = new RegExp(`^${this.automationsTopic}\/(.*)`);
         // eslint-disable-next-line no-useless-escape
         this.scenesTopicRegex = new RegExp(`^${this.scenesTopic}\/(.*)`);
-        // eslint-disable-next-line no-useless-escape
         this.requestTopicRegex = new RegExp(`^${this.mqttBaseTopic}/${this.topicPrefix}/request/([a-z_]+)$`);
         this.logger.info(`[z2auto] Loading automations.js`);
         if (!this.parseConfig())
@@ -235,7 +234,7 @@ class AutomationsExtension {
      * Returns false only when automations.yaml itself cannot be read: that is the one case in which
      * the extension has nothing to run.
      *
-     * @returns true when automations.yaml was read
+     * @returns {boolean} true when automations.yaml was read
      */
     parseConfig() {
         this.loadScenes();
@@ -276,7 +275,7 @@ class AutomationsExtension {
      * Read automations.yaml, keep the definitions as they are on disk and register each entry.
      * A single bad automation is logged and skipped (T-41).
      *
-     * @returns true when automations.yaml was read
+     * @returns {boolean} true when automations.yaml was read
      */
     loadAutomations() {
         let configAutomations = {};
@@ -423,7 +422,7 @@ class AutomationsExtension {
      * load still logs only the first one. `path` names the part of the definition that is wrong.
      *
      * @param configAutomation the definition to check
-     * @returns every problem found; an empty list means the definition is valid
+     * @returns {ValidationIssue[]} every problem found; an empty list means the definition is valid
      */
     validateAutomation(configAutomation) {
         const issues = [];
@@ -850,6 +849,9 @@ class AutomationsExtension {
             }
             if (typeof payload.transaction === 'string')
                 transaction = payload.transaction;
+            if (!AUTOMATION_OPS.includes(op)) {
+                throw new RequestError(`unknown op ${op}`, 'unknown_op');
+            }
             const data = this.runOp(op, payload);
             this.publishResponse(op, { status: 'ok', data, transaction });
         }

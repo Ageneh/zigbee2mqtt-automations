@@ -100,13 +100,11 @@ function askRemove() {
 }
 
 async function confirmRemove() {
-  const target = confirming.value;
   confirming.value = undefined;
   await act('remove', async () => {
     await api.remove(props.name, hash.value);
     emit('back');
   });
-  void target;
 }
 
 async function saveDefinition(next) {
