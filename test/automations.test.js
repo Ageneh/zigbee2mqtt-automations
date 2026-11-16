@@ -224,3 +224,27 @@ describe('FIX-14 run now executes the action list once', () => {
     }
   });
 });
+
+describe('FIX-15 a missing scene is skipped, not thrown', () => {
+  it('keeps running the sibling actions and records the missing scene', async () => {
+    const fixture = setup({
+      automations: {
+        bedtime: {
+          trigger: { entity: 'lamp', state: 'ON' },
+          action: [{ scene: 'evening' }, { entity: 'desk', payload: 'turn_on' }],
+        },
+      },
+      scenes: { evening: [{ entity: 'lamp', payload: 'turn_off' }] },
+    });
+    try {
+      await fixture.extension.start();
+      assert.equal(request(fixture.host, 'scene_remove', { name: 'evening' }).status, 'ok');
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/desk/set', payload: { state: 'ON' } }], 'the sibling action still ran');
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'bedtime');
+      assert.match(summary.last_error.message, /evening/, JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

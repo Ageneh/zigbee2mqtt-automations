@@ -1609,9 +1609,19 @@ class AutomationsExtension {
             // not fall through to the entity path, where resolveEntity(undefined) throws (T-40).
             if (action.scene !== undefined) {
                 const sceneName = String(action.scene);
+                const sceneActions = this.scenes[sceneName];
+                // A scene deleted after the definition was written must skip this action, not throw:
+                // toArray(undefined) is [undefined], and reading it ended the rest of the action list
+                // (FIX-15).
+                if (sceneActions === undefined) {
+                    const message = `scene #${sceneName}# not found`;
+                    this.logger.error(`[z2auto] ${message} so ignoring this action`);
+                    this.recordError(automation.name, message);
+                    continue;
+                }
                 this.log.warning(`Executing scene: ${sceneName}`);
                 executed.push({ scene: sceneName });
-                this.runActions({ name: sceneName }, toArray(this.scenes[sceneName]));
+                this.runActions({ name: sceneName }, toArray(sceneActions));
                 continue;
             }
             // Check if action is entity and run it
