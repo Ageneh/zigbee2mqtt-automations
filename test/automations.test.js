@@ -145,3 +145,58 @@ describe('FIX-02 a failed reload keeps the engine running and the state honest',
     }
   });
 });
+
+describe('FIX-03 multi-entity triggers and per-instance for timers', () => {
+  it('registers one instance per entity of an array trigger and fires on either', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const definition = { trigger: { entity: ['lamp', 'desk'], state: 'ON' }, action: LAMP_ON };
+      const saved = request(fixture.host, 'save', { name: 'both', definition });
+      assert.equal(saved.status, 'ok', JSON.stringify(saved));
+      assert.equal(fixture.extension.eventAutomations['0x001'].length, 1);
+      assert.equal(fixture.extension.eventAutomations['0x002'].length, 1);
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      fixture.host.emitStateChange('0x002', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.equal(sends(fixture).length, 2, 'each entity of the array triggers the automation');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('names the entity that does not resolve in an array trigger', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'validate', {
+        definition: { trigger: { entity: ['lamp', 'nope'], state: 'ON' }, action: LAMP_ON },
+      });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.valid, false);
+      assert.ok(
+        response.data.errors.some((issue) => issue.message.includes('#nope#')),
+        JSON.stringify(response.data.errors),
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('gives two automations on one shared trigger object their own for timer', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      // A YAML anchor hands both automations the same trigger object; js-yaml shares it.
+      const shared = { entity: 'lamp', state: 'ON', for: 5 };
+      fixture.extension.registerAutomation('first', { trigger: shared, action: LAMP_ON });
+      fixture.extension.registerAutomation('second', { trigger: shared, action: [{ entity: 'desk', payload: 'turn_on' }] });
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.equal(fixture.extension.triggerForTimeouts.size, 2, 'one for timer per instance');
+      assert.equal(fixture.extension.pendingFor.size, 2);
+      fixture.clock.tick(5 * 1000);
+      assert.equal(sends(fixture).length, 2, 'both automations run once');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

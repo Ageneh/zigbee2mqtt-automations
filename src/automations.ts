@@ -374,8 +374,10 @@ class AutomationsExtension {
   private readonly eventAutomations: EventAutomations = {};
   private timeAutomations: TimeAutomations = {};
   // One handle per trigger instance: two `for` triggers of the same automation must not share a
-  // slot, and a time trigger must not share a slot with an event trigger (T-44, T-15).
-  private readonly triggerForTimeouts = new Map<ConfigTrigger, NodeJS.Timeout>();
+  // slot, and a time trigger must not share a slot with an event trigger (T-44, T-15). The key is
+  // the instance, not the trigger object: per-entity instances of one trigger, and automations
+  // joined by a YAML anchor, would otherwise share the same slot (FIX-03).
+  private readonly triggerForTimeouts = new Map<EventAutomation, NodeJS.Timeout>();
   private readonly timeTriggerTimeouts = new Map<TimeAutomation, NodeJS.Timeout>();
   private readonly turnOffAfterTimeouts: Record<string, NodeJS.Timeout>;
   private midnightTimeout: NodeJS.Timeout | undefined;
@@ -655,10 +657,7 @@ class AutomationsExtension {
       }
       if (trigger.entity !== undefined) {
         const eventTrigger = trigger as ConfigEventTrigger;
-        if (!this.zigbee.resolveEntity(eventTrigger.entity)) {
-          this.logger.error(`[z2auto] Config validation error for [${key}]: trigger entity #${eventTrigger.entity}# not found`);
-          return;
-        }
+        // Validation already resolved every id; the loop below is the one that reports a miss.
         this.logger.info(`[z2auto] Registering event automation [${key}] trigger: entity #${eventTrigger.entity}#`);
         const entities = toArray(eventTrigger.entity);
         for (const entity of entities) {
@@ -683,6 +682,16 @@ class AutomationsExtension {
         }
       }
     } // for (const trigger of triggers)
+  }
+
+  /**
+   * The first id of a trigger's entity list that z2m cannot resolve.
+   *
+   * @param entity one entity id or a list of them
+   * @returns {EntityId | undefined} the missing id, or undefined when every id resolves
+   */
+  private firstUnresolvedEntity(entity: EntityId | EntityId[]): EntityId | undefined {
+    return toArray(entity).find((id) => !this.zigbee.resolveEntity(id));
   }
 
   /**
@@ -726,9 +735,14 @@ class AutomationsExtension {
         push(path, 'trigger entity not defined');
         continue;
       }
-      if (!trigger.time && !this.zigbee.resolveEntity(trigger.entity)) {
-        push(path, `trigger entity #${trigger.entity}# not found`);
-        continue;
+      // An entity may be one id or a list: check every id, and name the first that is missing.
+      // Passing the list itself to resolveEntity made every array trigger "not found" (FIX-03).
+      if (!trigger.time) {
+        const missing = this.firstUnresolvedEntity(trigger.entity);
+        if (missing !== undefined) {
+          push(path, `trigger entity #${missing}# not found`);
+          continue;
+        }
       }
       if (trigger.time !== undefined) {
         const timeTrigger = trigger as ConfigTimeTrigger;
@@ -752,12 +766,11 @@ class AutomationsExtension {
       if (eventTrigger.for !== undefined && !isDurationInSeconds(eventTrigger.for)) {
         push(path, `trigger for #${eventTrigger.for}# is not a number of seconds`);
       }
-      // Every entity of a multi-entity trigger must resolve.
+      // Every entity of a multi-entity trigger must resolve, including a trigger that also has a time.
       if (trigger.entity !== undefined) {
-        for (const entity of toArray(eventTrigger.entity)) {
-          if (!this.zigbee.resolveEntity(entity)) {
-            push(path, `trigger entity #${entity}# not found`);
-          }
+        const missing = this.firstUnresolvedEntity(eventTrigger.entity);
+        if (missing !== undefined) {
+          push(path, `trigger entity #${missing}# not found`);
         }
       }
     }
@@ -1977,11 +1990,11 @@ class AutomationsExtension {
 
   // Stop the trigger_for timeout of this trigger instance
   private stopTriggerForTimeout(automation: EventAutomation): void {
-    const timeout = this.triggerForTimeouts.get(automation.trigger);
+    const timeout = this.triggerForTimeouts.get(automation);
     if (timeout) {
       this.logger.debug(`[z2auto] Stop trigger-for timeout for automation [${automation.name}]`);
       clearTimeout(timeout);
-      this.triggerForTimeouts.delete(automation.trigger);
+      this.triggerForTimeouts.delete(automation);
       this.pendingFor.delete(automation);
       this.publishState();
     }
@@ -1995,7 +2008,7 @@ class AutomationsExtension {
     }
     this.logger.debug(`[z2auto] Start ${automation.trigger.for} seconds trigger-for timeout for automation [${automation.name}]`);
     const timeout = setTimeout(() => {
-      this.triggerForTimeouts.delete(automation.trigger);
+      this.triggerForTimeouts.delete(automation);
       this.pendingFor.delete(automation);
       // A throw in this timer callback would end the z2m process (T-40).
       this.guard(`Trigger-for timeout for automation [${automation.name}]`, automation.name, () => {
@@ -2005,7 +2018,7 @@ class AutomationsExtension {
     }, automation.trigger.for * 1000);
     timeout.unref();
     // One handle per trigger: two `for` triggers of one automation used to share a slot (T-44).
-    this.triggerForTimeouts.set(automation.trigger, timeout);
+    this.triggerForTimeouts.set(automation, timeout);
     // The GUI shows how long a `for` trigger has been holding and when it will fire (T-09/G7).
     const started = new Date();
     this.pendingFor.set(automation, {
@@ -2024,7 +2037,7 @@ class AutomationsExtension {
     if (triggerResult === null) {
       return;
     }
-    const timeout = this.triggerForTimeouts.get(automation.trigger);
+    const timeout = this.triggerForTimeouts.get(automation);
     if (timeout) {
       this.logger.debug(`[z2auto] Waiting trigger-for timeout for automation [${automation.name}]`);
       return;
