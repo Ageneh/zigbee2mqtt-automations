@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../src/describe.js';
+
+// Entries below are the shapes `src/automations.ts` writes into a definition and into an event
+// record. Each one becomes an identifier plus parts in words, never JSON.
+
+const devices = [
+  { friendly_name: 'Lamp', ieee_address: '0x00158d0001a2b3c4' },
+  { friendly_name: 'Kitchen Plug', ieee_address: '0x00158d0001a2b3c5' },
+];
+
+describe('describeTrigger', () => {
+  it('describes an event trigger', () => {
+    const described = describeTrigger({ entity: 'Lamp', action: 'on', for: 30 });
+    assert.equal(described.identifier, 'Lamp');
+    assert.deepEqual(described.parts, [
+      { key: 'action', value: 'turn on' },
+      { key: 'for', value: 'at least 30 s' },
+    ]);
+  });
+
+  it('says toggle instead of turn toggle', () => {
+    const described = describeTrigger({ entity: 'Lamp', action: 'toggle' });
+    assert.deepEqual(described.parts, [{ key: 'action', value: 'toggle' }]);
+  });
+
+  it('describes the state and the comparison', () => {
+    const described = describeTrigger({ entity: 'Lamp', attribute: 'brightness', above: 100 });
+    assert.deepEqual(described.parts, [
+      { key: 'attribute', value: 'brightness' },
+      { key: 'above', value: '100' },
+    ]);
+  });
+
+  it('describes a time trigger', () => {
+    assert.deepEqual(describeTrigger({ kind: 'time', time: '18:00' }), {
+      identifier: '',
+      parts: [{ key: 'at', value: '18:00' }],
+    });
+  });
+
+  it('describes a sun trigger', () => {
+    assert.deepEqual(describeTrigger({ kind: 'suncalc', time: 'sunset' }), {
+      identifier: '',
+      parts: [{ key: 'at', value: 'sunset' }],
+    });
+  });
+
+  it('lists several entities', () => {
+    const described = describeTrigger({ entity: ['Lamp', 'Kitchen Plug'], action: 'off' });
+    assert.equal(described.identifier, 'Lamp, Kitchen Plug');
+  });
+
+  it('says nothing for a missing trigger', () => {
+    assert.deepEqual(describeTrigger(undefined), { identifier: '', parts: [] });
+  });
+});
+
+describe('describeCondition', () => {
+  it('describes an entity condition', () => {
+    const described = describeCondition({ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' });
+    assert.equal(described.identifier, 'Lamp');
+    assert.deepEqual(described.parts, [
+      { key: 'attribute', value: 'state' },
+      { key: 'is not', value: '“OFF”' },
+    ]);
+  });
+
+  it('describes a time condition', () => {
+    const described = describeCondition({ after: '18:00', weekday: ['mon', 'tue'] });
+    assert.equal(described.identifier, '');
+    assert.deepEqual(described.parts, [
+      { key: 'after', value: '18:00' },
+      { key: 'on', value: 'mon, tue' },
+    ]);
+  });
+
+  it('describes a range', () => {
+    const described = describeCondition({ between: '08:00-20:00' });
+    assert.deepEqual(described.parts, [{ key: 'between', value: '08:00-20:00' }]);
+  });
+
+  it('says nothing for a missing condition', () => {
+    assert.deepEqual(describeCondition(undefined), { identifier: '', parts: [] });
+  });
+});
+
+describe('describeAction', () => {
+  it('describes an entity action with its payload', () => {
+    const described = describeAction({ entity: 'Lamp', payload: { brightness: 180, color: 'red' } });
+    assert.equal(described.identifier, 'Lamp');
+    assert.deepEqual(described.parts, [
+      { key: 'brightness', value: '180' },
+      { key: 'color', value: 'red' },
+    ]);
+  });
+
+  it('describes the payload sent when it turns off, and when', () => {
+    const described = describeAction({
+      entity: 'Lamp',
+      payload: { state: 'ON' },
+      payload_off: { state: 'OFF' },
+      turn_off_after: 30,
+    });
+    assert.deepEqual(described.parts, [
+      { key: 'state', value: 'ON' },
+      { key: 'off state', value: 'OFF' },
+      { key: 'turn off after', value: '30 s' },
+    ]);
+  });
+
+  it('describes a scene action', () => {
+    assert.deepEqual(describeAction({ scene: 'Movie' }), { identifier: 'Movie', parts: [] });
+  });
+
+  it('says nothing for a missing action', () => {
+    assert.deepEqual(describeAction(undefined), { identifier: '', parts: [] });
+  });
+});
+
+describe('describeEvent', () => {
+  it('normalises an error with the device list', () => {
+    assert.equal(
+      describeEvent({ type: 'error', error: 'action[0]: action entity #Kitchen Plug# not found' }, { devices }),
+      'Action 1: action entity “Kitchen Plug” not found',
+    );
+  });
+
+  it('describes every action a run executed', () => {
+    assert.equal(
+      describeEvent({
+        type: 'ran',
+        actions: [{ entity: 'Lamp', payload: { brightness: 180 } }, { scene: 'Movie' }],
+      }),
+      'Lamp — brightness 180; Movie',
+    );
+  });
+
+  it('says a run with nothing executed did nothing', () => {
+    assert.equal(describeEvent({ type: 'ran', actions: [] }), 'nothing to do');
+  });
+
+  it('describes a condition from its JSON detail', () => {
+    const detail = JSON.stringify({ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' });
+    assert.equal(
+      describeEvent({ type: 'conditions_failed', conditions: [{ index: 0, result: false, detail }] }),
+      'Lamp — attribute state, is not “OFF”',
+    );
+  });
+
+  it('humanises a condition detail that is not JSON', () => {
+    assert.equal(
+      describeEvent(
+        {
+          type: 'conditions_failed',
+          conditions: [{ index: 0, result: false, detail: 'event condition is false for entity #0x00158d0001a2b3c4#' }],
+        },
+        { devices },
+      ),
+      'event condition is false for entity “Lamp”',
+    );
+  });
+
+  it('describes a trigger', () => {
+    assert.equal(describeEvent({ type: 'triggered', trigger: { kind: 'suncalc', time: 'sunset' } }), 'at sunset');
+  });
+
+  it('says nothing for an unknown event type', () => {
+    assert.equal(describeEvent({ type: 'something new' }), '');
+    assert.equal(describeEvent(undefined), '');
+  });
+});
+
+describe('eventTypeLabel', () => {
+  it('names each event type', () => {
+    assert.equal(eventTypeLabel('triggered'), 'triggered');
+    assert.equal(eventTypeLabel('ran'), 'ran');
+    assert.equal(eventTypeLabel('conditions_failed'), 'conditions not met');
+    assert.equal(eventTypeLabel('error'), 'error');
+  });
+
+  it('passes an unknown type through', () => {
+    assert.equal(eventTypeLabel('something new'), 'something new');
+  });
+});

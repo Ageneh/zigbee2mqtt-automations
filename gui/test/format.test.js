@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { clock, formatTime, humanise, kindLabel, relative } from '../src/format.js';
+
+// The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
+// stamp, a feed row "12 min ago". Every case below is a string a person reads.
+
+const NOW = new Date('2026-11-17T22:41:00').getTime();
+
+/**
+ * @param {number} milliseconds offset from the fixed clock
+ * @returns {string} ISO timestamp
+ */
+function offset(milliseconds) {
+  return new Date(NOW + milliseconds).toISOString();
+}
+
+describe('formatTime', () => {
+  it('shows the clock time for a stamp from today', () => {
+    assert.match(formatTime(new Date().toISOString()), /\d{1,2}:\d{2}/);
+  });
+
+  it('shows the date and time for another day', () => {
+    assert.match(formatTime('2020-01-02T03:04:00'), /2020/);
+  });
+
+  it('shows an em dash when there is no stamp', () => {
+    assert.equal(formatTime(undefined), '—');
+    assert.equal(formatTime(null), '—');
+    assert.equal(formatTime(''), '—');
+  });
+
+  it('shows an em dash for a stamp that is not a date', () => {
+    assert.equal(formatTime('not a date'), '—');
+  });
+});
+
+describe('relative', () => {
+  it('shows an em dash when there is no stamp', () => {
+    assert.equal(relative(undefined, NOW), '—');
+    assert.equal(relative('', NOW), '—');
+    assert.equal(relative('not a date', NOW), '—');
+  });
+
+  it('calls anything under a minute "just now"', () => {
+    assert.equal(relative(offset(-59_000), NOW), 'just now');
+    assert.equal(relative(offset(59_000), NOW), 'just now');
+  });
+
+  it('counts minutes in both directions', () => {
+    assert.equal(relative(offset(47 * 60_000), NOW), 'in 47 min');
+    assert.equal(relative(offset(-12 * 60_000), NOW), '12 min ago');
+    assert.equal(relative(offset(-60 * 60_000), NOW), '1 h ago');
+  });
+
+  it('counts hours up to a day', () => {
+    assert.equal(relative(offset(-5 * 3_600_000), NOW), '5 h ago');
+    assert.equal(relative(offset(3 * 3_600_000), NOW), 'in 3 h');
+  });
+
+  it('names the neighbouring day instead of a number of hours', () => {
+    assert.equal(relative(offset(-26 * 3_600_000), NOW), 'yesterday');
+    assert.equal(relative(offset(26 * 3_600_000), NOW), 'tomorrow');
+  });
+
+  it('falls back to the date beyond two days', () => {
+    const text = relative(offset(-3 * 24 * 3_600_000), NOW);
+    assert.notEqual(text, 'yesterday');
+    assert.match(text, /2026/);
+  });
+});
+
+describe('clock', () => {
+  it('shows the time of day', () => {
+    assert.equal(clock('2026-11-17T22:41:00'), '22:41');
+    assert.equal(clock('2026-11-17T09:05:00'), '09:05');
+  });
+
+  it('shows an em dash when there is nothing to show', () => {
+    assert.equal(clock(undefined), '—');
+    assert.equal(clock('not a date'), '—');
+  });
+});
+
+describe('humanise', () => {
+  it('turns a friendly name the device list knows into a quoted name', () => {
+    const devices = [{ friendly_name: 'Kitchen Plug', ieee_address: '0x00158d0001a2b3c4' }];
+    assert.equal(
+      humanise('action[0]: action entity #Kitchen Plug# not found', { devices }),
+      'Action 1: action entity “Kitchen Plug” not found',
+    );
+  });
+
+  it('resolves an ieee address to the friendly name the person picked', () => {
+    const devices = [{ friendly_name: 'Lamp', ieee_address: '0x00158d0001a2b3c4' }];
+    assert.equal(
+      humanise("event condition is false for entity #0x00158d0001a2b3c4# attribute 'state' is 'OFF' not 'ON'", { devices }),
+      "event condition is false for entity “Lamp” attribute 'state' is 'OFF' not 'ON'",
+    );
+  });
+
+  it('keeps an id the device list does not know, still quoted', () => {
+    assert.equal(humanise('entity #Missing# not found', { devices: [] }), 'entity “Missing” not found');
+    assert.equal(humanise('entity #Missing# not found'), 'entity “Missing” not found');
+  });
+
+  it('handles several markers in one message', () => {
+    const devices = [{ friendly_name: 'Lamp', ieee_address: '0x00158d0001a2b3c4' }];
+    assert.equal(
+      humanise('copied #0x00158d0001a2b3c4# onto #Missing#', { devices }),
+      'copied “Lamp” onto “Missing”',
+    );
+  });
+
+  it('numbers entries one higher than the engine does', () => {
+    assert.equal(humanise('trigger[0] and condition[1] and action[2]'), 'Trigger 1 and Condition 2 and Action 3');
+  });
+
+  it('strips the validation prefix', () => {
+    assert.equal(humanise('config validation error: after #18:00# is not a time'), 'after “18:00” is not a time');
+  });
+
+  it('turns the engine snake-case keys into words', () => {
+    assert.equal(humanise('payload_off ignored, turn_off_after not set'), 'payload off ignored, turn off after not set');
+  });
+
+  it('returns an empty string for no text', () => {
+    assert.equal(humanise(undefined), '');
+    assert.equal(humanise(''), '');
+  });
+});
+
+describe('kindLabel', () => {
+  it('names each trigger kind', () => {
+    assert.equal(kindLabel('suncalc'), 'sun');
+    assert.equal(kindLabel('time'), 'time');
+    assert.equal(kindLabel('event'), 'event');
+    assert.equal(kindLabel('something new'), 'event');
+  });
+});
