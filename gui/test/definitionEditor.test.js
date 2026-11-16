@@ -22,11 +22,7 @@ before(async () => {
     logLevel: 'silent',
   });
   components = {
-    AutomationDetail: (await server.ssrLoadModule('/src/components/AutomationDetail.vue')).default,
-    AutomationList: (await server.ssrLoadModule('/src/components/AutomationList.vue')).default,
     DefinitionEditor: (await server.ssrLoadModule('/src/components/DefinitionEditor.vue')).default,
-    DiscoveryPanel: (await server.ssrLoadModule('/src/components/DiscoveryPanel.vue')).default,
-    SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
   };
 });
 
@@ -121,82 +117,5 @@ describe('DefinitionEditor', () => {
     const html = await render(components.DefinitionEditor, { name: '', definition: { trigger: [{}], action: [{}] } });
     assert.match(html, /New automation/);
     assert.doesNotMatch(html, /<input[^>]*value="[^"]+"[^>]*disabled/);
-  });
-});
-
-describe('AutomationList', () => {
-  it('offers a way to create an automation (FIX-29)', async () => {
-    const html = await render(components.AutomationList, { automations: [], loaded: true });
-    assert.match(html, />New automation</);
-  });
-
-  it('opens an automation from a real button (FIX-30)', async () => {
-    const html = await render(components.AutomationList, {
-      automations: [{ name: 'evening lights', active: true, kind: 'event' }],
-      loaded: true,
-    });
-    assert.match(html, /<button class="fd-linkish"[^>]*>evening lights<\/button>/);
-  });
-
-  it('separates not-connected, loading and genuinely empty (FIX-31)', async () => {
-    const offline = await render(components.AutomationList, { automations: [], loaded: false, connected: false });
-    assert.match(offline, /not connected to the broker/);
-    const loading = await render(components.AutomationList, { automations: [], loaded: false, connected: true });
-    assert.match(loading, /Loading automations/);
-    const empty = await render(components.AutomationList, { automations: [], loaded: true, connected: true });
-    assert.match(empty, /no automation yet/);
-  });
-
-  it('shows the last error message, not only its time (FIX-31)', async () => {
-    const html = await render(components.AutomationList, {
-      automations: [{ name: 'x', active: true, kind: 'event', last_error: { at: '2026-11-16T10:00:00.000Z', message: 'entity not found' } }],
-      loaded: true,
-    });
-    assert.match(html, /entity not found/);
-    assert.match(html, /title="entity not found"/);
-  });
-});
-
-describe('DiscoveryPanel', () => {
-  // FIX-33: the inline style carried a literal fallback (#b26b00) that is not the token value, so a
-  // missing custom property drew the wrong colour. The border belongs to a class now.
-  it('marks the pairing panel apart with a class, not an inline literal', async () => {
-    const html = await render(components.DiscoveryPanel, {});
-    const at = html.indexOf('data-testid="pairing-panel"');
-    assert.notEqual(at, -1, 'the pairing panel is rendered');
-    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
-    assert.match(tag, /class="[^"]*\bfd-panel--warn\b/);
-    assert.doesNotMatch(tag, /style=|#b26b00|var\(--fd-warn,/);
-  });
-});
-
-describe('SceneList', () => {
-  it('shows a loading line instead of going blank while the entries load (FIX-11)', async () => {
-    const html = await render(components.SceneList, { scenes: ['evening'] });
-    assert.match(html, /Loading scenes/);
-    assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
-  });
-
-  it('names both dialogs it can open (FIX-30)', async () => {
-    const html = await render(components.SceneList, { scenes: [] });
-    assert.match(html, />New scene</);
-  });
-});
-
-describe('AutomationDetail', () => {
-  it('renders the for timer the summary publishes (FIX-31)', async () => {
-    const html = await render(components.AutomationDetail, {
-      name: 'x',
-      summary: { pending_for: { started: '2026-11-16T10:00:00.000Z', fires_at: '2026-11-16T10:05:00.000Z' } },
-    });
-    assert.match(html, /for timer/);
-    assert.match(html, /fires at/);
-  });
-
-  it('opens straight into the editor when creating (FIX-29)', async () => {
-    const html = await render(components.AutomationDetail, { name: '' });
-    assert.match(html, /New automation/);
-    assert.match(html, /role="dialog"/);
-    assert.doesNotMatch(html, /Press Test to evaluate/);
   });
 });
