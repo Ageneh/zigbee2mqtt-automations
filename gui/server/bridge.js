@@ -73,6 +73,10 @@ export class AutomationsBridge extends EventEmitter {
       // A window this service asked for does not survive z2m or the broker going away.
       this.permitTarget = undefined;
       this.permitInFlight = undefined;
+      if (this.connectionFailure !== undefined) {
+        this.connectionFailure = undefined;
+        this.emit('recovered');
+      }
       this.client.subscribe(
         [`${this.prefix}/state`, `${this.prefix}/event`, `${this.prefix}/response/+`, ...this.bridgeTopics(), `${this.baseTopic}/bridge/response/+`],
         { qos: 1 },
@@ -88,7 +92,12 @@ export class AutomationsBridge extends EventEmitter {
       this.emit('connection', { connected: false });
       this.emit('discovery', this.discovery());
     });
-    this.client.on('error', (error) => this.emit('error', error));
+    // One line per outage, not one per two-second retry. Payload problems keep using `error`.
+    this.client.on('error', (error) => {
+      if (this.connectionFailure !== undefined) return;
+      this.connectionFailure = error;
+      this.emit('connection-error', error);
+    });
     this.client.on('message', (topic, payload) => this.onMessage(topic, payload));
     return this;
   }

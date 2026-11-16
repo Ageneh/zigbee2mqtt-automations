@@ -10,6 +10,9 @@ const distDir = path.resolve(here, '..', 'dist');
 const config = loadConfig();
 const bridge = new AutomationsBridge(config).start();
 bridge.on('error', (error) => console.error(`[gui] mqtt: ${error.message}`));
+// One line when the broker becomes unreachable, one when it comes back, instead of one per retry.
+bridge.on('connection-error', (error) => console.error(`[gui] mqtt: ${error.message}`));
+bridge.on('recovered', () => console.log('[gui] mqtt: reconnected'));
 
 const server = createApp({ config, bridge, distDir });
 

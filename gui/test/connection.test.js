@@ -259,6 +259,35 @@ describe('connection honesty', () => {
   });
 });
 
+describe('reconnect logging', () => {
+  // FIX-38: the client retries every two seconds; each failure used to be logged.
+  it('reports one connection error per outage and one recovery', async () => {
+    const port = await freePort();
+    const bridge = new AutomationsBridge({ mqtt: { url: `mqtt://127.0.0.1:${port}`, baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
+    const failures = [];
+    let recovered = 0;
+    bridge.on('connection-error', (error) => failures.push(error));
+    bridge.on('recovered', () => {
+      recovered += 1;
+    });
+    bridge.on('error', () => {});
+    let broker;
+    try {
+      await waitFor(async () => failures.length > 0, 'the first connection failure');
+      // Several retries at the client's two-second period must not add another line.
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      assert.equal(failures.length, 1);
+
+      broker = await startBroker(port);
+      await waitFor(async () => bridge.connected === true, 'the reconnect');
+      assert.equal(recovered, 1);
+    } finally {
+      await bridge.stop();
+      await broker?.stop();
+    }
+  });
+});
+
 describe('malformed bridge payloads', () => {
   // FIX-23: a payload that cannot be parsed must not leave the previous picture looking current.
   it('records the rejected payload and marks the model stale', async () => {
