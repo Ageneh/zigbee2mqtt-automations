@@ -147,23 +147,33 @@ describe('buildDiscovery', () => {
   ];
   const groups = [{ id: 1, friendly_name: 'Downstairs', members: [{ ieee_address: '0x1' }], scenes: [{ id: 3, name: 'Evening' }] }];
 
-  it('is reachable when the bridge topics have arrived', () => {
+  const READS = {
+    devices: '2026-11-15T14:00:00.000Z',
+    groups: '2026-11-15T14:00:01.000Z',
+    info: '2026-11-15T14:00:02.000Z',
+  };
+  const CONNECTED_AT = '2026-11-15T13:59:00.000Z';
+
+  it('is reachable when all three bridge topics were read on this connection', () => {
     const model = buildDiscovery({
       devices,
       groups,
       info: { permit_join: true, permit_join_end: 1794755000000 },
       bridgeState: 'online',
       connected: true,
-      lastRead: '2026-11-15T14:00:00.000Z',
+      reads: READS,
+      connectedAt: CONNECTED_AT,
       state: { automations: [{ entities: ['Lamp'] }] },
     });
     assert.equal(model.reachable, true);
+    assert.equal(model.stale, false);
     assert.equal(model.bridge_state, 'online');
-    assert.equal(model.last_read, '2026-11-15T14:00:00.000Z');
+    // The oldest of the three topics, not the last one to arrive.
+    assert.equal(model.last_read, READS.devices);
     assert.equal(model.devices.length, 1);
     assert.equal(model.groups.length, 1);
     assert.equal(model.scenes.length, 2);
-    assert.deepEqual(model.permit_join, { active: true, end: 1794755000000 });
+    assert.deepEqual(model.permit_join, { active: true, end: 1794755000000, stale: false });
     assert.deepEqual(model.config_devices, []);
   });
 
@@ -186,5 +196,59 @@ describe('buildDiscovery', () => {
     const model = buildDiscovery({ devices, connected: false, state: { automations: [] } });
     assert.equal(model.reachable, false);
     assert.equal(model.connected, false);
+  });
+
+  // FIX-05: a stopped z2m keeps its retained `bridge/info`, so a window it published before the
+  // stop is still in the payload. The model must not present it as a live window.
+  it('is not reachable and reports no pairing window when z2m says it is offline', () => {
+    const model = buildDiscovery({
+      devices,
+      groups,
+      info: { permit_join: true, permit_join_end: 1794755000000 },
+      bridgeState: 'offline',
+      connected: true,
+      reads: READS,
+      connectedAt: CONNECTED_AT,
+      state: { automations: [] },
+    });
+    assert.equal(model.reachable, false);
+    assert.equal(model.stale, true);
+    assert.equal(model.stale_reason, 'bridge-offline');
+    assert.deepEqual(model.permit_join, { active: false, end: null, stale: true });
+    // The last-known devices stay: they are marked stale, not hidden.
+    assert.equal(model.devices.length, 1);
+    assert.equal(model.devices[0].friendly_name, 'Lamp');
+  });
+
+  // FIX-06: after a reconnect the cache predates the connection, so it is not evidence of anything.
+  it('is not reachable while the only reads predate the current connection', () => {
+    const model = buildDiscovery({
+      devices,
+      groups,
+      info: { permit_join: false },
+      bridgeState: 'online',
+      connected: true,
+      reads: READS,
+      connectedAt: '2026-11-15T14:05:00.000Z',
+      state: { automations: [] },
+    });
+    assert.equal(model.reachable, false);
+    assert.equal(model.stale_reason, 'awaiting-bridge-data');
+    assert.deepEqual(model.permit_join, { active: false, end: null, stale: true });
+  });
+
+  it('is not reachable until every one of the three topics has been read', () => {
+    const model = buildDiscovery({
+      devices,
+      groups,
+      info: { permit_join: false },
+      bridgeState: 'online',
+      connected: true,
+      reads: { ...READS, groups: null },
+      connectedAt: CONNECTED_AT,
+      state: { automations: [] },
+    });
+    assert.equal(model.reachable, false);
+    assert.equal(model.last_read, null);
   });
 });

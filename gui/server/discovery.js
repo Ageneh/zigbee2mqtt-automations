@@ -144,6 +144,24 @@ export function configEntities(state) {
   return [...names].sort();
 }
 
+// The three retained topics that together describe z2m. Reachability is only ever claimed when all
+// three have been read on the current connection, so a cache from before an outage is never shown
+// as live.
+const BRIDGE_READS = ['devices', 'groups', 'info'];
+
+/**
+ * The oldest of the per-topic read timestamps, which is the honest answer to "when was this model
+ * last actually refreshed by z2m".
+ *
+ * @param {Record<string, string|null|undefined>} reads per-topic ISO timestamps
+ * @returns {string|null} the oldest timestamp, or null when any topic has not been read
+ */
+export function oldestRead(reads) {
+  const times = BRIDGE_READS.map((name) => reads?.[name]);
+  if (times.some((time) => typeof time !== 'string')) return null;
+  return times.reduce((oldest, time) => (time < oldest ? time : oldest));
+}
+
 /**
  * Build the one discovery model the frontend reads.
  *
@@ -153,7 +171,9 @@ export function configEntities(state) {
  * @param {any} [input.info] raw `bridge/info`
  * @param {string|null} [input.bridgeState] last `bridge/state` value
  * @param {boolean} [input.connected] whether the broker connection is up
- * @param {string|null} [input.lastRead] ISO time of the last successful bridge read
+ * @param {Record<string, string|null>} [input.reads] when each bridge topic was last read
+ * @param {string|null} [input.connectedAt] when the current connection was established
+ * @param {Record<string, {topic: string, at: string, message: string}>} [input.rejections] payloads refused per topic
  * @param {any} [input.state] the extension's retained state, for the config fallback
  * @returns {object} the discovery model
  */
@@ -161,8 +181,26 @@ export function buildDiscovery(input = {}) {
   const devicesRaw = Array.isArray(input.devices) ? input.devices : [];
   const groupsRaw = Array.isArray(input.groups) ? input.groups : [];
   const state = input.state;
-  const hasBridgeData = devicesRaw.length > 0 || groupsRaw.length > 0 || input.info !== undefined;
-  const reachable = Boolean(input.connected) && hasBridgeData;
+  const reads = input.reads ?? {};
+  const connectedAt = typeof input.connectedAt === 'string' ? input.connectedAt : null;
+  const rejections = Object.values(input.rejections ?? {}).filter(Boolean);
+
+  const readOnThisConnection = (name) => {
+    const at = reads[name];
+    if (typeof at !== 'string') return false;
+    return connectedAt === null || at >= connectedAt;
+  };
+  const bridgeOnline = input.bridgeState === 'online';
+  const allTopicsRead = BRIDGE_READS.every(readOnThisConnection);
+  const reachable = Boolean(input.connected) && bridgeOnline && allTopicsRead;
+
+  // Why the model cannot be trusted right now, so the console can say it rather than guess.
+  let staleReason = null;
+  if (!input.connected) staleReason = 'disconnected';
+  else if (!bridgeOnline) staleReason = 'bridge-offline';
+  else if (!allTopicsRead) staleReason = 'awaiting-bridge-data';
+  else if (rejections.length > 0) staleReason = 'rejected-payload';
+
   const entities = configEntities(state);
 
   const devices = devicesRaw.map(normalizeDevice);
@@ -184,11 +222,19 @@ export function buildDiscovery(input = {}) {
     reachable,
     connected: Boolean(input.connected),
     bridge_state: input.bridgeState ?? null,
-    last_read: input.lastRead ?? null,
-    permit_join: {
-      active: input.info?.permit_join === true,
-      end: typeof input.info?.permit_join_end === 'number' ? input.info.permit_join_end : null,
-    },
+    last_read: oldestRead(reads),
+    stale: staleReason !== null,
+    stale_reason: staleReason,
+    rejections,
+    // A window is only reported when z2m's own `bridge/info` was read on this connection. A stopped
+    // z2m keeps its last retained `permit_join` value, which is nobody's window any more.
+    permit_join: reachable
+      ? {
+          active: input.info?.permit_join === true,
+          end: typeof input.info?.permit_join_end === 'number' ? input.info.permit_join_end : null,
+          stale: false,
+        }
+      : { active: false, end: null, stale: true },
     devices,
     groups,
     scenes,

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { permitStatus } from '../discoveryView.js';
 
 // What z2m actually has, plus the one explicit write the console makes: opening the permit-join
 // window. The countdown is derived from the broker's absolute end time, never from a local timer
@@ -28,23 +29,9 @@ onBeforeUnmount(() => clearInterval(ticker));
 
 const reachable = computed(() => props.discovery?.reachable === true);
 const connected = computed(() => props.discovery?.connected === true);
-const permitActive = computed(() => props.discovery?.permit_join?.active === true);
-const permitEnd = computed(() => props.discovery?.permit_join?.end ?? null);
-
-const remaining = computed(() => {
-  if (!permitActive.value) return 0;
-  if (permitEnd.value === null) return null;
-  return Math.max(0, Math.ceil((permitEnd.value - now.value) / 1000));
-});
-
-const remainingLabel = computed(() => {
-  if (!permitActive.value) return 'closed';
-  if (remaining.value === null) return 'open';
-  const seconds = remaining.value;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}:${String(rest).padStart(2, '0')} left`;
-});
+const permit = computed(() => permitStatus(props.discovery, now.value));
+const permitActive = computed(() => permit.value.active);
+const permitKnown = computed(() => permit.value.known);
 
 watch(
   () => props.discovery?.permit_join?.active,
@@ -88,8 +75,9 @@ function capabilityList(device) {
       <span class="fd-pill" :class="reachable ? 'fd-pill--ok' : 'fd-pill--warn'">
         {{ reachable ? 'z2m reachable' : 'z2m not reachable' }}
       </span>
+      <span class="fd-mono fd-muted" data-testid="bridge-state">bridge state: {{ discovery?.bridge_state ?? 'unknown' }}</span>
       <span class="fd-spacer" />
-      <button class="fd-btn fd-btn--sm" :disabled="busy" @click="emit('changed')">Refresh</button>
+      <button class="fd-btn fd-btn--sm" :disabled="busy" @click="emit('changed')">Reload view</button>
     </div>
 
     <div v-if="error" class="fd-error">{{ error }}</div>
@@ -105,15 +93,15 @@ function capabilityList(device) {
     <div class="fd-panel fd-stack" data-testid="pairing-panel" style="border: 1px solid var(--fd-warn, #b26b00)">
       <div class="fd-row fd-row-wrap">
         <h2 class="fd-subtitle">Pair a new device</h2>
-        <span class="fd-pill" :class="permitActive ? 'fd-pill--ok' : 'fd-pill--warn'" data-testid="pairing-state">
-          {{ permitActive ? remainingLabel : 'closed' }}
+        <span class="fd-pill" :class="permitKnown ? (permitActive ? 'fd-pill--ok' : 'fd-pill--warn') : 'fd-pill--warn'" data-testid="pairing-state">
+          {{ permit.label }}
         </span>
         <span class="fd-spacer" />
         <button
           class="fd-btn fd-btn--sm fd-btn--primary"
           data-testid="pairing-open"
-          :disabled="busy || !connected || permitActive"
-          :title="!connected ? 'the broker is not connected' : ''"
+          :disabled="busy || !reachable || permitActive"
+          :title="!connected ? 'the broker is not connected' : !reachable ? 'z2m is not reachable' : ''"
           @click="openPairing"
         >
           Open pairing (4 min)
@@ -121,7 +109,7 @@ function capabilityList(device) {
         <button
           class="fd-btn fd-btn--sm fd-btn--danger"
           data-testid="pairing-close"
-          :disabled="busy || !connected || !permitActive"
+          :disabled="busy || !reachable || !permitActive"
           @click="closePairing"
         >
           Close now
@@ -130,11 +118,17 @@ function capabilityList(device) {
       <div v-if="!connected" class="fd-note" data-testid="pairing-disabled-reason">
         The MQTT broker is not connected, so pairing is disabled.
       </div>
+      <div v-else-if="!reachable" class="fd-note" data-testid="pairing-disabled-reason">
+        z2m is not reachable, so its pairing window is unknown and cannot be changed.
+      </div>
       <div v-else class="fd-note">Opens z2m's permit-join window for four minutes. Only ever on this click.</div>
     </div>
 
     <div class="fd-panel fd-stack">
-      <h2 class="fd-subtitle">Devices <span class="fd-pill">{{ discovery?.devices?.length ?? 0 }}</span></h2>
+      <h2 class="fd-subtitle">
+        Devices <span class="fd-pill">{{ discovery?.devices?.length ?? 0 }}</span>
+        <span v-if="!reachable" class="fd-pill fd-pill--warn" data-testid="devices-stale">last known — stale</span>
+      </h2>
       <div v-if="!discovery?.devices?.length" class="fd-note">
         {{ reachable ? 'z2m reports no devices.' : 'No live devices; see the config-file names below.' }}
       </div>

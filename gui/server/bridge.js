@@ -20,19 +20,25 @@ export class AutomationsBridge extends EventEmitter {
     this.prefix = `${this.baseTopic}/automations`;
     this.state = undefined;
     this.connected = false;
+    this.connectedAt = null;
+    this.connectionFailure = undefined;
     this.pending = new Map();
     this.permitPending = new Map();
+    this.permitInFlight = undefined;
+    this.permitTarget = undefined;
     this.client = undefined;
     this.nextTransaction = 0;
 
     // Raw z2m bridge payloads, kept exactly as received so the discovery model is rebuilt from
-    // source every time one of them changes.
+    // source every time one of them changes. `reads` records when each topic last arrived on the
+    // current connection; `rejections` records the payloads that were refused.
     this.bridge = {
       devices: undefined,
       groups: undefined,
       info: undefined,
       state: undefined,
-      lastRead: undefined,
+      reads: { devices: null, groups: null, info: null },
+      rejections: {},
     };
   }
 
@@ -59,18 +65,25 @@ export class AutomationsBridge extends EventEmitter {
 
     this.client.on('connect', () => {
       this.connected = true;
+      this.connectedAt = new Date().toISOString();
+      // Nothing has been re-read yet on this connection, so the retained payloads in memory are
+      // only a cache. They become live again as each topic arrives below.
+      this.bridge.reads = { devices: null, groups: null, info: null };
+      this.bridge.rejections = {};
       this.client.subscribe(
         [`${this.prefix}/state`, `${this.prefix}/event`, `${this.prefix}/response/+`, ...this.bridgeTopics(), `${this.baseTopic}/bridge/response/+`],
         { qos: 1 },
         (error) => {
           if (error) this.emit('error', error);
           this.emit('connection', { connected: true });
+          this.emit('discovery', this.discovery());
         },
       );
     });
     this.client.on('close', () => {
       this.connected = false;
       this.emit('connection', { connected: false });
+      this.emit('discovery', this.discovery());
     });
     this.client.on('error', (error) => this.emit('error', error));
     this.client.on('message', (topic, payload) => this.onMessage(topic, payload));
@@ -158,12 +171,13 @@ export class AutomationsBridge extends EventEmitter {
         return;
       }
       this.bridge[name] = parsed;
+      this.bridge.reads[name] = new Date().toISOString();
     } else if (name === 'info') {
       this.bridge.info = parsed;
+      this.bridge.reads.info = new Date().toISOString();
     } else {
       return;
     }
-    this.bridge.lastRead = new Date().toISOString();
     this.emit('discovery', this.discovery());
   }
 
@@ -209,7 +223,9 @@ export class AutomationsBridge extends EventEmitter {
       info: this.bridge.info,
       bridgeState: this.bridge.state,
       connected: this.connected,
-      lastRead: this.bridge.lastRead,
+      reads: this.bridge.reads,
+      connectedAt: this.connectedAt,
+      rejections: this.bridge.rejections,
       state: this.state,
     });
   }
