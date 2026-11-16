@@ -1,7 +1,9 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { formatTime, kindLabel } from '../format.js';
+import { saveAllowed } from '../editorState.js';
+import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
 const props = defineProps({
@@ -34,6 +36,8 @@ const editing = ref(creating.value);
 const confirming = ref(undefined);
 const honourConditions = ref(false);
 const showJson = ref(false);
+const confirmRef = ref(undefined);
+let confirmFocus;
 
 const triggers = computed(() => toList(definition.value?.trigger));
 const conditions = computed(() => toList(definition.value?.condition));
@@ -131,11 +135,19 @@ async function confirmRemove() {
  *
  * @param {Record<string, unknown>} next the definition to save
  * @param {string} target the name to save it under
+ * @param {string|undefined} seededHash the hash the editor's rows were built from
  */
-async function saveDefinition(next, target) {
+async function saveDefinition(next, target, seededHash) {
   editorError.value = undefined;
   savingEditor.value = true;
   try {
+    // Rows built from a version the page no longer holds are never sent: the extension would accept
+    // them under the newer hash and overwrite what is on disk. Re-read and let the person review.
+    if (!saveAllowed({ creating: creating.value, seededHash, currentHash: hash.value })) {
+      await load();
+      editorError.value = 'the definition changed on disk; review it and save again';
+      return;
+    }
     const validation = await api.validate(next, target);
     if (!validation.valid) {
       editorError.value = `validation failed: ${validation.errors.map((issue) => `${issue.path || 'definition'}: ${issue.message}`).join('; ')}`;
@@ -173,6 +185,28 @@ function closeEditor() {
   editorError.value = undefined;
   if (creating.value) emit('back');
 }
+
+/**
+ * Keep Tab inside the remove-confirmation dialog.
+ *
+ * @param {KeyboardEvent} event the Tab press
+ */
+function trapConfirmTab(event) {
+  trapTabIn(event, confirmRef.value);
+}
+
+// Focus belongs inside the dialog while it is open, so Escape reaches it, and back on the button
+// that opened it once it closes.
+watch(confirming, async (value) => {
+  if (typeof document === 'undefined') return;
+  if (value) {
+    await nextTick();
+    confirmFocus = takeFocus(confirmRef.value);
+  } else {
+    confirmFocus?.restore();
+    confirmFocus = undefined;
+  }
+});
 
 watch(
   () => props.reloadToken,
@@ -299,11 +333,13 @@ onMounted(load);
 
     <div v-if="confirming" class="fd-scrim">
       <div
+        ref="confirmRef"
         class="fd-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="fd-remove-title"
         @keydown.esc="confirming = undefined"
+        @keydown.tab="trapConfirmTab"
       >
         <h2 id="fd-remove-title" class="fd-subtitle">{{ confirming.title }}</h2>
         <p class="fd-note">{{ confirming.body }}</p>
@@ -319,6 +355,7 @@ onMounted(load);
       v-if="editing"
       :name="name"
       :definition="definition"
+      :hash="hash"
       :discovery="discovery"
       :scene-names="sceneNames"
       :error="editorError"

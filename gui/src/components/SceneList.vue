@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
 import { parsePayload, sceneNameTaken, sceneRows } from '../definitionModel.js';
+import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 
 const props = defineProps({
   scenes: { type: Array, default: () => [] },
@@ -23,7 +24,9 @@ const confirming = ref(undefined);
 const editor = ref(undefined);
 const runResult = ref(undefined);
 const editorRef = ref(undefined);
-let returnFocus;
+const confirmRef = ref(undefined);
+let editorFocus;
+let confirmFocus;
 
 async function load() {
   try {
@@ -127,28 +130,38 @@ async function saveEditor() {
  * @param {KeyboardEvent} event the Tab press
  */
 function trapTab(event) {
-  if (typeof document === 'undefined') return;
-  const focusables = editorRef.value?.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
-  if (!focusables || focusables.length === 0) return;
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
+  trapTabIn(event, editorRef.value);
+}
+
+/**
+ * Keep Tab inside the remove-confirmation dialog.
+ *
+ * @param {KeyboardEvent} event the Tab press
+ */
+function trapConfirmTab(event) {
+  trapTabIn(event, confirmRef.value);
 }
 
 watch(editor, async (value) => {
   if (typeof document === 'undefined') return;
   if (value) {
-    returnFocus = document.activeElement;
     await nextTick();
-    editorRef.value?.querySelector('input, select, textarea, button')?.focus();
-  } else if (returnFocus && typeof returnFocus.focus === 'function') {
-    returnFocus.focus();
+    editorFocus = takeFocus(editorRef.value);
+  } else {
+    editorFocus?.restore();
+    editorFocus = undefined;
+  }
+});
+
+// The confirmation dialog is a modal too: without focus inside it, Escape never reaches its handler.
+watch(confirming, async (value) => {
+  if (typeof document === 'undefined') return;
+  if (value) {
+    await nextTick();
+    confirmFocus = takeFocus(confirmRef.value);
+  } else {
+    confirmFocus?.restore();
+    confirmFocus = undefined;
   }
 });
 
@@ -188,7 +201,15 @@ onMounted(load);
     </div>
 
     <div v-if="confirming" class="fd-scrim">
-      <div class="fd-dialog" role="dialog" aria-modal="true" aria-labelledby="fd-scene-remove-title" @keydown.esc="confirming = undefined">
+      <div
+        ref="confirmRef"
+        class="fd-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fd-scene-remove-title"
+        @keydown.esc="confirming = undefined"
+        @keydown.tab="trapConfirmTab"
+      >
         <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ confirming.name }}”?</h2>
         <p class="fd-note">The scene is deleted from scenes.yaml.</p>
         <div class="fd-row">

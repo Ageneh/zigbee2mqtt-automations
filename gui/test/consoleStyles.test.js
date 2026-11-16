@@ -31,6 +31,13 @@ describe('Flight Deck tokens (FIX-33)', () => {
   });
 });
 
+describe('pairing panel (FIX-33)', () => {
+  it('draws its border from the warn token, with no literal fallback', () => {
+    assert.match(rule('.fd-panel--warn'), /border: var\(--fd-bw\) solid var\(--fd-warn\)/);
+    assert.doesNotMatch(css, /#b26b00/);
+  });
+});
+
 describe('card labels (FIX-33)', () => {
   it('keeps the label at a size and colour that clear AA on a card', () => {
     const label = rule('.fd-label');

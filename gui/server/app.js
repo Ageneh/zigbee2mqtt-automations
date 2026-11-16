@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { stripPrefix } from './config.js';
+import { normalizeBasePath, stripPrefix } from './config.js';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -59,9 +59,12 @@ export function createApp({ config, bridge, distDir }) {
     const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, request.headers['x-forwarded-prefix']);
     setCommonHeaders(response, request);
 
-    // With a prefix configured, the console answers only below it. Everything else is not ours.
+    // With a prefix configured, the console answers only below it. Everything else is not ours —
+    // unless a proxy already announced the prefix and stripped it from the path: then the path is
+    // relative to that prefix and the guard would refuse every request the proxy forwards.
+    const announced = normalizeBasePath(request.headers['x-forwarded-prefix']);
     const configured = config.basePath ?? '';
-    if (configured && url.pathname !== configured && !url.pathname.startsWith(`${configured}/`)) {
+    if (!announced && configured && url.pathname !== configured && !url.pathname.startsWith(`${configured}/`)) {
       sendJson(response, 404, { error: 'not found' });
       return;
     }

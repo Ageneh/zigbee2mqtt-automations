@@ -25,6 +25,7 @@ before(async () => {
     AutomationDetail: (await server.ssrLoadModule('/src/components/AutomationDetail.vue')).default,
     AutomationList: (await server.ssrLoadModule('/src/components/AutomationList.vue')).default,
     DefinitionEditor: (await server.ssrLoadModule('/src/components/DefinitionEditor.vue')).default,
+    DiscoveryPanel: (await server.ssrLoadModule('/src/components/DiscoveryPanel.vue')).default,
     SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
   };
 });
@@ -153,6 +154,19 @@ describe('AutomationList', () => {
     });
     assert.match(html, /entity not found/);
     assert.match(html, /title="entity not found"/);
+  });
+});
+
+describe('DiscoveryPanel', () => {
+  // FIX-33: the inline style carried a literal fallback (#b26b00) that is not the token value, so a
+  // missing custom property drew the wrong colour. The border belongs to a class now.
+  it('marks the pairing panel apart with a class, not an inline literal', async () => {
+    const html = await render(components.DiscoveryPanel, {});
+    const at = html.indexOf('data-testid="pairing-panel"');
+    assert.notEqual(at, -1, 'the pairing panel is rendered');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /class="[^"]*\bfd-panel--warn\b/);
+    assert.doesNotMatch(tag, /style=|#b26b00|var\(--fd-warn,/);
   });
 });
 

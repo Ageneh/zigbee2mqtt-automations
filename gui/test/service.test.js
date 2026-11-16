@@ -292,6 +292,34 @@ describe('service', () => {
     }
   });
 
+  // FIX-40 regression: the README promises a prefix is tolerated "either the configured basePath,
+  // or the X-Forwarded-Prefix header", with both a stripping and a non-stripping proxy. The guard
+  // must refuse only a request that arrived with no prefix at all.
+  it('answers below the prefix whichever way the proxy presents it', async () => {
+    const prefixed = createApp({ config: { basePath: '/z2auto', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${prefixed.address().port}`;
+    try {
+      // No prefix anywhere: not ours.
+      assert.equal((await fetch(`${base}/api/health`)).status, 404);
+      // A proxy that does not strip: the path still carries the configured prefix.
+      assert.equal((await fetch(`${base}/z2auto/api/health`)).status, 200);
+      // A proxy that strips it and announces it: the path is already relative to the prefix.
+      const stripped = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/z2auto' } });
+      assert.equal(stripped.status, 200);
+      assert.equal((await stripped.json()).ok, true);
+    } finally {
+      await new Promise((resolve) => prefixed.close(resolve));
+    }
+  });
+
+  // The ingress shape: no basePath configured, the proxy announces the prefix and strips it.
+  it('answers a stripped path announced by a proxy when no base path is configured', async () => {
+    const health = await fetch(`${origin}/api/health`, { headers: { 'x-forwarded-prefix': '/ingress' } });
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).ok, true);
+  });
+
   it('streams state and events over server-sent events', async () => {
     const controller = new AbortController();
     const response = await fetch(`${origin}/api/events`, { signal: controller.signal });

@@ -10,12 +10,17 @@ import {
   definitionRows,
   definitionsEqual,
 } from '../definitionModel.js';
+import { seedEditor } from '../editorState.js';
+import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 
 // A structured editor: every field the extension understands gets an input. There is deliberately
 // no free-form YAML box, so a definition can only be saved in a shape the extension validates.
 const props = defineProps({
   name: { type: String, default: '' },
   definition: { type: Object, required: true },
+  // The hash of the definition above. It changes exactly when the content on disk changed, which is
+  // what tells the editor its rows are stale and must be re-derived.
+  hash: { type: String, default: undefined },
   discovery: { type: Object, default: undefined },
   // The names the engine validates against, i.e. scenes.yaml. z2m's own scenes are not offered:
   // a scene picked from them is refused on save.
@@ -33,24 +38,47 @@ const sceneOptions = computed(() =>
 
 const emit = defineEmits(['cancel', 'save']);
 
-const initialRows = definitionRows(props.definition);
+const seed = seedEditor(props.definition);
+const seededHash = ref(props.hash);
 const nameValue = ref(props.name);
 const creating = computed(() => props.name === '');
-const triggers = ref(initialRows.triggers);
-const conditions = ref(initialRows.conditions);
-const actions = ref(initialRows.actions);
+const triggers = ref(seed.triggers);
+const conditions = ref(seed.conditions);
+const actions = ref(seed.actions);
+const executeOnce = ref(seed.executeOnce);
+const active = ref(seed.active);
 const ERROR = ref(undefined);
 const submitting = ref(false);
 const confirmingCancel = ref(false);
 const dialogRef = ref(undefined);
-let returnFocus;
+let focusHandle;
 
 // A refusal from the parent lands in this dialog's own error slot; the page's banner sits behind
 // the scrim, where nobody can read it.
 const errorText = computed(() => ERROR.value ?? props.error);
 
-const executeOnce = ref(props.definition.execute_once === true);
-const active = ref(props.definition.active !== false);
+/**
+ * Re-derive every row from the definition the page now holds, and adopt the hash that came with it.
+ * A hash change means the content on disk changed, so an in-progress edit is replaced on purpose:
+ * the person is told to review the version that is actually there.
+ *
+ * @param {Record<string, unknown>} definition the definition as just read
+ * @param {string|undefined} hashValue its hash
+ */
+function reseed(definition, hashValue) {
+  const rows = seedEditor(definition);
+  triggers.value = rows.triggers;
+  conditions.value = rows.conditions;
+  actions.value = rows.actions;
+  executeOnce.value = rows.executeOnce;
+  active.value = rows.active;
+  seededHash.value = hashValue;
+}
+
+watch(
+  () => props.hash,
+  () => reseed(props.definition, props.hash),
+);
 
 /**
  * @returns {Record<string, unknown>} the definition as edited; throws while the payload JSON does
@@ -90,14 +118,13 @@ function onBeforeUnload(event) {
 
 onMounted(() => {
   if (typeof document === 'undefined') return;
-  returnFocus = document.activeElement;
-  dialogRef.value?.querySelector('input, select, textarea, button')?.focus();
+  focusHandle = takeFocus(dialogRef.value);
   if (typeof window !== 'undefined') window.addEventListener('beforeunload', onBeforeUnload);
 });
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload);
-  if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+  focusHandle?.restore();
 });
 
 function addTrigger() {
@@ -117,18 +144,7 @@ function addAction() {
  * @param {KeyboardEvent} event the Tab press
  */
 function trapTab(event) {
-  if (typeof document === 'undefined') return;
-  const focusables = dialogRef.value?.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
-  if (!focusables || focusables.length === 0) return;
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
+  trapTabIn(event, dialogRef.value);
 }
 
 function requestCancel() {
@@ -163,7 +179,9 @@ function save() {
     return;
   }
   submitting.value = true;
-  emit('save', next, target);
+  // The hash the rows were seeded from travels with them: the parent refuses a save whose rows do
+  // not belong to the version it holds, rather than writing them over it.
+  emit('save', next, target, seededHash.value);
 }
 </script>
 

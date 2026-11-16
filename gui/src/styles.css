@@ -221,6 +221,13 @@ a {
   padding: var(--fd-5);
 }
 
+/* A panel that is not like the others: the pairing controls act on the radio network, not on
+   automations, so the border marks it apart. The token has no fallback on purpose — a literal here
+   would be a second colour source that silently drifts from the palette. */
+.fd-panel--warn {
+  border: var(--fd-bw) solid var(--fd-warn);
+}
+
 .fd-card {
   background: var(--fd-surface-2);
   border: var(--fd-bw) solid var(--fd-line);

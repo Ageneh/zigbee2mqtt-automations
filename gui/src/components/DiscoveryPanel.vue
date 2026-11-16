@@ -129,7 +129,7 @@ function capabilityList(device) {
     </div>
 
     <!-- Pairing: visually separate from everything else, and never fired on load. -->
-    <div class="fd-panel fd-stack" data-testid="pairing-panel" style="border: 1px solid var(--fd-warn, #b26b00)">
+    <div class="fd-panel fd-stack fd-panel--warn" data-testid="pairing-panel">
       <div class="fd-row fd-row-wrap">
         <h2 class="fd-subtitle">Pair a new device</h2>
         <span class="fd-pill" :class="permitKnown ? (permitActive ? 'fd-pill--ok' : 'fd-pill--warn') : 'fd-pill--warn'" data-testid="pairing-state">
