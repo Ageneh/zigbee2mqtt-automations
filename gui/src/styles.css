@@ -35,7 +35,9 @@
   --fd-warn: #e9a13b;
   --fd-crit: #e5484d;
   --fd-ok-soft: rgba(53, 199, 123, 0.14);
+  --fd-ok-line: rgba(53, 199, 123, 0.35);
   --fd-warn-soft: rgba(233, 161, 59, 0.14);
+  --fd-warn-line: rgba(233, 161, 59, 0.35);
   --fd-crit-soft: rgba(229, 72, 77, 0.14);
   --fd-crit-soft-hover: rgba(229, 72, 77, 0.22);
   --fd-crit-line: rgba(229, 72, 77, 0.35);
@@ -260,11 +262,12 @@ a {
   margin: 0;
 }
 
+/* 11 px on --fd-text-2: the 10 px --fd-text-3 label measured 4.41:1 on --fd-surface-2, below AA. */
 .fd-label {
-  font-size: var(--fd-size-micro);
+  font-size: var(--fd-size-meta);
   letter-spacing: var(--fd-track-micro);
   text-transform: uppercase;
-  color: var(--fd-text-3);
+  color: var(--fd-text-2);
 }
 
 .fd-muted {
@@ -359,13 +362,13 @@ a {
 
 .fd-pill--ok {
   background: var(--fd-ok-soft);
-  border-color: rgba(53, 199, 123, 0.35);
+  border-color: var(--fd-ok-line);
   color: var(--fd-ok);
 }
 
 .fd-pill--warn {
   background: var(--fd-warn-soft);
-  border-color: rgba(233, 161, 59, 0.35);
+  border-color: var(--fd-warn-line);
   color: var(--fd-warn);
 }
 
@@ -433,12 +436,48 @@ a {
 }
 
 .fd-table tbody tr {
-  cursor: pointer;
   transition: background var(--fd-fast);
 }
 
 .fd-table tbody tr:hover {
   background: var(--fd-row-hover);
+}
+
+/* The row is opened by the name button, so the whole row need not be a click target: a table row
+   is not focusable and gives a keyboard user nothing. */
+.fd-linkish {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--fd-accent-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--fd-r-seg);
+}
+
+.fd-linkish:hover {
+  text-decoration: underline;
+}
+
+.fd-linkish:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+.fd-truncate {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fd-size-sm);
+}
+
+/* A wide table scrolls inside its panel instead of pushing the page sideways. */
+.fd-table-scroll {
+  padding: 0;
+  overflow: auto;
 }
 
 .fd-empty {
@@ -510,6 +549,51 @@ a {
 .fd-note {
   color: var(--fd-text-2);
   font-size: var(--fd-size-sm);
+}
+
+/* --- narrow screens ---------------------------------------------------------------------- */
+
+/* Below 720 px the sidebar costs more than it gives: it becomes a horizontal bar under the
+   topbar, and the feed's fixed columns collapse to one. */
+@media (max-width: 720px) {
+  .fd-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: var(--fd-topbar-h) auto 1fr;
+  }
+
+  .fd-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: var(--fd-bw) solid var(--fd-line);
+    padding: var(--fd-2) var(--fd-3);
+  }
+
+  .fd-main {
+    padding: var(--fd-4);
+  }
+
+  .fd-topbar {
+    padding: 0 var(--fd-4);
+    gap: var(--fd-3);
+  }
+
+  .fd-brand span {
+    display: none;
+  }
+
+  .fd-feed-item {
+    grid-template-columns: 1fr;
+    gap: var(--fd-1);
+  }
+
+  .fd-dialog {
+    padding: var(--fd-4);
+  }
+
+  .fd-field {
+    min-width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
