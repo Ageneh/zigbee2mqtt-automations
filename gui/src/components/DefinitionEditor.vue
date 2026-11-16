@@ -167,7 +167,7 @@ function save() {
   try {
     next = currentDefinition();
   } catch (error) {
-    ERROR.value = `payload is not valid JSON: ${error.message}`;
+    ERROR.value = `could not build the automation from these fields: ${error.message}`;
     return;
   }
   if (next.trigger.length === 0 || next.trigger.every((trigger) => Object.keys(trigger).length === 0)) {

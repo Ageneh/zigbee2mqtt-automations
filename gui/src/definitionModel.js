@@ -93,7 +93,7 @@ export function toRow(source, keys) {
 }
 
 /**
- * @param {Record<string, string>} row editable row
+ * @param {Record<string, string|number|null>} row editable row
  * @param {string[]} keys the fields the editor shows
  * @returns {Record<string, unknown>} the definition entry, empty fields dropped
  */
@@ -101,13 +101,18 @@ export function fromRow(row, keys) {
   const result = {};
   for (const key of keys) {
     const raw = row[key];
-    if (raw === undefined || raw.trim() === '') continue;
+    // Vue's v-model casts an <input type="number"> value to a Number before it reaches the row, so
+    // a row value is not always a string. String() gives the empty test and the list split one
+    // shape to work on whatever the input type was.
+    if (raw === undefined || raw === null) continue;
+    const text = String(raw);
+    if (text.trim() === '') continue;
     if (NUMBER_KEYS.has(key)) {
-      result[key] = Number(raw);
-    } else if (LIST_KEYS.has(key) && raw.includes(',')) {
-      result[key] = raw.split(',').map((item) => parseScalar(item.trim()));
+      result[key] = Number(text);
+    } else if (LIST_KEYS.has(key) && text.includes(',')) {
+      result[key] = text.split(',').map((item) => parseScalar(item.trim()));
     } else {
-      result[key] = parseScalar(raw);
+      result[key] = parseScalar(text);
     }
   }
   return result;
@@ -146,7 +151,7 @@ function payloadText(entry) {
 /**
  * Rebuild the definition the editor would save from its editable rows.
  *
- * @param {{triggers: Array<{fields: Record<string, string>}>, conditions?: Array<{fields: Record<string, string>}>, actions: Array<{fields: Record<string, string>, payload: {preset: string, json: string}, payloadOff: string}>, executeOnce?: boolean, active?: boolean}} state editor state
+ * @param {{triggers: Array<{fields: Record<string, string|number|null>}>, conditions?: Array<{fields: Record<string, string|number|null>}>, actions: Array<{fields: Record<string, string|number|null>, payload: {preset: string, json: string}, payloadOff: string}>, executeOnce?: boolean, active?: boolean}} state editor state
  * @returns {Record<string, unknown>} the definition
  */
 export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true }) {
