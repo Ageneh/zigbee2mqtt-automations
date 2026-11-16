@@ -200,3 +200,27 @@ describe('FIX-03 multi-entity triggers and per-instance for timers', () => {
     }
   });
 });
+
+describe('FIX-14 run now executes the action list once', () => {
+  it('sends each action once for an automation with two triggers', async () => {
+    const fixture = setup({
+      automations: {
+        pair: {
+          trigger: [
+            { entity: 'lamp', state: 'ON' },
+            { entity: 'desk', state: 'ON' },
+          ],
+          action: LAMP_ON,
+        },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'run', { name: 'pair' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(sends(fixture).length, 1, 'one click, one device command');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

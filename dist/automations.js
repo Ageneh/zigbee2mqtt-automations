@@ -1069,18 +1069,15 @@ class AutomationsExtension {
         const name = this.requireName(payload);
         this.knownDefinition(name);
         const honourConditions = payload.honour_conditions === true;
-        const instances = this.instancesOf(name);
-        if (instances.length === 0)
+        // One instance is enough: actions and conditions come from the definition, not the instance.
+        // Running every instance sent each action once per trigger (FIX-14).
+        const [instance] = this.instancesOf(name);
+        if (instance === undefined)
             throw new RequestError(`automation ${name} is not registered`, 'not_active');
-        const executed = [];
-        for (const instance of instances) {
-            if (honourConditions) {
-                const blocked = instance.condition.some((condition) => !this.checkCondition(instance, condition));
-                if (blocked)
-                    continue;
-            }
-            executed.push(...this.runActions(instance, instance.action));
+        if (honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition))) {
+            return { ran: false, actions: [] };
         }
+        const executed = this.runActions(instance, instance.action);
         return { ran: executed.length > 0, actions: executed };
     }
     opHistory(payload) {
