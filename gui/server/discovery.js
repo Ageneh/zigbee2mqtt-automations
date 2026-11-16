@@ -66,6 +66,9 @@ export function normalizeDevice(raw) {
     type: raw?.type ?? null,
     power_source: raw?.power_source ?? null,
     disabled: raw?.disabled === true,
+    // z2m sets `supported: false` for a device it recognises but cannot drive. An automation saved
+    // against one silently does nothing, so the picker must not offer it like a working device.
+    supported: raw?.supported !== false,
     capabilities,
     properties,
   };

@@ -53,7 +53,13 @@ function onManual(event) {
     >
       <option value="">— pick one —</option>
       <optgroup v-for="group in options" :key="group.label" :label="group.label">
-        <option v-for="option in group.items" :key="option.value" :value="option.value">{{ option.label }}</option>
+        <option
+          v-for="option in group.items"
+          :key="option.value"
+          :value="option.value"
+          :disabled="option.disabled === true"
+          :data-hint="option.hint"
+        >{{ option.label }}</option>
       </optgroup>
       <option :value="MANUAL">Manual entry…</option>
     </select>

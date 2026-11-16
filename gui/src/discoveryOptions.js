@@ -1,23 +1,47 @@
 // Turn the discovery model into the grouped options a picker renders. Grouped by origin so a
 // config-file name is never mistaken for a live device.
+//
+// An option carries `disabled` and `hint` so the picker can say why an entry cannot be chosen. The
+// rules come from the captain's answered requirement: a device that z2m cannot drive, a device the
+// user switched off, and the whole live list during an outage all stay visible but unselectable.
+
+/**
+ * The marker an option's label carries, if any.
+ *
+ * @param {string|undefined} hint why the option cannot be chosen
+ * @returns {string} label suffix
+ */
+function marker(hint) {
+  return hint ? ` (${hint})` : '';
+}
 
 /**
  * @param {any} discovery discovery model from the backend
- * @returns {Array<{label: string, items: Array<{value: string, label: string}>}>} option groups
+ * @returns {Array<{label: string, items: Array<{value: string, label: string, disabled: boolean, hint?: string}>}>} option groups
  */
 export function entityGroups(discovery) {
   if (!discovery) return [];
   const groups = [];
   const seen = new Set();
+  const stale = discovery.reachable !== true;
 
   const live = (discovery.devices ?? []).filter((device) => device.friendly_name);
   if (live.length > 0) {
     groups.push({
-      label: 'Devices',
+      label: stale ? 'Devices (last known — stale)' : 'Devices',
       items: live.map((device) => {
         seen.add(device.friendly_name);
         const model = device.model ? ` — ${device.model}` : '';
-        return { value: device.friendly_name, label: `${device.friendly_name}${model}` };
+        let hint;
+        if (stale) hint = 'stale';
+        else if (device.supported === false) hint = 'unsupported';
+        else if (device.disabled === true) hint = 'disabled';
+        return {
+          value: device.friendly_name,
+          label: `${device.friendly_name}${model}${marker(hint)}`,
+          disabled: hint !== undefined,
+          ...(hint === undefined ? {} : { hint }),
+        };
       }),
     });
   }
@@ -25,10 +49,16 @@ export function entityGroups(discovery) {
   const groupList = (discovery.groups ?? []).filter((group) => group.friendly_name);
   if (groupList.length > 0) {
     groups.push({
-      label: 'Groups',
+      label: stale ? 'Groups (last known — stale)' : 'Groups',
       items: groupList.map((group) => {
         seen.add(group.friendly_name);
-        return { value: group.friendly_name, label: `${group.friendly_name} (group)` };
+        const hint = stale ? 'stale' : undefined;
+        return {
+          value: group.friendly_name,
+          label: `${group.friendly_name} (group)${marker(hint)}`,
+          disabled: hint !== undefined,
+          ...(hint === undefined ? {} : { hint }),
+        };
       }),
     });
   }
@@ -39,7 +69,7 @@ export function entityGroups(discovery) {
   if (fallback.length > 0) {
     groups.push({
       label: discovery.reachable ? 'From config file (not in live state)' : 'From config file (z2m not reachable)',
-      items: fallback.map((name) => ({ value: name, label: name })),
+      items: fallback.map((name) => ({ value: name, label: name, disabled: false })),
     });
   }
 

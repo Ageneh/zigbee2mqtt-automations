@@ -99,6 +99,15 @@ describe('normalizeDevice', () => {
     assert.equal(device.model, 'MODEL');
     assert.equal(device.vendor, null);
   });
+
+  // FIX-08: `supported` used to be dropped, so an undriveable device looked like a working one.
+  it('keeps the supported flag and the disabled flag', () => {
+    assert.equal(normalizeDevice({ friendly_name: 'X', supported: false }).supported, false);
+    assert.equal(normalizeDevice({ friendly_name: 'X', supported: true }).supported, true);
+    // A payload without the field is a device z2m drives.
+    assert.equal(normalizeDevice({ friendly_name: 'X' }).supported, true);
+    assert.equal(normalizeDevice({ friendly_name: 'X', disabled: true }).disabled, true);
+  });
 });
 
 describe('groups and scenes', () => {
