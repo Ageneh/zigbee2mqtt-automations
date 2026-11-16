@@ -205,7 +205,7 @@ export function createApp({ config, bridge, distDir }) {
     }
     if (segments.length === 2 && segments[1] === 'permit_join' && method === 'POST') {
       if (!bridge.connected) {
-        sendJson(response, 409, { error: 'the MQTT broker is not connected, so permit join cannot be opened' });
+        sendJson(response, 409, { error: "The console isn't connected to the broker, so pairing can't be opened." });
         return;
       }
       const body = await readJsonBody(request);

@@ -152,6 +152,9 @@ export function configEntities(state) {
 // as live.
 const BRIDGE_READS = ['devices', 'groups', 'info'];
 
+// The topic root the extension publishes below, used when the caller does not say.
+const DEFAULT_BASE_TOPIC = 'zigbee2mqtt';
+
 /**
  * The oldest of the per-topic read timestamps, which is the honest answer to "when was this model
  * last actually refreshed by z2m".
@@ -178,12 +181,15 @@ export function oldestRead(reads) {
  * @param {string|null} [input.connectedAt] when the current connection was established
  * @param {Record<string, {topic: string, at: string, message: string}>} [input.rejections] payloads refused per topic
  * @param {any} [input.state] the extension's retained state, for the config fallback
+ * @param {boolean} [input.stateStale] whether that state predates the current connection
+ * @param {string} [input.baseTopic] the configured MQTT base topic
  * @returns {object} the discovery model
  */
 export function buildDiscovery(input = {}) {
   const devicesRaw = Array.isArray(input.devices) ? input.devices : [];
   const groupsRaw = Array.isArray(input.groups) ? input.groups : [];
   const state = input.state;
+  const baseTopic = typeof input.baseTopic === 'string' && input.baseTopic.trim() !== '' ? input.baseTopic : DEFAULT_BASE_TOPIC;
   const reads = input.reads ?? {};
   const connectedAt = typeof input.connectedAt === 'string' ? input.connectedAt : null;
   const rejections = Object.values(input.rejections ?? {}).filter(Boolean);
@@ -229,6 +235,11 @@ export function buildDiscovery(input = {}) {
     stale: staleReason !== null,
     stale_reason: staleReason,
     rejections,
+    // The extension's own state, separate from z2m's bridge topics: whether anything was ever
+    // published, whether what we hold is current, and the topic root the waiting copy names.
+    state_loaded: state !== undefined,
+    state_stale: input.stateStale === true,
+    base_topic: baseTopic,
     // A window is only reported when z2m's own `bridge/info` was read on this connection. A stopped
     // z2m keeps its last retained `permit_join` value, which is nobody's window any more.
     permit_join: reachable

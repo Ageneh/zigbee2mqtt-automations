@@ -245,7 +245,8 @@ describe('service', () => {
   it('answers 504 when the extension does not reply', async () => {
     const silent = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: 'nobody-home' }, requestTimeoutMs: 150 }).start();
     await new Promise((resolve) => silent.once('connection', resolve));
-    await assert.rejects(() => silent.request('list', {}), /no response to list/);
+    // The message is written for a person: it names zigbee2mqtt and a duration, never the op name.
+    await assert.rejects(() => silent.request('list', {}), { message: /^zigbee2mqtt did not answer within .* seconds\./ });
     await silent.stop();
   });
 

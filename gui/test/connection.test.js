@@ -259,6 +259,171 @@ describe('connection honesty', () => {
   });
 });
 
+// WP-01: the extension's own state used to survive a reconnect unmarked, so the console presented
+// dead automations as live and every action against them waited five seconds for nothing.
+describe('extension state freshness', () => {
+  const STATE = { automations: [{ name: 'Evening lights', entities: ['Lamp'], active: true }] };
+  const STATE2 = { automations: [{ name: 'Morning lights', entities: ['Lamp'], active: true }] };
+
+  /**
+   * A bridge and server that outlive the broker, so one instance can be observed across a
+   * reconnect. The port is fixed because the second broker must land where the first one was.
+   *
+   * @returns {Promise<object>} handle with the pieces the cases below need
+   */
+  async function restartableHarness() {
+    const port = await freePort();
+    let broker = await startBroker(port);
+    const bridge = new AutomationsBridge({ mqtt: { url: `mqtt://127.0.0.1:${port}`, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
+    bridge.on('error', () => {});
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const publishers = [];
+    return {
+      origin,
+      bridge,
+      discovery: async () => (await fetch(`${origin}/api/discovery`)).json(),
+      state: () => fetch(`${origin}/api/state`),
+      async connectPublisher() {
+        const publisher = await startPublisher(`mqtt://127.0.0.1:${port}`);
+        publishers.push(publisher);
+        return publisher;
+      },
+      // Every socket to the old broker is dropped first, or its shutdown waits for them: the
+      // bridge's, and each stand-in publisher's.
+      async restartEmpty() {
+        for (const publisher of publishers.splice(0)) await publisher.stop().catch(() => {});
+        bridge.client.stream.destroy();
+        await broker.stop();
+        broker = await startBroker(port);
+      },
+      async close() {
+        for (const publisher of publishers) await publisher.stop().catch(() => {});
+        await new Promise((resolve) => server.close(resolve));
+        await bridge.stop();
+        await broker.stop();
+      },
+    };
+  }
+
+  it('marks the cached state stale after a reconnect and keeps serving it', async () => {
+    const service = await restartableHarness();
+    try {
+      const publisher = await service.connectPublisher();
+      publisher.publish('automations/state', STATE);
+      await waitFor(async () => {
+        const model = await service.discovery();
+        return model.state_loaded === true && model.state_stale === false ? model : undefined;
+      }, 'the state to arrive on the first connection');
+
+      await service.restartEmpty();
+      const reconnected = await waitFor(async () => {
+        const model = await service.discovery();
+        return model.connected === true && model.state_stale === true ? model : undefined;
+      }, 'the reconnect to mark the cached state stale');
+      assert.equal(reconnected.state_loaded, true);
+      assert.equal(reconnected.base_topic, BASE_TOPIC);
+
+      // The cached body is still served: the model carries the truth, not the endpoint.
+      const response = await service.state();
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), STATE);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('treats the state as current again once the extension republishes', async () => {
+    const service = await restartableHarness();
+    try {
+      const publisher = await service.connectPublisher();
+      publisher.publish('automations/state', STATE);
+      await waitFor(async () => (await service.discovery()).state_loaded === true, 'the first state');
+
+      await service.restartEmpty();
+      await waitFor(async () => (await service.discovery()).state_stale === true, 'the cached state to go stale');
+
+      const publisher2 = await service.connectPublisher();
+      publisher2.publish('automations/state', STATE2);
+      const live = await waitFor(async () => {
+        const model = await service.discovery();
+        return model.state_stale === false ? model : undefined;
+      }, 'the republished state to be current again');
+      assert.equal(live.state_loaded, true);
+
+      const response = await service.state();
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), STATE2);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('reports no state at all on a fresh service, and names the topic it waits on', async () => {
+    const port = await freePort();
+    const service = await harness(port);
+    try {
+      const model = await service.discovery();
+      assert.equal(model.state_loaded, false);
+      assert.equal(model.state_stale, false);
+      assert.equal(model.base_topic, BASE_TOPIC);
+
+      const response = await fetch(`${service.origin}/api/state`);
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /has not published its state yet/);
+    } finally {
+      await service.close();
+    }
+  });
+
+  // FIX: the timeout message used to name the operation and its millisecond budget, which a person
+  // cannot act on.
+  it('writes a timeout as a sentence, without the operation name or a millisecond budget', async () => {
+    const port = await freePort();
+    const service = await harness(port);
+    try {
+      // A request only goes out on a live connection; without this the refusal is the wrong one.
+      await waitFor(async () => service.bridge.connected === true, 'the bridge to connect');
+      await assert.rejects(
+        () => service.bridge.request('reload', {}),
+        (error) => {
+          assert.match(error.message, /^zigbee2mqtt did not answer within 1\.5 seconds\./);
+          assert.doesNotMatch(error.message, /reload/);
+          assert.doesNotMatch(error.message, /ms\b/);
+          return true;
+        },
+      );
+    } finally {
+      await service.close();
+    }
+  });
+
+  // FIX: the not-connected refusal was `not connected to the MQTT broker`, an internal fact.
+  it('says the console is not connected instead of naming an operation', async () => {
+    const bridge = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
+    bridge.on('error', () => {});
+    bridge.on('connection-error', () => {});
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 300 }, bridge, distDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      await assert.rejects(() => bridge.request('save', {}), { message: /^The console isn't connected to the broker, so nothing was sent\./ });
+
+      const response = await fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 240 }),
+      });
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).error, "The console isn't connected to the broker, so pairing can't be opened.");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await bridge.stop();
+    }
+  });
+});
+
 describe('reconnect logging', () => {
   // FIX-38: the client retries every two seconds; each failure used to be logged.
   it('reports one connection error per outage and one recovery', async () => {

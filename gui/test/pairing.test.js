@@ -279,7 +279,7 @@ describe('discovery and pairing', () => {
         body: JSON.stringify({ time: 240 }),
       });
       assert.equal(response.status, 409);
-      assert.match((await response.json()).error, /not connected/);
+      assert.match((await response.json()).error, /isn't connected to the broker/);
     } finally {
       await new Promise((resolve) => offlineServer.close(resolve));
       await offline.stop();

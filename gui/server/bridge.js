@@ -9,6 +9,18 @@ import { buildDiscovery } from './discovery.js';
  * retained bridge topics for discovery, forwards its event stream, and turns a request/response
  * topic pair into one promise.
  */
+/**
+ * A timeout budget in seconds, for a sentence a person reads. Whole seconds stay whole; a fractional
+ * budget keeps one decimal.
+ *
+ * @param {number} timeoutMs budget in milliseconds
+ * @returns {string} seconds, e.g. `5` or `1.5`
+ */
+function secondsOf(timeoutMs) {
+  const value = Math.round(timeoutMs / 100) / 10;
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
 export class AutomationsBridge extends EventEmitter {
   /**
    * @param {{mqtt: {url: string, baseTopic: string, username?: string, password?: string}, requestTimeoutMs: number}} config service configuration
@@ -19,6 +31,9 @@ export class AutomationsBridge extends EventEmitter {
     this.baseTopic = config.mqtt.baseTopic;
     this.prefix = `${this.baseTopic}/automations`;
     this.state = undefined;
+    // A cached state outlives the connection that delivered it. Until the current connection has
+    // re-read the state topic, what we hold is the last known picture, not the current one.
+    this.stateStale = false;
     this.connected = false;
     this.connectedAt = null;
     this.connectionFailure = undefined;
@@ -70,6 +85,9 @@ export class AutomationsBridge extends EventEmitter {
       // only a cache. They become live again as each topic arrives below.
       this.bridge.reads = { devices: null, groups: null, info: null };
       this.bridge.rejections = {};
+      // The same holds for the extension's own state: it is a cache from the previous connection
+      // until this one re-reads it.
+      if (this.state !== undefined) this.stateStale = true;
       // A window this service asked for does not survive z2m or the broker going away.
       this.permitTarget = undefined;
       this.permitInFlight = undefined;
@@ -89,6 +107,8 @@ export class AutomationsBridge extends EventEmitter {
     });
     this.client.on('close', () => {
       this.connected = false;
+      // Nothing arrives while the socket is down, so a held state is no longer current.
+      if (this.state !== undefined) this.stateStale = true;
       this.emit('connection', { connected: false });
       this.emit('discovery', this.discovery());
     });
@@ -107,6 +127,7 @@ export class AutomationsBridge extends EventEmitter {
     if (topic === `${this.prefix}/state`) {
       try {
         this.state = JSON.parse(text);
+        this.stateStale = false;
       } catch (error) {
         this.emit('error', new Error(`state topic carried invalid JSON: ${error.message}`));
         return;
@@ -253,6 +274,8 @@ export class AutomationsBridge extends EventEmitter {
       connectedAt: this.connectedAt,
       rejections: this.bridge.rejections,
       state: this.state,
+      stateStale: this.stateStale,
+      baseTopic: this.baseTopic,
     });
   }
 
@@ -266,14 +289,14 @@ export class AutomationsBridge extends EventEmitter {
    */
   request(op, payload = {}, timeoutMs = this.config.requestTimeoutMs) {
     if (!this.client || !this.connected) {
-      return Promise.reject(new Error('not connected to the MQTT broker'));
+      return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
     }
     this.nextTransaction += 1;
     const transaction = `gui-${process.pid}-${this.nextTransaction}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(transaction);
-        const error = new Error(`no response to ${op} within ${timeoutMs} ms`);
+        const error = new Error(`zigbee2mqtt did not answer within ${secondsOf(timeoutMs)} seconds. Check that it is running, then try again.`);
         error.op = op;
         error.timeout = true;
         reject(error);
@@ -303,7 +326,7 @@ export class AutomationsBridge extends EventEmitter {
    */
   permitJoin(time, timeoutMs = this.config.requestTimeoutMs) {
     if (!this.client || !this.connected) {
-      return Promise.reject(new Error('not connected to the MQTT broker'));
+      return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
     }
     // One request at a time: an open racing a close would otherwise leave whichever publish reached
     // z2m last, which is not necessarily the one the person clicked last.
@@ -360,7 +383,7 @@ export class AutomationsBridge extends EventEmitter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.permitPending.delete(transaction);
-        const error = new Error(`no response to permit_join within ${timeoutMs} ms`);
+        const error = new Error(`zigbee2mqtt did not answer the pairing request within ${secondsOf(timeoutMs)} seconds. Try again once it is reachable.`);
         error.op = 'permit_join';
         error.timeout = true;
         reject(error);
