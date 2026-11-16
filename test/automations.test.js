@@ -363,3 +363,24 @@ describe('FIX-19 execute works on a time automation', () => {
     }
   });
 });
+
+describe('FIX-20 a suncalc trigger at latitude or longitude 0 is valid', () => {
+  it('validates, registers and survives the nightly reload', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const definition = { trigger: { time: 'sunset', latitude: 0, longitude: 0 }, action: LAMP_ON };
+      const validation = request(fixture.host, 'validate', { definition });
+      assert.equal(validation.data.valid, true, JSON.stringify(validation.data.errors));
+      assert.equal(request(fixture.host, 'save', { name: 'equator', definition }).status, 'ok');
+      assert.ok(latestState(fixture.host).automations[0].next_fire, 'the summary reports a next fire');
+      fixture.extension.reloadTimeAutomations();
+      const registered = Object.values(fixture.extension.timeAutomations)
+        .flat()
+        .map((automation) => automation.name);
+      assert.deepEqual(registered, ['equator'], 'the nightly reload keeps it');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

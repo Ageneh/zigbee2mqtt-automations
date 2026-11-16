@@ -526,7 +526,9 @@ class AutomationsExtension {
             if (trigger.time !== undefined) {
                 const timeTrigger = trigger;
                 if (Object.values(ConfigSunCalc).includes(String(timeTrigger.time))) {
-                    if (!timeTrigger.latitude || !timeTrigger.longitude) {
+                    // A truthiness test treats latitude 0 as missing; the equator and the prime meridian are
+                    // real coordinates (FIX-20).
+                    if (typeof timeTrigger.latitude !== 'number' || typeof timeTrigger.longitude !== 'number') {
                         push(path, `latitude and longitude are mandatory for ${trigger.time}`);
                     }
                 }
@@ -1433,7 +1435,8 @@ class AutomationsExtension {
             const timeAutomationArray = this.timeAutomations[key];
             timeAutomationArray.forEach((timeAutomation) => {
                 if (suncalcs.includes(timeAutomation.trigger.time)) {
-                    if (!timeAutomation.trigger.latitude || !timeAutomation.trigger.longitude)
+                    // 0 is a real latitude and longitude, not a missing one (FIX-20).
+                    if (typeof timeAutomation.trigger.latitude !== 'number' || typeof timeAutomation.trigger.longitude !== 'number')
                         return;
                     const suncalc = new SunCalc();
                     const times = suncalc.getTimes(new Date(), timeAutomation.trigger.latitude, timeAutomation.trigger.longitude, timeAutomation.trigger.elevation ?? 0);
