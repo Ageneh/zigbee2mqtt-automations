@@ -200,8 +200,9 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       const body = await readJsonBody(request);
-      const time = Number(body.time ?? 240);
-      if (!Number.isInteger(time) || time < 0 || time > 254) {
+      // An explicit `null` is not "use the default": it is a client that said nothing usable.
+      const time = body.time === undefined ? 240 : body.time;
+      if (typeof time !== 'number' || !Number.isInteger(time) || time < 0 || time > 254) {
         sendJson(response, 400, { error: 'time must be an integer between 0 and 254 seconds' });
         return;
       }

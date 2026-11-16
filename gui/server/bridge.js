@@ -70,6 +70,9 @@ export class AutomationsBridge extends EventEmitter {
       // only a cache. They become live again as each topic arrives below.
       this.bridge.reads = { devices: null, groups: null, info: null };
       this.bridge.rejections = {};
+      // A window this service asked for does not survive z2m or the broker going away.
+      this.permitTarget = undefined;
+      this.permitInFlight = undefined;
       this.client.subscribe(
         [`${this.prefix}/state`, `${this.prefix}/event`, `${this.prefix}/response/+`, ...this.bridgeTopics(), `${this.baseTopic}/bridge/response/+`],
         { qos: 1 },
@@ -293,6 +296,56 @@ export class AutomationsBridge extends EventEmitter {
     if (!this.client || !this.connected) {
       return Promise.reject(new Error('not connected to the MQTT broker'));
     }
+    // One request at a time: an open racing a close would otherwise leave whichever publish reached
+    // z2m last, which is not necessarily the one the person clicked last.
+    if (this.permitInFlight) {
+      return this.permitInFlight.catch(() => {}).then(() => this.permitJoin(time, timeoutMs));
+    }
+    const window = this.currentPermitWindow();
+    if (window !== null && window === time) {
+      return Promise.resolve({ time, noop: true });
+    }
+    const run = this.sendPermitJoin(time, timeoutMs);
+    const settled = run.then(
+      () => {
+        this.permitTarget = { time, at: Date.now() };
+      },
+      () => {},
+    );
+    this.permitInFlight = settled;
+    settled.finally(() => {
+      if (this.permitInFlight === settled) this.permitInFlight = undefined;
+    });
+    return run;
+  }
+
+  /**
+   * The window z2m is holding right now, in seconds, or 0 when none is open.
+   *
+   * The local target wins over the retained `bridge/info` until that payload has been re-read, so a
+   * request that has just succeeded is not mistaken for a new one.
+   *
+   * @returns {number|null} seconds remaining, 0 for closed, null when the length is unknown
+   */
+  currentPermitWindow() {
+    const target = this.permitTarget;
+    const infoRead = this.bridge.reads.info;
+    const infoIsNewer = Boolean(infoRead) && Boolean(target) && Date.parse(infoRead) >= target.at;
+    if (target && !infoIsNewer) return target.time;
+    const info = this.bridge.info;
+    if (info?.permit_join !== true) return 0;
+    if (typeof info.permit_join_end !== 'number') return null;
+    return Math.max(0, Math.round((info.permit_join_end - Date.now()) / 1000));
+  }
+
+  /**
+   * Publish one permit-join request and wait for z2m's answer.
+   *
+   * @param {number} time seconds to stay open, 0 to close
+   * @param {number} timeoutMs how long to wait for z2m's answer
+   * @returns {Promise<unknown>} z2m's response data
+   */
+  sendPermitJoin(time, timeoutMs) {
     this.nextTransaction += 1;
     const transaction = `gui-permit-${process.pid}-${this.nextTransaction}`;
     return new Promise((resolve, reject) => {
@@ -319,6 +372,8 @@ export class AutomationsBridge extends EventEmitter {
    * Close the connection and fail everything still waiting.
    */
   async stop() {
+    this.permitTarget = undefined;
+    this.permitInFlight = undefined;
     for (const [transaction, waiting] of this.pending) {
       clearTimeout(waiting.timer);
       waiting.reject(new Error('service stopped'));

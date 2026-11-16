@@ -191,6 +191,78 @@ describe('discovery and pairing', () => {
     assert.equal(response.status, 400);
   });
 
+  // FIX-28: an explicit null used to be coerced to the 240-second default and opened a window.
+  it('rejects an explicit null time instead of applying the default', async () => {
+    const before = stub.requests.length;
+    const response = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: null }),
+    });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /time must be an integer/);
+    assert.equal(stub.requests.length, before, 'no permit-join request reached z2m');
+  });
+
+  // FIX-26: two clicks in quick succession are one request, not two racing publishes.
+  it('coalesces concurrent identical permit-join requests', async () => {
+    const before = stub.requests.length;
+    const post = () =>
+      fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 240 }),
+      });
+    const [first, second] = await Promise.all([post(), post()]);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    await waitFor(async () => {
+      const model = await discovery();
+      return model.permit_join.active ? model : undefined;
+    }, 'permit join to become active');
+    assert.equal(stub.requests.length - before, 1, 'one request reached z2m');
+
+    const close = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 0 }),
+    });
+    assert.equal(close.status, 200);
+    await waitFor(async () => {
+      const model = await discovery();
+      return model.permit_join.active === false ? model : undefined;
+    }, 'permit join to close');
+  });
+
+  // FIX-26: a close and an open in flight together are applied in the order they were asked for.
+  it('serialises a close and an open that overlap', async () => {
+    const post = (time) =>
+      fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time }),
+      });
+    assert.equal((await post(240)).status, 200);
+    await waitFor(async () => {
+      const model = await discovery();
+      return model.permit_join.active ? model : undefined;
+    }, 'permit join to be open before the race');
+
+    const before = stub.requests.length;
+    const [closing, opening] = await Promise.all([post(0), post(240)]);
+    assert.equal(closing.status, 200);
+    assert.equal(opening.status, 200);
+    const sent = stub.requests.slice(before).map((request) => request.time);
+    assert.deepEqual(sent, [0, 240]);
+
+    const closed = await post(0);
+    assert.equal(closed.status, 200);
+    await waitFor(async () => {
+      const model = await discovery();
+      return model.permit_join.active === false ? model : undefined;
+    }, 'permit join to close again');
+  });
+
   it('disables the control and says why when the broker is not connected', async () => {
     const offline = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
     offline.on('error', () => {});
