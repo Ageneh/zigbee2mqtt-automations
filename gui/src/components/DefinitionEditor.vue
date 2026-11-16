@@ -1,177 +1,155 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import EntityPicker from './EntityPicker.vue';
-import { entityGroups, sceneGroups } from '../discoveryOptions.js';
+import { entityGroups } from '../discoveryOptions.js';
+import {
+  ACTION_FIELDS,
+  CONDITION_FIELDS,
+  TRIGGER_FIELDS,
+  buildDefinition,
+  definitionRows,
+  definitionsEqual,
+} from '../definitionModel.js';
 
 // A structured editor: every field the extension understands gets an input. There is deliberately
 // no free-form YAML box, so a definition can only be saved in a shape the extension validates.
 const props = defineProps({
-  name: { type: String, required: true },
+  name: { type: String, default: '' },
   definition: { type: Object, required: true },
   discovery: { type: Object, default: undefined },
+  // The names the engine validates against, i.e. scenes.yaml. z2m's own scenes are not offered:
+  // a scene picked from them is refused on save.
+  sceneNames: { type: Array, default: () => [] },
+  error: { type: String, default: undefined },
+  saving: { type: Boolean, default: false },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
-const sceneOptions = computed(() => sceneGroups(props.discovery));
+const sceneOptions = computed(() =>
+  props.sceneNames.length === 0
+    ? []
+    : [{ label: 'Scenes (scenes.yaml)', items: props.sceneNames.map((name) => ({ value: name, label: name })) }],
+);
 
 const emit = defineEmits(['cancel', 'save']);
 
-const TRIGGER_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'entity' },
-  { key: 'time', label: 'time (hh:mm:ss or suncalc)', type: 'text' },
-  { key: 'attribute', label: 'attribute', type: 'text' },
-  { key: 'action', label: 'action', type: 'text' },
-  { key: 'state', label: 'state', type: 'text' },
-  { key: 'equal', label: 'equal', type: 'text' },
-  { key: 'not_equal', label: 'not_equal', type: 'text' },
-  { key: 'above', label: 'above', type: 'number' },
-  { key: 'below', label: 'below', type: 'number' },
-  { key: 'for', label: 'for (s)', type: 'number' },
-];
-
-const CONDITION_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'entity' },
-  { key: 'attribute', label: 'attribute', type: 'text' },
-  { key: 'state', label: 'state', type: 'text' },
-  { key: 'equal', label: 'equal', type: 'text' },
-  { key: 'not_equal', label: 'not_equal', type: 'text' },
-  { key: 'above', label: 'above', type: 'number' },
-  { key: 'below', label: 'below', type: 'number' },
-  { key: 'after', label: 'after', type: 'text' },
-  { key: 'before', label: 'before', type: 'text' },
-  { key: 'between', label: 'between', type: 'text' },
-  { key: 'weekday', label: 'weekday (sun,mon,...)', type: 'text' },
-];
-
-const ACTION_FIELDS = [
-  { key: 'entity', label: 'entity', type: 'entity' },
-  { key: 'scene', label: 'scene', type: 'scene' },
-  { key: 'turn_off_after', label: 'turn_off_after (s)', type: 'number' },
-];
-
-const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after']);
-const LIST_KEYS = new Set(['state', 'action', 'weekday']);
+const initialRows = definitionRows(props.definition);
+const nameValue = ref(props.name);
+const creating = computed(() => props.name === '');
+const triggers = ref(initialRows.triggers);
+const conditions = ref(initialRows.conditions);
+const actions = ref(initialRows.actions);
 const ERROR = ref(undefined);
+const submitting = ref(false);
+const confirmingCancel = ref(false);
+const dialogRef = ref(undefined);
+let returnFocus;
+
+// A refusal from the parent lands in this dialog's own error slot; the page's banner sits behind
+// the scrim, where nobody can read it.
+const errorText = computed(() => ERROR.value ?? props.error);
+
 const executeOnce = ref(props.definition.execute_once === true);
 const active = ref(props.definition.active !== false);
 
-function toList(value) {
-  if (value === undefined) return [];
-  return Array.isArray(value) ? value : [value];
+/**
+ * @returns {Record<string, unknown>} the definition as edited; throws while the payload JSON does
+ * not parse
+ */
+function currentDefinition() {
+  return buildDefinition({
+    triggers: triggers.value,
+    conditions: conditions.value,
+    actions: actions.value,
+    executeOnce: executeOnce.value,
+    active: active.value,
+  });
 }
 
-/**
- * Turn a definition object into editable rows: every scalar becomes its text form.
- *
- * @param {Record<string, unknown>} source one trigger, condition or action
- * @param {string[]} keys the fields the editor shows
- * @returns {Record<string, string>} one row
- */
-function toRow(source, keys) {
-  const row = {};
-  for (const key of keys) {
-    const value = source?.[key];
-    if (value === undefined) {
-      row[key] = '';
-    } else if (Array.isArray(value)) {
-      row[key] = value.map((item) => String(item)).join(', ');
-    } else {
-      row[key] = String(value);
-    }
+const dirty = computed(() => {
+  try {
+    return !definitionsEqual(currentDefinition(), props.definition);
+  } catch (_error) {
+    return true;
   }
-  return row;
-}
+});
 
-/**
- * @param {Record<string, unknown>} source an action
- * @returns {{preset: string, json: string}} payload editor state
- */
-function toPayload(source) {
-  const payload = source?.payload;
-  if (payload === undefined) return { preset: '', json: '' };
-  if (typeof payload === 'string') return { preset: payload, json: '' };
-  return { preset: 'object', json: JSON.stringify(payload, null, 2) };
-}
-
-const triggers = ref(toList(props.definition.trigger).map((trigger) => ({ fields: toRow(trigger, TRIGGER_FIELDS.map((f) => f.key)) })));
-const conditions = ref(toList(props.definition.condition).map((condition) => ({ fields: toRow(condition, CONDITION_FIELDS.map((f) => f.key)) })));
-const actions = ref(
-  toList(props.definition.action).map((action) => ({
-    fields: toRow(action, ACTION_FIELDS.map((f) => f.key)),
-    payload: toPayload(action),
-    payloadOff: action?.payload_off === undefined ? '' : JSON.stringify(action.payload_off, null, 2),
-  })),
+watch(
+  () => props.error,
+  (message) => {
+    // The parent reports back through this prop: a refusal means the save is over.
+    if (message) submitting.value = false;
+  },
 );
 
+function onBeforeUnload(event) {
+  if (!dirty.value) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+onMounted(() => {
+  if (typeof document === 'undefined') return;
+  returnFocus = document.activeElement;
+  dialogRef.value?.querySelector('input, select, textarea, button')?.focus();
+  if (typeof window !== 'undefined') window.addEventListener('beforeunload', onBeforeUnload);
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload);
+  if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+});
+
 function addTrigger() {
-  triggers.value.push({ fields: toRow({}, TRIGGER_FIELDS.map((f) => f.key)) });
+  triggers.value.push(...definitionRows({ trigger: [{}] }).triggers);
 }
 function addCondition() {
-  conditions.value.push({ fields: toRow({}, CONDITION_FIELDS.map((f) => f.key)) });
+  conditions.value.push(...definitionRows({ condition: [{}] }).conditions);
 }
 function addAction() {
-  actions.value.push({ fields: toRow({}, ACTION_FIELDS.map((f) => f.key)), payload: { preset: 'turn_on', json: '' }, payloadOff: '' });
+  const [action] = definitionRows({ action: [{ payload: 'turn_on' }] }).actions;
+  actions.value.push(action);
 }
 
 /**
- * @param {string} text raw input
- * @returns {string|number|boolean} the value the YAML would carry
+ * Keep Tab inside the dialog: a scrim is not a boundary for the keyboard on its own.
+ *
+ * @param {KeyboardEvent} event the Tab press
  */
-function parseScalar(text) {
-  const trimmed = text.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (trimmed !== '' && !Number.isNaN(Number(trimmed)) && /^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
-  return trimmed;
-}
-
-/**
- * @param {Record<string, string>} row editable row
- * @param {string[]} keys the fields the editor shows
- * @returns {Record<string, unknown>} the definition entry, empty fields dropped
- */
-function fromRow(row, keys) {
-  const result = {};
-  for (const key of keys) {
-    const raw = row[key];
-    if (raw === undefined || raw.trim() === '') continue;
-    if (NUMBER_KEYS.has(key)) {
-      result[key] = Number(raw);
-    } else if (LIST_KEYS.has(key) && raw.includes(',')) {
-      result[key] = raw.split(',').map((item) => parseScalar(item));
-    } else {
-      result[key] = parseScalar(raw);
-    }
+function trapTab(event) {
+  if (typeof document === 'undefined') return;
+  const focusables = dialogRef.value?.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+  if (!focusables || focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
   }
-  return result;
 }
 
-function buildDefinition() {
-  const next = {
-    trigger: triggers.value.map((trigger) => fromRow(trigger.fields, TRIGGER_FIELDS.map((f) => f.key))),
-    action: actions.value.map((action) => {
-      const entry = fromRow(action.fields, ACTION_FIELDS.map((f) => f.key));
-      if (action.payload.preset === 'object') {
-        if (action.payload.json.trim() !== '') entry.payload = JSON.parse(action.payload.json);
-      } else if (action.payload.preset !== '') {
-        entry.payload = action.payload.preset;
-      }
-      if (action.payloadOff.trim() !== '') entry.payload_off = JSON.parse(action.payloadOff);
-      return entry;
-    }),
-  };
-  const conditionList = conditions.value.map((condition) => fromRow(condition.fields, CONDITION_FIELDS.map((f) => f.key)));
-  if (conditionList.length > 0) next.condition = conditionList;
-  if (executeOnce.value) next.execute_once = true;
-  if (!active.value) next.active = false;
-  return next;
+function requestCancel() {
+  if (dirty.value) {
+    confirmingCancel.value = true;
+    return;
+  }
+  emit('cancel');
 }
 
 function save() {
+  if (submitting.value || props.saving) return;
   ERROR.value = undefined;
+  const target = nameValue.value.trim();
+  if (creating.value && target === '') {
+    ERROR.value = 'an automation needs a name';
+    return;
+  }
   let next;
   try {
-    next = buildDefinition();
+    next = currentDefinition();
   } catch (error) {
     ERROR.value = `payload is not valid JSON: ${error.message}`;
     return;
@@ -184,15 +162,31 @@ function save() {
     ERROR.value = 'at least one action is required';
     return;
   }
-  emit('save', next);
+  submitting.value = true;
+  emit('save', next, target);
 }
 </script>
 
 <template>
   <div class="fd-scrim">
-    <div class="fd-dialog">
-      <h2 class="fd-subtitle">Edit “{{ name }}”</h2>
-      <div v-if="ERROR" class="fd-error">{{ ERROR }}</div>
+    <div
+      ref="dialogRef"
+      class="fd-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="fd-editor-title"
+      @keydown.esc="requestCancel"
+      @keydown.tab="trapTab"
+    >
+      <h2 id="fd-editor-title" class="fd-subtitle">
+        {{ creating ? 'New automation' : `Edit “${name}”` }}
+      </h2>
+      <div v-if="errorText" class="fd-error" role="alert">{{ errorText }}</div>
+
+      <label v-if="creating" class="fd-field">
+        <span class="fd-label">name</span>
+        <input v-model="nameValue" class="fd-input" autocomplete="off" />
+      </label>
 
       <div class="fd-row fd-row-wrap">
         <label class="fd-note"><input v-model="active" type="checkbox" /> active</label>
@@ -212,11 +206,11 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="triggers.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <div v-for="field in TRIGGER_FIELDS" :key="field.key" class="fd-field">
+            <label v-for="field in TRIGGER_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
               <EntityPicker v-if="field.type === 'entity'" v-model="trigger.fields[field.key]" :options="entityOptions" />
               <input v-else v-model="trigger.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </div>
+            </label>
           </div>
         </div>
       </section>
@@ -234,11 +228,11 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="conditions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <div v-for="field in CONDITION_FIELDS" :key="field.key" class="fd-field">
+            <label v-for="field in CONDITION_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
               <EntityPicker v-if="field.type === 'entity'" v-model="condition.fields[field.key]" :options="entityOptions" />
               <input v-else v-model="condition.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </div>
+            </label>
           </div>
         </div>
       </section>
@@ -256,7 +250,7 @@ function save() {
             <button class="fd-btn fd-btn--sm fd-btn--danger" @click="actions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <div v-for="field in ACTION_FIELDS" :key="field.key" class="fd-field">
+            <label v-for="field in ACTION_FIELDS" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
               <EntityPicker
                 v-if="field.type === 'entity'"
@@ -270,7 +264,7 @@ function save() {
                 placeholder="scene name"
               />
               <input v-else v-model="action.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
-            </div>
+            </label>
             <label class="fd-field">
               <span class="fd-label">payload</span>
               <select v-model="action.payload.preset" class="fd-select">
@@ -293,10 +287,19 @@ function save() {
         </div>
       </section>
 
+      <div v-if="confirmingCancel" class="fd-card fd-stack">
+        <div class="fd-note">You have unsaved changes. Close the editor and lose them?</div>
+        <div class="fd-row">
+          <span class="fd-spacer" />
+          <button class="fd-btn" @click="confirmingCancel = false">Keep editing</button>
+          <button class="fd-btn fd-btn--danger" @click="emit('cancel')">Discard changes</button>
+        </div>
+      </div>
+
       <div class="fd-row">
         <span class="fd-spacer" />
-        <button class="fd-btn" @click="emit('cancel')">Cancel</button>
-        <button class="fd-btn fd-btn--primary" @click="save">Validate and save</button>
+        <button class="fd-btn" @click="requestCancel">Cancel</button>
+        <button class="fd-btn fd-btn--primary" :disabled="saving || submitting" @click="save">Validate and save</button>
       </div>
     </div>
   </div>

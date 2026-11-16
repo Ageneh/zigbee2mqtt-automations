@@ -15,16 +15,23 @@ const logoDarkSrc = './branding/logo-z2auto-dark@2x.png';
 
 const view = ref('automations');
 const selected = ref(undefined);
+// A new automation has no name yet, so an empty selection is a create, not an empty page.
+const creating = ref(false);
 const state = ref(undefined);
 const discovery = ref(undefined);
 const events = ref([]);
 const connected = ref(false);
 const error = ref(undefined);
 const busy = ref(false);
+const reloadNote = ref(undefined);
+const reloadErrors = ref([]);
+const reloadToken = ref(0);
 let source;
 
 const automations = computed(() => state.value?.automations ?? []);
 const scenes = computed(() => state.value?.scenes ?? []);
+const loaded = computed(() => state.value !== undefined);
+const summary = computed(() => automations.value.find((automation) => automation.name === selected.value));
 
 function onEvent(event) {
   events.value = [event, ...events.value].slice(0, 200);
@@ -52,8 +59,14 @@ async function loadDiscovery() {
 async function reload() {
   busy.value = true;
   try {
-    await api.reload();
+    // The reply carries what was reloaded and what failed validation: both are the answer to the
+    // button, so neither is thrown away.
+    const result = await api.reload();
+    reloadNote.value = `${result?.automations ?? 0} automation(s), ${result?.scenes ?? 0} scene(s) reloaded`;
+    reloadErrors.value = result?.errors ?? [];
+    reloadToken.value += 1;
     await loadState();
+    error.value = undefined;
   } catch (failure) {
     error.value = failure.message;
   } finally {
@@ -63,10 +76,22 @@ async function reload() {
 
 function open(name) {
   selected.value = name;
+  creating.value = false;
+}
+
+function openCreate() {
+  selected.value = '';
+  creating.value = true;
+}
+
+function created(name) {
+  selected.value = name;
+  creating.value = false;
 }
 
 function back() {
   selected.value = undefined;
+  creating.value = false;
 }
 
 onMounted(async () => {
@@ -110,25 +135,50 @@ onBeforeUnmount(() => source?.close());
     </header>
 
     <nav class="fd-side">
-      <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), (selected = undefined)">
+      <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), back()">
         Automations
       </button>
-      <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), (selected = undefined)">Scenes</button>
-      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), (selected = undefined)">Discovery</button>
-      <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), (selected = undefined)">Event feed</button>
+      <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">Scenes</button>
+      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">Discovery</button>
+      <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">Event feed</button>
     </nav>
 
     <main class="fd-main">
-      <div v-if="error" class="fd-error" style="margin-bottom: var(--fd-4)">{{ error }}</div>
+      <div v-if="error" class="fd-error" role="alert" style="margin-bottom: var(--fd-4)">{{ error }}</div>
+
+      <div v-if="reloadNote" class="fd-panel fd-stack" style="margin-bottom: var(--fd-4)" data-testid="reload-result">
+        <div class="fd-row fd-row-wrap">
+          <span class="fd-note">{{ reloadNote }}</span>
+          <span class="fd-spacer" />
+          <button class="fd-btn fd-btn--sm" @click="(reloadNote = undefined), (reloadErrors = [])">Dismiss</button>
+        </div>
+        <div v-if="reloadErrors.length" class="fd-stack">
+          <div class="fd-label">{{ reloadErrors.length }} automation(s) did not validate</div>
+          <div v-for="issue in reloadErrors" :key="`${issue.path}:${issue.message}`" class="fd-card fd-mono">
+            {{ issue.path }}: {{ issue.message }}
+          </div>
+        </div>
+      </div>
 
       <template v-if="view === 'automations'">
-        <AutomationDetail v-if="selected" :name="selected" :discovery="discovery" @back="back" @changed="loadState" />
-        <AutomationList v-else :automations="automations" @open="open" />
+        <AutomationDetail
+          v-if="selected !== undefined"
+          :key="creating ? 'new' : selected"
+          :name="selected"
+          :discovery="discovery"
+          :scene-names="scenes"
+          :summary="summary"
+          :reload-token="reloadToken"
+          @back="back"
+          @changed="loadState"
+          @created="created"
+        />
+        <AutomationList v-else :automations="automations" :loaded="loaded" :connected="connected" @open="open" @create="openCreate" />
       </template>
 
       <SceneList v-else-if="view === 'scenes'" :scenes="scenes" :discovery="discovery" @changed="loadState" />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />
-      <EventFeed v-else :events="events" :automations="automations" />
+      <EventFeed v-else :events="events" :automations="automations" aria-live="polite" />
     </main>
   </div>
 </template>

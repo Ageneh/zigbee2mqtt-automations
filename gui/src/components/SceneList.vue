@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
+import { parsePayload, sceneNameTaken, sceneRows } from '../definitionModel.js';
 
 const props = defineProps({
   scenes: { type: Array, default: () => [] },
@@ -14,10 +15,15 @@ const entityOptions = computed(() => entityGroups(props.discovery));
 const emit = defineEmits(['changed']);
 
 const entries = ref({});
+const loaded = ref(false);
 const error = ref(undefined);
+const editorError = ref(undefined);
 const busy = ref(undefined);
 const confirming = ref(undefined);
 const editor = ref(undefined);
+const runResult = ref(undefined);
+const editorRef = ref(undefined);
+let returnFocus;
 
 async function load() {
   try {
@@ -25,6 +31,10 @@ async function load() {
     error.value = undefined;
   } catch (failure) {
     error.value = failure.message;
+  } finally {
+    // Either way the panel stops claiming to be loading: an unreadable scene list is reported,
+    // not rendered blank.
+    loaded.value = true;
   }
 }
 
@@ -42,8 +52,17 @@ async function act(label, work) {
   }
 }
 
-function run(name) {
-  act('run', () => api.sceneRun(name));
+async function run(name) {
+  busy.value = 'run';
+  try {
+    runResult.value = { name, result: await api.sceneRun(name) };
+    error.value = undefined;
+  } catch (failure) {
+    error.value = failure.message;
+    runResult.value = undefined;
+  } finally {
+    busy.value = undefined;
+  }
 }
 
 function askRemove(name) {
@@ -57,80 +76,120 @@ async function confirmRemove() {
 }
 
 function startNew() {
-  editor.value = { name: '', rows: [{ entity: '', payload: 'turn_on' }] };
+  editorError.value = undefined;
+  editor.value = { name: '', original: '', rows: [{ entity: '', payload: 'turn_on' }] };
 }
 
 function startEdit(name) {
-  const list = Array.isArray(entries.value[name]) ? entries.value[name] : [entries.value[name]];
-  editor.value = {
-    name,
-    rows: list.map((entry) => ({ entity: entry.entity ?? '', payload: entry.payload === undefined ? 'turn_on' : JSON.stringify(entry.payload) })),
-  };
-}
-
-/**
- * @param {string} text a preset name or a JSON object
- * @returns {unknown} the payload the extension accepts
- */
-function parsePayload(text) {
-  const trimmed = text.trim();
-  if (trimmed === 'turn_on' || trimmed === 'turn_off' || trimmed === 'toggle') return trimmed;
-  return JSON.parse(trimmed);
+  editorError.value = undefined;
+  editor.value = { name, original: name, rows: sceneRows(entries.value[name]) };
 }
 
 async function saveEditor() {
   const name = editor.value.name.trim();
+  editorError.value = undefined;
   if (name === '') {
-    error.value = 'a scene needs a name';
+    editorError.value = 'a scene needs a name';
+    return;
+  }
+  if (sceneNameTaken(props.scenes, name, editor.value.original)) {
+    editorError.value = `a scene named “${name}” already exists; open it with Edit to change it`;
     return;
   }
   let rows;
   try {
     rows = editor.value.rows.map((row) => ({ entity: row.entity.trim(), payload: parsePayload(row.payload) }));
   } catch (failure) {
-    error.value = `payload is not valid JSON: ${failure.message}`;
+    editorError.value = `payload is not valid JSON: ${failure.message}`;
     return;
   }
   if (rows.some((row) => row.entity === '')) {
-    error.value = 'every scene entry needs an entity';
+    editorError.value = 'every scene entry needs an entity';
     return;
   }
-  const target = name;
-  editor.value = undefined;
-  await act('save', () => api.sceneSave(target, rows));
+  busy.value = 'save';
+  try {
+    await api.sceneSave(name, rows);
+    editor.value = undefined;
+    await load();
+    emit('changed');
+    error.value = undefined;
+  } catch (failure) {
+    editorError.value = failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+  } finally {
+    busy.value = undefined;
+  }
 }
+
+/**
+ * Keep Tab inside the scene editor: a scrim is not a boundary for the keyboard on its own.
+ *
+ * @param {KeyboardEvent} event the Tab press
+ */
+function trapTab(event) {
+  if (typeof document === 'undefined') return;
+  const focusables = editorRef.value?.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+  if (!focusables || focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+watch(editor, async (value) => {
+  if (typeof document === 'undefined') return;
+  if (value) {
+    returnFocus = document.activeElement;
+    await nextTick();
+    editorRef.value?.querySelector('input, select, textarea, button')?.focus();
+  } else if (returnFocus && typeof returnFocus.focus === 'function') {
+    returnFocus.focus();
+  }
+});
 
 onMounted(load);
 </script>
 
 <template>
   <section class="fd-stack">
-    <div class="fd-row">
+    <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">Scenes</h1>
       <span class="fd-pill">{{ scenes.length }}</span>
       <span class="fd-spacer" />
       <button class="fd-btn fd-btn--sm fd-btn--primary" :disabled="busy" @click="startNew">New scene</button>
     </div>
 
-    <div v-if="error" class="fd-error">{{ error }}</div>
-    <div v-if="scenes.length === 0" class="fd-empty">No scene in scenes.yaml yet.</div>
+    <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
+    <div v-if="!loaded" class="fd-empty">Loading scenes…</div>
+    <div v-else-if="scenes.length === 0" class="fd-empty">No scene in scenes.yaml yet. Press “New scene” to create one.</div>
 
     <div v-for="name in scenes" :key="name" class="fd-panel fd-stack">
-      <div class="fd-row">
+      <div class="fd-row fd-row-wrap">
         <h2 class="fd-subtitle">{{ name }}</h2>
         <span class="fd-spacer" />
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="run(name)">Run</button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEdit(name)">Edit</button>
         <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove(name)">Remove</button>
       </div>
-      <div v-for="(entry, index) in Array.isArray(entries[name]) ? entries[name] : [entries[name]]" :key="index" class="fd-card fd-mono">
-        {{ entry.entity }} → {{ JSON.stringify(entry.payload) }}
+      <div v-for="(row, index) in sceneRows(entries[name])" :key="index" class="fd-card fd-mono">
+        {{ row.entity }} → {{ row.payload }}
+      </div>
+      <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run">
+        <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
+          {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
+        </span>
+        <span class="fd-muted">{{ runResult.result?.actions?.length ?? 0 }} action(s) sent</span>
       </div>
     </div>
 
     <div v-if="confirming" class="fd-scrim">
-      <div class="fd-dialog">
-        <h2 class="fd-subtitle">Remove “{{ confirming.name }}”?</h2>
+      <div class="fd-dialog" role="dialog" aria-modal="true" aria-labelledby="fd-scene-remove-title" @keydown.esc="confirming = undefined">
+        <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ confirming.name }}”?</h2>
         <p class="fd-note">The scene is deleted from scenes.yaml.</p>
         <div class="fd-row">
           <span class="fd-spacer" />
@@ -141,17 +200,28 @@ onMounted(load);
     </div>
 
     <div v-if="editor" class="fd-scrim">
-      <div class="fd-dialog">
-        <h2 class="fd-subtitle">{{ editor.name === '' ? 'New scene' : `Edit “${editor.name}”` }}</h2>
+      <div
+        ref="editorRef"
+        class="fd-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fd-scene-editor-title"
+        @keydown.esc="editor = undefined"
+        @keydown.tab="trapTab"
+      >
+        <h2 id="fd-scene-editor-title" class="fd-subtitle">
+          {{ editor.original === '' ? 'New scene' : `Edit “${editor.original}”` }}
+        </h2>
+        <div v-if="editorError" class="fd-error" role="alert">{{ editorError }}</div>
         <label class="fd-field">
           <span class="fd-label">name</span>
-          <input v-model="editor.name" class="fd-input" :disabled="editor.name !== ''" />
+          <input v-model="editor.name" class="fd-input" :disabled="editor.original !== ''" />
         </label>
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-row fd-row-wrap">
-          <div class="fd-field">
+          <label class="fd-field">
             <span class="fd-label">entity</span>
             <EntityPicker v-model="row.entity" :options="entityOptions" />
-          </div>
+          </label>
           <label class="fd-field" style="flex: 1">
             <span class="fd-label">payload (turn_on, turn_off, toggle or JSON)</span>
             <input v-model="row.payload" class="fd-input fd-input--mono" />
@@ -162,7 +232,7 @@ onMounted(load);
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="editor = undefined">Cancel</button>
-          <button class="fd-btn fd-btn--primary" @click="saveEditor">Validate and save</button>
+          <button class="fd-btn fd-btn--primary" :disabled="busy" @click="saveEditor">Validate and save</button>
         </div>
       </div>
     </div>
