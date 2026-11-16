@@ -5,17 +5,24 @@ import {
   CONDITION_FIELDS,
   LIST_KEYS,
   NUMBER_KEYS,
+  SUN_CALC_VALUES,
   TRIGGER_FIELDS,
+  TRIGGER_KIND_FIELDS,
+  actionKindOf,
   buildDefinition,
   canonical,
   definitionRows,
+  conditionKindOf,
   definitionsEqual,
+  fieldsForRow,
   fromRow,
   parseScalar,
+  rowKeys,
   sceneNameTaken,
   sceneRows,
   toList,
   toRow,
+  triggerKindOf,
 } from '../src/definitionModel.js';
 
 const triggerKeys = TRIGGER_FIELDS.map((field) => field.key);
@@ -105,11 +112,27 @@ describe('a number typed into a number field', () => {
    * @returns {Record<string, unknown>} the editor state holding that one row
    */
   function typedState(key, place, value) {
-    const action = { fields: { entity: 'lamp' }, payload: { preset: 'turn_off', json: '' }, payloadOff: '' };
+    // The row carries the kind the card is showing, so the save knows which fields to write. The
+    // coordinates belong to a time trigger, so the row needs one; `for`/`above`/`below` belong to
+    // an event trigger.
+    const isTime = ['latitude', 'longitude', 'elevation'].includes(key);
+    const action = {
+      fields: { entity: 'lamp' },
+      kind: 'entity',
+      sourceKeys: ['entity'],
+      payload: { preset: 'turn_off', json: '' },
+      payloadOff: '',
+    };
     return {
-      triggers: [{ fields: place === 'trigger' ? { [key]: value } : { entity: 'lamp' } }],
+      triggers: [
+        {
+          fields: place === 'trigger' ? (isTime ? { time: '07:00', [key]: value } : { [key]: value }) : { entity: 'lamp' },
+          kind: place === 'trigger' ? (isTime ? 'time' : 'event') : 'event',
+          sourceKeys: [],
+        },
+      ],
       conditions: [],
-      actions: [place === 'action' ? { ...action, fields: { [key]: value } } : action],
+      actions: [place === 'action' ? { ...action, fields: { [key]: value }, kind: 'entity' } : action],
     };
   }
 
@@ -234,5 +257,82 @@ describe('scene name collision (FIX-13)', () => {
 
   it('allows a genuinely new name', () => {
     assert.equal(sceneNameTaken(['evening'], 'morning', ''), false);
+  });
+});
+
+describe('kinds (WP-07)', () => {
+  it('reads a device event as an event trigger', () => {
+    assert.equal(triggerKindOf({ entity: 'lamp', state: 'ON' }), 'event');
+    assert.equal(triggerKindOf({}), 'event');
+  });
+
+  it('reads a clock time as a time trigger', () => {
+    assert.equal(triggerKindOf({ time: '07:30' }), 'time');
+    assert.equal(triggerKindOf({ time: '07:30:00', latitude: 52.5, longitude: 13.4 }), 'time');
+  });
+
+  it('reads every sun value as a suncalc trigger', () => {
+    for (const value of SUN_CALC_VALUES) {
+      assert.equal(triggerKindOf({ time: value }), 'suncalc', value);
+    }
+    assert.equal(SUN_CALC_VALUES.length, 14);
+  });
+
+  it('reads a condition by its time fields', () => {
+    assert.equal(conditionKindOf({ entity: 'lamp', state: 'ON' }), 'entity');
+    for (const key of ['after', 'before', 'between', 'weekday']) {
+      assert.equal(conditionKindOf({ [key]: 'x' }), 'time', key);
+    }
+  });
+
+  it('reads an action by whether it names a scene', () => {
+    assert.equal(actionKindOf({ entity: 'lamp' }), 'entity');
+    assert.equal(actionKindOf({ scene: 'evening' }), 'scene');
+  });
+
+  it('gives a sun trigger the same fields as a clock time', () => {
+    const keys = (kind) => TRIGGER_KIND_FIELDS[kind].map((field) => field.key);
+    assert.deepEqual(keys('suncalc'), ['time', 'latitude', 'longitude', 'elevation']);
+    assert.deepEqual(keys('time'), keys('suncalc'));
+    assert.deepEqual(keys('event'), ['entity', 'attribute', 'action', 'state', 'equal', 'not_equal', 'above', 'below', 'for']);
+  });
+
+  it('shows the kind’s fields, and the whole schema when asked', () => {
+    const time = { fields: {}, kind: 'time' };
+    assert.deepEqual(fieldsForRow(time, 'trigger').map((field) => field.key), ['time', 'latitude', 'longitude', 'elevation']);
+    assert.deepEqual(
+      fieldsForRow({ ...time, showAll: true }, 'trigger').map((field) => field.key),
+      TRIGGER_FIELDS.map((field) => field.key),
+    );
+  });
+});
+
+describe('what a save writes (WP-07)', () => {
+  it('never sends a field the card’s kind does not carry', () => {
+    const row = { fields: { time: '07:30', entity: 'lamp' }, kind: 'time', sourceKeys: [] };
+    assert.deepEqual(rowKeys(row, 'trigger'), ['time', 'latitude', 'longitude', 'elevation']);
+    const saved = buildDefinition({ triggers: [row], actions: [{ fields: { entity: 'lamp' }, kind: 'entity', payload: { preset: '', json: '' }, payloadOff: '' }] });
+    assert.deepEqual(saved.trigger[0], { time: '07:30' });
+  });
+
+  it('keeps a field the entry already had on disk, because the engine registers both', () => {
+    // src/automations.ts registers a trigger carrying a time and an entity as a time trigger *and*
+    // an event trigger, so the editor must not drop the entity when it saves.
+    const definition = { trigger: [{ time: '07:30', entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.deepEqual(roundTrip(definition), definition);
+  });
+
+  it('round-trips a suncalc trigger with its coordinates', () => {
+    const definition = { trigger: [{ time: 'dusk', latitude: 52.5, longitude: 13.4 }], action: [{ entity: 'lamp', payload: 'turn_on' }] };
+    assert.deepEqual(roundTrip(definition), definition);
+  });
+
+  it('round-trips a condition and a scene action', () => {
+    const definition = {
+      trigger: [{ entity: 'sensor' }],
+      condition: [{ after: '20:00', before: '23:00' }],
+      action: [{ scene: 'evening' }],
+    };
+    assert.deepEqual(roundTrip(definition), definition);
   });
 });

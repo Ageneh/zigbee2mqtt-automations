@@ -2,42 +2,196 @@
 // round trip a save performs (definition object -> editable rows -> definition object) can be
 // tested without a browser.
 
+// Labels are the words a person reads, not the YAML key: the schema key is what the extension
+// stores, and printing it in the form made the editor read as documentation. The engine's own
+// `#entity#` / `not_equal` / `for (s)` never reach the screen.
+
 /** Fields an automation trigger can carry. `for` and the suncalc coordinates are numbers. */
 export const TRIGGER_FIELDS = [
-  { key: 'entity', label: 'entity (comma makes a list)', type: 'entity' },
-  { key: 'time', label: 'time (hh:mm:ss or suncalc)', type: 'text' },
-  { key: 'latitude', label: 'latitude', type: 'number' },
-  { key: 'longitude', label: 'longitude', type: 'number' },
-  { key: 'elevation', label: 'elevation', type: 'number' },
-  { key: 'attribute', label: 'attribute', type: 'text' },
-  { key: 'action', label: 'action', type: 'text' },
-  { key: 'state', label: 'state', type: 'text' },
-  { key: 'equal', label: 'equal', type: 'text' },
-  { key: 'not_equal', label: 'not_equal', type: 'text' },
-  { key: 'above', label: 'above', type: 'number' },
-  { key: 'below', label: 'below', type: 'number' },
-  { key: 'for', label: 'for (s)', type: 'number' },
+  { key: 'entity', label: 'Entity', type: 'entity' },
+  { key: 'time', label: 'Time', type: 'text' },
+  { key: 'latitude', label: 'Latitude', type: 'number' },
+  { key: 'longitude', label: 'Longitude', type: 'number' },
+  { key: 'elevation', label: 'Elevation', type: 'number' },
+  { key: 'attribute', label: 'Attribute', type: 'text' },
+  { key: 'action', label: 'Action', type: 'text' },
+  { key: 'state', label: 'State', type: 'text' },
+  { key: 'equal', label: 'Is', type: 'text' },
+  { key: 'not_equal', label: 'Is not', type: 'text' },
+  { key: 'above', label: 'Above', type: 'number' },
+  { key: 'below', label: 'Below', type: 'number' },
+  { key: 'for', label: 'For at least (seconds)', type: 'number' },
 ];
 
 export const CONDITION_FIELDS = [
-  { key: 'entity', label: 'entity (comma makes a list)', type: 'entity' },
-  { key: 'attribute', label: 'attribute', type: 'text' },
-  { key: 'state', label: 'state', type: 'text' },
-  { key: 'equal', label: 'equal', type: 'text' },
-  { key: 'not_equal', label: 'not_equal', type: 'text' },
-  { key: 'above', label: 'above', type: 'number' },
-  { key: 'below', label: 'below', type: 'number' },
-  { key: 'after', label: 'after', type: 'text' },
-  { key: 'before', label: 'before', type: 'text' },
-  { key: 'between', label: 'between', type: 'text' },
-  { key: 'weekday', label: 'weekday (sun,mon,...)', type: 'text' },
+  { key: 'entity', label: 'Entity', type: 'entity' },
+  { key: 'attribute', label: 'Attribute', type: 'text' },
+  { key: 'state', label: 'State', type: 'text' },
+  { key: 'equal', label: 'Is', type: 'text' },
+  { key: 'not_equal', label: 'Is not', type: 'text' },
+  { key: 'above', label: 'Above', type: 'number' },
+  { key: 'below', label: 'Below', type: 'number' },
+  { key: 'after', label: 'After', type: 'text' },
+  { key: 'before', label: 'Before', type: 'text' },
+  { key: 'between', label: 'Between', type: 'text' },
+  { key: 'weekday', label: 'On these days', type: 'text' },
 ];
 
 export const ACTION_FIELDS = [
-  { key: 'entity', label: 'entity (comma makes a list)', type: 'entity' },
-  { key: 'scene', label: 'scene', type: 'scene' },
-  { key: 'turn_off_after', label: 'turn_off_after (s)', type: 'number' },
+  { key: 'entity', label: 'Entity', type: 'entity' },
+  { key: 'scene', label: 'Scene', type: 'scene' },
+  { key: 'turn_off_after', label: 'Turn off after (seconds)', type: 'number' },
 ];
+
+// The values the engine accepts for a `time` trigger, copied from its ConfigSunCalc enum. A trigger
+// whose `time` is one of these is a sun event, not a clock time; the engine's own `kindOf` splits
+// the same way, so an automation opened for edit shows the kind the file actually has.
+export const SUN_CALC_VALUES = [
+  'solarNoon',
+  'nadir',
+  'sunrise',
+  'sunset',
+  'sunriseEnd',
+  'sunsetStart',
+  'dawn',
+  'dusk',
+  'nauticalDawn',
+  'nauticalDusk',
+  'nightEnd',
+  'night',
+  'goldenHourEnd',
+  'goldenHour',
+];
+
+/**
+ * @param {string} value a ConfigSunCalc value
+ * @returns {string} its words form, e.g. `sunriseEnd` -> `Sunrise end`
+ */
+export function sunCalcLabel(value) {
+  const spaced = value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/**
+ * @param {Array<{key: string}>} fields the full field list for one list (trigger/condition/action)
+ * @param {string[]} keys the keys this kind carries, in the order they should render
+ * @returns {Array<{key: string}>} those field descriptors
+ */
+function fieldsFor(fields, keys) {
+  return keys.map((key) => fields.find((field) => field.key === key));
+}
+
+/** The fields each trigger kind carries. `event` is everything a device event can match. */
+export const TRIGGER_KIND_FIELDS = {
+  event: fieldsFor(TRIGGER_FIELDS, ['entity', 'attribute', 'action', 'state', 'equal', 'not_equal', 'above', 'below', 'for']),
+  time: fieldsFor(TRIGGER_FIELDS, ['time', 'latitude', 'longitude', 'elevation']),
+  suncalc: fieldsFor(TRIGGER_FIELDS, ['time', 'latitude', 'longitude', 'elevation']),
+};
+
+export const CONDITION_KIND_FIELDS = {
+  entity: fieldsFor(CONDITION_FIELDS, ['entity', 'attribute', 'state', 'equal', 'not_equal', 'above', 'below']),
+  time: fieldsFor(CONDITION_FIELDS, ['after', 'before', 'between', 'weekday']),
+};
+
+export const ACTION_KIND_FIELDS = {
+  entity: fieldsFor(ACTION_FIELDS, ['entity', 'turn_off_after']),
+  scene: fieldsFor(ACTION_FIELDS, ['scene']),
+};
+
+/**
+ * @param {Record<string, unknown>|undefined} row a trigger row's fields
+ * @returns {'event'|'time'|'suncalc'} the kind the engine would report for it
+ */
+export function triggerKindOf(row) {
+  const time = row?.time;
+  if (time === undefined || time === null || String(time).trim() === '') return 'event';
+  return SUN_CALC_VALUES.includes(String(time).trim()) ? 'suncalc' : 'time';
+}
+
+/**
+ * @param {Record<string, unknown>|undefined} row a condition row's fields
+ * @returns {'entity'|'time'} the kind the engine would report for it
+ */
+export function conditionKindOf(row) {
+  return ['after', 'before', 'between', 'weekday'].some((key) => {
+    const value = row?.[key];
+    return value !== undefined && value !== null && String(value).trim() !== '';
+  })
+    ? 'time'
+    : 'entity';
+}
+
+/**
+ * @param {Record<string, unknown>|undefined} row an action row's fields
+ * @returns {'entity'|'scene'} the kind the engine would report for it
+ */
+export function actionKindOf(row) {
+  const scene = row?.scene;
+  return scene !== undefined && scene !== null && String(scene).trim() !== '' ? 'scene' : 'entity';
+}
+
+const KIND_FIELDS = {
+  trigger: TRIGGER_KIND_FIELDS,
+  condition: CONDITION_KIND_FIELDS,
+  action: ACTION_KIND_FIELDS,
+};
+
+const ALL_KEYS = {
+  trigger: TRIGGER_FIELDS.map((field) => field.key),
+  condition: CONDITION_FIELDS.map((field) => field.key),
+  action: ACTION_FIELDS.map((field) => field.key),
+};
+
+/**
+ * @param {{fields: Record<string, unknown>, kind?: string}} row a card's row
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @returns {string} the kind that row is being edited as
+ */
+export function rowKind(row, scope) {
+  if (row?.kind) return row.kind;
+  if (scope === 'condition') return conditionKindOf(row?.fields);
+  if (scope === 'action') return actionKindOf(row?.fields);
+  return triggerKindOf(row?.fields);
+}
+
+const ALL_FIELDS = {
+  trigger: TRIGGER_FIELDS,
+  condition: CONDITION_FIELDS,
+  action: ACTION_FIELDS,
+};
+
+/**
+ * The fields a card renders: its kind's fields, or the whole schema when the person asked to see
+ * everything.
+ *
+ * @param {{fields: Record<string, unknown>, kind?: string, showAll?: boolean}} row a card's row
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @returns {Array<{key: string, label: string, type: string}>} the fields to render
+ */
+export function fieldsForRow(row, scope) {
+  if (row?.showAll) return ALL_FIELDS[scope];
+  return KIND_FIELDS[scope][rowKind(row, scope)] ?? [];
+}
+
+/**
+ * The fields a row is allowed to write.
+ *
+ * A save sends the fields of the row's kind, never the ones a previous kind left behind — a
+ * trigger switched from `Event` to `Time` still holds the `entity` it matched on, and sending it
+ * would put a field the person cannot see back into the file. Fields the entry already had on disk
+ * are kept: the engine registers a trigger that carries both a time and an entity as two triggers,
+ * and that is a supported automation, so filtering must not delete it.
+ *
+ * @param {{fields: Record<string, unknown>, kind?: string, sourceKeys?: string[]}} row a card's row
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @returns {string[]} the keys to read out of the row
+ */
+export function rowKeys(row, scope) {
+  const kind = rowKind(row, scope);
+  const fields = KIND_FIELDS[scope][kind] ?? [];
+  const carried = (row?.sourceKeys ?? []).filter((key) => ALL_KEYS[scope].includes(key));
+  return [...new Set([...fields.map((field) => field.key), ...carried])];
+}
 
 export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
 
@@ -151,14 +305,19 @@ function payloadText(entry) {
 /**
  * Rebuild the definition the editor would save from its editable rows.
  *
- * @param {{triggers: Array<{fields: Record<string, string|number|null>}>, conditions?: Array<{fields: Record<string, string|number|null>}>, actions: Array<{fields: Record<string, string|number|null>, payload: {preset: string, json: string}, payloadOff: string}>, executeOnce?: boolean, active?: boolean}} state editor state
+ * Each row writes only the fields its kind carries, plus the fields the entry already had on disk
+ * (see `rowKeys`). `active` is carried through unchanged: the detail page's Enable/Disable button
+ * is the only writer, so an editor that also wrote it would flip the state of an automation the
+ * person never meant to touch.
+ *
+ * @param {{triggers: Array<object>, conditions?: Array<object>, actions: Array<object>, executeOnce?: boolean, active?: boolean}} state editor state
  * @returns {Record<string, unknown>} the definition
  */
 export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true }) {
   const next = {
-    trigger: triggers.map((trigger) => fromRow(trigger.fields, TRIGGER_KEYS)),
+    trigger: triggers.map((trigger) => fromRow(trigger.fields, rowKeys(trigger, 'trigger'))),
     action: actions.map((action) => {
-      const entry = fromRow(action.fields, ACTION_KEYS);
+      const entry = fromRow(action.fields, rowKeys(action, 'action'));
       if (action.payload.preset === 'object') {
         if (action.payload.json.trim() !== '') entry.payload = JSON.parse(action.payload.json);
       } else if (action.payload.preset !== '') {
@@ -168,7 +327,7 @@ export function buildDefinition({ triggers, conditions = [], actions, executeOnc
       return entry;
     }),
   };
-  const conditionList = conditions.map((condition) => fromRow(condition.fields, CONDITION_KEYS));
+  const conditionList = conditions.map((condition) => fromRow(condition.fields, rowKeys(condition, 'condition')));
   if (conditionList.length > 0) next.condition = conditionList;
   if (executeOnce) next.execute_once = true;
   if (!active) next.active = false;
@@ -178,17 +337,34 @@ export function buildDefinition({ triggers, conditions = [], actions, executeOnc
 /**
  * Rows for a definition, one per trigger, condition and action.
  *
+ * `kind` is the card's kind select and `sourceKeys` the fields the entry arrived with; `showAll` is
+ * whether the person asked to see every field. None of the three is part of the definition, and
+ * `buildDefinition` never writes them back.
+ *
  * @param {Record<string, unknown>} definition the definition being edited
- * @returns {{triggers: Array<{fields: Record<string, string>}>, conditions: Array<{fields: Record<string, string>}>, actions: Array<{fields: Record<string, string>, payload: {preset: string, json: string}, payloadOff: string}>}} editor rows
+ * @returns {{triggers: Array<object>, conditions: Array<object>, actions: Array<object>}} editor rows
  */
 export function definitionRows(definition) {
   return {
-    triggers: toList(definition?.trigger).map((trigger) => ({ fields: toRow(trigger, TRIGGER_KEYS) })),
-    conditions: toList(definition?.condition).map((condition) => ({ fields: toRow(condition, CONDITION_KEYS) })),
+    triggers: toList(definition?.trigger).map((trigger) => ({
+      fields: toRow(trigger, TRIGGER_KEYS),
+      kind: triggerKindOf(trigger),
+      sourceKeys: Object.keys(trigger ?? {}),
+      showAll: false,
+    })),
+    conditions: toList(definition?.condition).map((condition) => ({
+      fields: toRow(condition, CONDITION_KEYS),
+      kind: conditionKindOf(condition),
+      sourceKeys: Object.keys(condition ?? {}),
+      showAll: false,
+    })),
     actions: toList(definition?.action).map((action) => ({
       fields: toRow(action, ACTION_KEYS),
+      kind: actionKindOf(action),
+      sourceKeys: Object.keys(action ?? {}),
       payload: toPayload(action),
       payloadOff: action?.payload_off === undefined ? '' : JSON.stringify(action.payload_off, null, 2),
+      showAll: false,
     })),
   };
 }

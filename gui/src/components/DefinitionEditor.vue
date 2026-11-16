@@ -3,18 +3,23 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
 import {
-  ACTION_FIELDS,
-  CONDITION_FIELDS,
-  TRIGGER_FIELDS,
+  ACTION_KIND_FIELDS,
+  CONDITION_KIND_FIELDS,
+  SUN_CALC_VALUES,
+  TRIGGER_KIND_FIELDS,
   buildDefinition,
   definitionRows,
   definitionsEqual,
+  fieldsForRow,
+  sunCalcLabel,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 
-// A structured editor: every field the extension understands gets an input. There is deliberately
-// no free-form YAML box, so a definition can only be saved in a shape the extension validates.
+// A structured editor: every field the extension understands can be set, but a card shows only the
+// fields the kind the person chose actually carries. Nothing becomes unreachable: each card has a
+// "Show all fields" control that reveals the union, so a definition the schema allows is always
+// reachable even when the kind detector would not have chosen that kind.
 const props = defineProps({
   name: { type: String, default: '' },
   definition: { type: Object, required: true },
@@ -46,11 +51,14 @@ const triggers = ref(seed.triggers);
 const conditions = ref(seed.conditions);
 const actions = ref(seed.actions);
 const executeOnce = ref(seed.executeOnce);
-const active = ref(seed.active);
+// Read-only here on purpose: the detail page's Enable/Disable button is the only writer of `active`,
+// and a checkbox in the editor would rewrite it from a field nobody touched.
+const active = computed(() => props.definition?.active !== false);
 const ERROR = ref(undefined);
 const submitting = ref(false);
 const confirmingCancel = ref(false);
 const dialogRef = ref(undefined);
+const nameInputRef = ref(undefined);
 let focusHandle;
 
 // A refusal from the parent lands in this dialog's own error slot; the page's banner sits behind
@@ -71,7 +79,6 @@ function reseed(definition, hashValue) {
   conditions.value = rows.conditions;
   actions.value = rows.actions;
   executeOnce.value = rows.executeOnce;
-  active.value = rows.active;
   seededHash.value = hashValue;
 }
 
@@ -79,6 +86,41 @@ watch(
   () => props.hash,
   () => reseed(props.definition, props.hash),
 );
+
+/**
+ * Whether a revealed field can be edited. The reveal is a look at what else the schema holds, not a
+ * second way in: a field outside the card's kind is never sent, so letting it be typed would save
+ * a change that silently disappears.
+ *
+ * @param {{kind: string}} row the card
+ * @param {Array<{key: string}>} kindFields the fields of the card's kind
+ * @param {string} key the field being rendered
+ * @returns {boolean} whether it may be edited
+ */
+function editable(row, kindFields, key) {
+  return kindFields.some((field) => field.key === key);
+}
+
+/**
+ * Switch a card to another kind.
+ *
+ * Nothing is cleared: a trigger may carry a time and an entity at once, and the engine registers
+ * both, so switching the select must not delete what the person cannot see. The save writes only
+ * the kind's fields (plus whatever the entry already had), which is what keeps a stale value from
+ * reaching the file. Picking `Sun` seeds a sun value so the card has one to show; picking `Time`
+ * leaves a sun word in the field for the person to replace.
+ *
+ * @param {{fields: Record<string, unknown>, kind: string}} row the card being changed
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @param {string} kind the kind now selected
+ */
+function onKindChange(row, scope, kind) {
+  row.kind = kind;
+  if (scope === 'trigger' && kind === 'suncalc') {
+    const time = String(row.fields.time ?? '').trim();
+    if (!SUN_CALC_VALUES.includes(time)) row.fields.time = 'sunset';
+  }
+}
 
 /**
  * @returns {Record<string, unknown>} the definition as edited; throws while the payload JSON does
@@ -118,7 +160,15 @@ function onBeforeUnload(event) {
 
 onMounted(() => {
   if (typeof document === 'undefined') return;
-  focusHandle = takeFocus(dialogRef.value);
+  const dialog = dialogRef.value;
+  // The dialog keeps its scroll position across an open: a second automation would otherwise start
+  // wherever the last one was left, with the title scrolled away.
+  if (dialog) dialog.scrollTop = 0;
+  focusHandle = takeFocus(dialog);
+  // Create mode starts at the name, which is the first thing the person has to decide. Edit mode
+  // starts on the dialog itself, so the title stays in view and nothing is prefilled over.
+  const target = creating.value ? nameInputRef.value : dialog;
+  if (typeof target?.focus === 'function') target.focus();
   if (typeof window !== 'undefined') window.addEventListener('beforeunload', onBeforeUnload);
 });
 
@@ -160,22 +210,22 @@ function save() {
   ERROR.value = undefined;
   const target = nameValue.value.trim();
   if (creating.value && target === '') {
-    ERROR.value = 'an automation needs a name';
+    ERROR.value = 'Give the automation a name before saving.';
     return;
   }
   let next;
   try {
     next = currentDefinition();
-  } catch (error) {
-    ERROR.value = `could not build the automation from these fields: ${error.message}`;
+  } catch (_error) {
+    ERROR.value = "One of the payload fields isn't valid JSON. Check the payload fields and save again.";
     return;
   }
   if (next.trigger.length === 0 || next.trigger.every((trigger) => Object.keys(trigger).length === 0)) {
-    ERROR.value = 'at least one trigger is required';
+    ERROR.value = 'Add at least one trigger.';
     return;
   }
   if (next.action.length === 0 || next.action.every((action) => Object.keys(action).length === 0)) {
-    ERROR.value = 'at least one action is required';
+    ERROR.value = 'Add at least one action.';
     return;
   }
   submitting.value = true;
@@ -193,6 +243,7 @@ function save() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="fd-editor-title"
+      tabindex="-1"
       @keydown.esc="requestCancel"
       @keydown.tab="trapTab"
     >
@@ -202,13 +253,22 @@ function save() {
       <div v-if="errorText" class="fd-error" role="alert">{{ errorText }}</div>
 
       <label v-if="creating" class="fd-field">
-        <span class="fd-label">name</span>
-        <input v-model="nameValue" class="fd-input" autocomplete="off" />
+        <span class="fd-label">Name</span>
+        <input ref="nameInputRef" v-model="nameValue" class="fd-input" autocomplete="off" />
+      </label>
+      <label v-else class="fd-field">
+        <span class="fd-label">Name</span>
+        <input class="fd-input" :value="name" disabled />
       </label>
 
-      <div class="fd-row fd-row-wrap">
-        <label class="fd-note"><input v-model="active" type="checkbox" /> active</label>
-        <label class="fd-note"><input v-model="executeOnce" type="checkbox" /> execute once</label>
+      <div class="fd-section fd-stack">
+        <div class="fd-label">Behaviour</div>
+        <div class="fd-row fd-row-wrap">
+          <span class="fd-note">{{ active ? 'Active' : 'Inactive' }}</span>
+          <label class="fd-note">
+            <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then remove itself
+          </label>
+        </div>
       </div>
 
       <section class="fd-stack">
@@ -219,15 +279,46 @@ function save() {
         </div>
         <div v-for="(trigger, index) in triggers" :key="`t${index}`" class="fd-card fd-stack">
           <div class="fd-row">
-            <span class="fd-label">trigger {{ index + 1 }}</span>
+            <span class="fd-label">Trigger {{ index + 1 }}</span>
             <span class="fd-spacer" />
-            <button class="fd-btn fd-btn--sm fd-btn--danger" @click="triggers.splice(index, 1)">Remove</button>
+            <label class="fd-note">
+              <input v-model="trigger.showAll" type="checkbox" class="fd-check" /> Show all fields
+            </label>
+            <button class="fd-btn fd-btn--sm fd-btn--quiet" @click="triggers.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in TRIGGER_FIELDS" :key="field.key" class="fd-field">
+            <label class="fd-field">
+              <span class="fd-label">Kind</span>
+              <select class="fd-select" :value="trigger.kind" @change="onKindChange(trigger, 'trigger', $event.target.value)">
+                <option value="event">Event</option>
+                <option value="time">Time</option>
+                <option value="suncalc">Sun</option>
+              </select>
+            </label>
+            <label v-for="field in fieldsForRow(trigger, 'trigger')" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
-              <EntityPicker v-if="field.type === 'entity'" v-model="trigger.fields[field.key]" :options="entityOptions" />
-              <input v-else v-model="trigger.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+              <EntityPicker
+                v-if="field.type === 'entity'"
+                v-model="trigger.fields[field.key]"
+                :options="entityOptions"
+                :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
+              />
+              <select
+                v-else-if="field.key === 'time' && trigger.kind === 'suncalc'"
+                class="fd-select"
+                :value="trigger.fields.time"
+                :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
+                @change="trigger.fields.time = $event.target.value"
+              >
+                <option v-for="value in SUN_CALC_VALUES" :key="value" :value="value">{{ sunCalcLabel(value) }}</option>
+              </select>
+              <input
+                v-else
+                v-model="trigger.fields[field.key]"
+                class="fd-input"
+                :type="field.type === 'number' ? 'number' : 'text'"
+                :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
+              />
             </label>
           </div>
         </div>
@@ -241,15 +332,36 @@ function save() {
         </div>
         <div v-for="(condition, index) in conditions" :key="`c${index}`" class="fd-card fd-stack">
           <div class="fd-row">
-            <span class="fd-label">condition {{ index + 1 }}</span>
+            <span class="fd-label">Condition {{ index + 1 }}</span>
             <span class="fd-spacer" />
-            <button class="fd-btn fd-btn--sm fd-btn--danger" @click="conditions.splice(index, 1)">Remove</button>
+            <label class="fd-note">
+              <input v-model="condition.showAll" type="checkbox" class="fd-check" /> Show all fields
+            </label>
+            <button class="fd-btn fd-btn--sm fd-btn--quiet" @click="conditions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in CONDITION_FIELDS" :key="field.key" class="fd-field">
+            <label class="fd-field">
+              <span class="fd-label">Kind</span>
+              <select class="fd-select" :value="condition.kind" @change="onKindChange(condition, 'condition', $event.target.value)">
+                <option value="entity">Device</option>
+                <option value="time">Time</option>
+              </select>
+            </label>
+            <label v-for="field in fieldsForRow(condition, 'condition')" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
-              <EntityPicker v-if="field.type === 'entity'" v-model="condition.fields[field.key]" :options="entityOptions" />
-              <input v-else v-model="condition.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+              <EntityPicker
+                v-if="field.type === 'entity'"
+                v-model="condition.fields[field.key]"
+                :options="entityOptions"
+                :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
+              />
+              <input
+                v-else
+                v-model="condition.fields[field.key]"
+                class="fd-input"
+                :type="field.type === 'number' ? 'number' : 'text'"
+                :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
+              />
             </label>
           </div>
         </div>
@@ -263,28 +375,46 @@ function save() {
         </div>
         <div v-for="(action, index) in actions" :key="`a${index}`" class="fd-card fd-stack">
           <div class="fd-row">
-            <span class="fd-label">action {{ index + 1 }}</span>
+            <span class="fd-label">Action {{ index + 1 }}</span>
             <span class="fd-spacer" />
-            <button class="fd-btn fd-btn--sm fd-btn--danger" @click="actions.splice(index, 1)">Remove</button>
+            <label class="fd-note">
+              <input v-model="action.showAll" type="checkbox" class="fd-check" /> Show all fields
+            </label>
+            <button class="fd-btn fd-btn--sm fd-btn--quiet" @click="actions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
-            <label v-for="field in ACTION_FIELDS" :key="field.key" class="fd-field">
+            <label class="fd-field">
+              <span class="fd-label">Kind</span>
+              <select class="fd-select" :value="action.kind" @change="onKindChange(action, 'action', $event.target.value)">
+                <option value="entity">Device</option>
+                <option value="scene">Scene</option>
+              </select>
+            </label>
+            <label v-for="field in fieldsForRow(action, 'action')" :key="field.key" class="fd-field">
               <span class="fd-label">{{ field.label }}</span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="action.fields[field.key]"
                 :options="entityOptions"
+                :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
               />
               <EntityPicker
                 v-else-if="field.type === 'scene'"
                 v-model="action.fields[field.key]"
                 :options="sceneOptions"
                 placeholder="scene name"
+                :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
               />
-              <input v-else v-model="action.fields[field.key]" class="fd-input" :type="field.type === 'number' ? 'number' : 'text'" />
+              <input
+                v-else
+                v-model="action.fields[field.key]"
+                class="fd-input"
+                :type="field.type === 'number' ? 'number' : 'text'"
+                :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
+              />
             </label>
             <label class="fd-field">
-              <span class="fd-label">payload</span>
+              <span class="fd-label">Payload</span>
               <select v-model="action.payload.preset" class="fd-select">
                 <option value="">none</option>
                 <option value="turn_on">turn_on</option>
@@ -295,11 +425,11 @@ function save() {
             </label>
           </div>
           <label v-if="action.payload.preset === 'object'" class="fd-field">
-            <span class="fd-label">payload JSON</span>
+            <span class="fd-label">Payload JSON</span>
             <textarea v-model="action.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
           <label class="fd-field">
-            <span class="fd-label">payload_off JSON (optional)</span>
+            <span class="fd-label">Payload when turning off (JSON, optional)</span>
             <textarea v-model="action.payloadOff" class="fd-input fd-input--mono" rows="2" />
           </label>
         </div>
@@ -314,10 +444,10 @@ function save() {
         </div>
       </div>
 
-      <div class="fd-row">
+      <div class="fd-row fd-dialog-actions">
         <span class="fd-spacer" />
         <button class="fd-btn" @click="requestCancel">Cancel</button>
-        <button class="fd-btn fd-btn--primary" :disabled="saving || submitting" @click="save">Validate and save</button>
+        <button class="fd-btn fd-btn--primary" :disabled="saving || submitting" @click="save">Save</button>
       </div>
     </div>
   </div>

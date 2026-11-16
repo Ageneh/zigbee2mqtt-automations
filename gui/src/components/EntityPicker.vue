@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({
   modelValue: { type: String, default: '' },
   options: { type: Array, default: () => [] },
-  placeholder: { type: String, default: 'manual entry' },
+  placeholder: { type: String, default: 'type a name' },
   disabled: { type: Boolean, default: false },
 });
 
@@ -61,11 +61,11 @@ function onManual(event) {
           :data-hint="option.hint"
         >{{ option.label }}</option>
       </optgroup>
-      <option :value="MANUAL">Manual entry…</option>
+      <option :value="MANUAL">Type a name…</option>
     </select>
     <template v-else>
       <input class="fd-input" :value="modelValue" :placeholder="placeholder" :disabled="disabled" data-testid="entity-manual" @input="onManual" />
-      <button type="button" class="fd-btn fd-btn--sm" :disabled="disabled" @click="manual = false">Pick from list</button>
+      <button type="button" class="fd-btn fd-btn--sm" :disabled="disabled" @click="manual = false">Pick from the list</button>
     </template>
   </div>
 </template>

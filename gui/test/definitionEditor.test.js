@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { TRIGGER_FIELDS, fieldsForRow } from '../src/definitionModel.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -67,14 +68,14 @@ describe('DefinitionEditor', () => {
       definition: { trigger: [{ time: 'sunset', latitude: 52.5, longitude: 13.4 }], action: [{ entity: 'lamp', payload: 'toggle' }] },
     });
     assert.match(html, /type="number"[^>]*value="52\.5"|value="52\.5"[^>]*type="number"/);
-    assert.match(html, /latitude/);
-    assert.match(html, /elevation/);
+    assert.match(html, /Latitude/);
+    assert.match(html, /Elevation/);
   });
 
   it('offers the scenes.yaml names and not z2m scenes (FIX-04)', async () => {
     const html = await render(components.DefinitionEditor, {
       name: 'x',
-      definition: DEFINITION,
+      definition: { trigger: [{ entity: 'lamp' }], action: [{ scene: 'evening' }] },
       sceneNames: ['evening'],
       discovery: { scenes: [{ name: 'z2m-scene' }], devices: [] },
     });
@@ -95,7 +96,7 @@ describe('DefinitionEditor', () => {
 
   it('disables the save button while a save is in flight (FIX-32)', async () => {
     const html = await render(components.DefinitionEditor, { name: 'x', definition: DEFINITION, saving: true });
-    assert.match(html, /<button[^>]*disabled[^>]*>Validate and save<\/button>/);
+    assert.match(html, /<button[^>]*disabled[^>]*>Save<\/button>/);
   });
 
   it('is a modal dialog whose title it is labelled by (FIX-30)', async () => {
@@ -117,5 +118,91 @@ describe('DefinitionEditor', () => {
     const html = await render(components.DefinitionEditor, { name: '', definition: { trigger: [{}], action: [{}] } });
     assert.match(html, /New automation/);
     assert.doesNotMatch(html, /<input[^>]*value="[^"]+"[^>]*disabled/);
+  });
+});
+
+describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
+  const LAMP = [{ entity: 'lamp', payload: 'toggle' }];
+
+  it('shows an event trigger its own fields and not the sun coordinates', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp', state: 'ON' }], action: LAMP },
+    });
+    assert.match(html, /<span class="fd-label">Entity<\/span>/);
+    assert.match(html, /<span class="fd-label">Is<\/span>/);
+    assert.doesNotMatch(html, /<span class="fd-label">Latitude<\/span>/);
+    assert.doesNotMatch(html, /<span class="fd-label">Time<\/span>/);
+  });
+
+  it('shows a time trigger its time fields and not the event ones', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ time: '07:30' }], action: LAMP },
+    });
+    // The action card legitimately shows Entity, so the trigger card is what is inspected.
+    const triggerCard = html.slice(html.indexOf('Trigger 1'), html.indexOf('Conditions'));
+    assert.match(triggerCard, /<span class="fd-label">Time<\/span>/);
+    assert.doesNotMatch(triggerCard, /<span class="fd-label">Attribute<\/span>/);
+    assert.doesNotMatch(triggerCard, /<span class="fd-label">Entity<\/span>/);
+  });
+
+  it('gives a sun trigger a select of the sun values, not a text box', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ time: 'dusk', latitude: 52.5, longitude: 13.4 }], action: LAMP },
+    });
+    assert.match(html, /<option value="dusk">Dusk<\/option>/);
+    assert.match(html, /<option value="goldenHour">Golden hour<\/option>/);
+    assert.match(html, /<select class="fd-select" value="dusk"/);
+    assert.doesNotMatch(html, /<span class="fd-label">Time<\/span><input/);
+  });
+
+  it('offers a reveal control on every card', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], condition: [{ entity: 'lamp', state: 'ON' }], action: LAMP },
+    });
+    const reveals = html.match(/Show all fields/g) ?? [];
+    assert.equal(reveals.length, 3);
+  });
+
+  it('renders the union when the reveal is on', async () => {
+    // The reveal is component state, so it is exercised through the model the template reads.
+    const keys = fieldsForRow({ fields: {}, kind: 'event', showAll: true }, 'trigger').map((field) => field.key);
+    assert.deepEqual(keys, TRIGGER_FIELDS.map((field) => field.key));
+    assert.ok(keys.includes('latitude'));
+  });
+
+  it('saves with the plain word, not the schema sentence', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
+    assert.match(html, />Save<\/button>/);
+    assert.doesNotMatch(html, /Validate and save/);
+  });
+
+  it('uses the shared checkbox class for its checkboxes', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
+    assert.match(html, /class="fd-check"/);
+  });
+
+  it('does not write active: the detail page owns it', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
+    // One checkbox for "Run once, then remove itself", one per card for the reveal, and none for
+    // active — the state is shown, not offered.
+    const boxes = html.match(/class="fd-check"/g) ?? [];
+    assert.equal(boxes.length, 3);
+    assert.match(html, /<span class="fd-note">Active<\/span>/);
+  });
+
+  it('shows an existing name read-only, because a rename is not offered', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
+    assert.match(html, /<span class="fd-label">Name<\/span><input class="fd-input" value="x" disabled>/);
+  });
+
+  it('keeps every control labelled', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: DEFINITION });
+    const { labels, controls } = labelCoverage(html);
+    assert.ok(controls > 0);
+    assert.ok(labels >= controls, `${labels} labels for ${controls} controls`);
   });
 });
