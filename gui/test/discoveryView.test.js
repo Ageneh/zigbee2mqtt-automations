@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { optimisticPermit, permitStatus, reconcilePermit } from '../src/discoveryView.js';
+
+// What the pairing panel may claim, kept out of the component so it can be checked directly.
+
+const NOW = 1_800_000_000_000;
+
+describe('permitStatus', () => {
+  it('counts down from z2m\'s absolute end time', () => {
+    const status = permitStatus({ permit_join: { active: true, end: NOW + 65_000, stale: false } }, NOW);
+    assert.deepEqual(status, { known: true, active: true, end: NOW + 65_000, label: '1:05 left' });
+  });
+
+  it('says closed when z2m holds no window', () => {
+    const status = permitStatus({ permit_join: { active: false, end: null, stale: false } }, NOW);
+    assert.equal(status.active, false);
+    assert.equal(status.label, 'closed');
+  });
+
+  // FIX-05: an unknown window is not "open". It is unknown, and the pill says so.
+  it('says the window is unknown when the model is stale', () => {
+    const status = permitStatus({ permit_join: { active: false, end: null, stale: true } }, NOW);
+    assert.deepEqual(status, { known: false, active: false, end: null, label: 'unknown — z2m offline' });
+  });
+
+  it('says the window is unknown when there is no model at all', () => {
+    assert.equal(permitStatus(undefined, NOW).known, false);
+  });
+
+  // FIX-28: the ticker runs while `active` is true and stops when it is not.
+  it('reports active only when there is something to count down', () => {
+    assert.equal(permitStatus({ permit_join: { active: true, end: NOW + 1000, stale: false } }, NOW).active, true);
+    assert.equal(permitStatus({ permit_join: { active: true, end: null, stale: false } }, NOW).active, true);
+    assert.equal(permitStatus({ permit_join: { active: false, end: null, stale: false } }, NOW).active, false);
+    assert.equal(permitStatus({ permit_join: { active: false, end: null, stale: true } }, NOW).active, false);
+  });
+});
+
+describe('optimisticPermit', () => {
+  // FIX-25: the 200 and z2m's `bridge/info` republish are separate messages.
+  it('assumes the window the request asked for', () => {
+    assert.deepEqual(optimisticPermit(240, NOW), { active: true, end: NOW + 240_000 });
+    assert.deepEqual(optimisticPermit(0, NOW), { active: false, end: null });
+  });
+
+  it('is shown immediately as an active countdown', () => {
+    const assumed = optimisticPermit(240, NOW);
+    const status = permitStatus({ permit_join: { ...assumed, stale: false } }, NOW);
+    assert.equal(status.active, true);
+    assert.equal(status.label, '4:00 left');
+  });
+});
+
+describe('reconcilePermit', () => {
+  it('keeps the assumed window while the model still disagrees', () => {
+    const assumed = { active: true, end: NOW + 240_000 };
+    assert.equal(reconcilePermit(assumed, { active: false, end: null, stale: false }), assumed);
+  });
+
+  it('drops the assumed window once the model agrees', () => {
+    const assumed = { active: true, end: NOW + 240_000 };
+    assert.equal(reconcilePermit(assumed, { active: true, end: NOW + 239_000, stale: false }), undefined);
+  });
+
+  it('drops the assumed window when the model stops being trustworthy', () => {
+    const assumed = { active: true, end: NOW + 240_000 };
+    assert.equal(reconcilePermit(assumed, { active: false, end: null, stale: true }), undefined);
+    assert.equal(reconcilePermit(assumed, undefined), undefined);
+  });
+});

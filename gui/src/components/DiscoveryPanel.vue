@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
-import { permitStatus } from '../discoveryView.js';
+import { optimisticPermit, permitStatus, reconcilePermit } from '../discoveryView.js';
 
 // What z2m actually has, plus the one explicit write the console makes: opening the permit-join
 // window. The countdown is derived from the broker's absolute end time, never from a local timer
@@ -25,20 +25,44 @@ function startTicker() {
   ticker.unref?.();
 }
 
-onBeforeUnmount(() => clearInterval(ticker));
+function stopTicker() {
+  if (!ticker) return;
+  clearInterval(ticker);
+  ticker = undefined;
+}
+
+onBeforeUnmount(stopTicker);
 
 const reachable = computed(() => props.discovery?.reachable === true);
 const connected = computed(() => props.discovery?.connected === true);
-const permit = computed(() => permitStatus(props.discovery, now.value));
+
+// The window the console just asked for, until z2m's own `bridge/info` republish confirms it.
+const assumed = ref(undefined);
+const permit = computed(() =>
+  assumed.value
+    ? permitStatus({ permit_join: { ...assumed.value, stale: false } }, now.value)
+    : permitStatus(props.discovery, now.value),
+);
 const permitActive = computed(() => permit.value.active);
 const permitKnown = computed(() => permit.value.known);
 
+// The ticker exists only while there is a countdown to advance.
 watch(
-  () => props.discovery?.permit_join?.active,
+  () => permit.value.active,
   (active) => {
     if (active) startTicker();
+    else stopTicker();
   },
   { immediate: true },
+);
+
+// Reconcile the assumed window with what z2m reports, and drop it the moment the model is stale.
+watch(
+  () => props.discovery?.permit_join,
+  (next) => {
+    assumed.value = reconcilePermit(assumed.value, next);
+  },
+  { deep: true },
 );
 
 async function act(label, work) {
@@ -55,11 +79,18 @@ async function act(label, work) {
 }
 
 function openPairing() {
-  act('open', () => api.permitJoin(240));
+  act('open', async () => {
+    await api.permitJoin(240);
+    // Show the window at once; the model catches up on z2m's next `bridge/info`.
+    assumed.value = optimisticPermit(240);
+  });
 }
 
 function closePairing() {
-  act('close', () => api.permitJoin(0));
+  act('close', async () => {
+    await api.permitJoin(0);
+    assumed.value = optimisticPermit(0);
+  });
 }
 
 function capabilityList(device) {

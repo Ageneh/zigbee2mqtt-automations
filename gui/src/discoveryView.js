@@ -24,3 +24,30 @@ export function permitStatus(discovery, now = Date.now()) {
   const rest = seconds % 60;
   return { known: true, active: true, end: permit.end, label: `${minutes}:${String(rest).padStart(2, '0')} left` };
 }
+
+/**
+ * The window the console just asked for, shown until z2m's own `bridge/info` republish arrives. The
+ * HTTP answer and that republish are separate messages, so without this the pill would still say
+ * "closed" right after a successful open.
+ *
+ * @param {number} time seconds requested
+ * @param {number} now current time in milliseconds
+ * @returns {{active: boolean, end: number|null}} the optimistic window
+ */
+export function optimisticPermit(time, now = Date.now()) {
+  return { active: time > 0, end: time > 0 ? now + time * 1000 : null };
+}
+
+/**
+ * Drop the optimistic window once the model agrees with it, or as soon as the model stops being
+ * trustworthy.
+ *
+ * @param {{active: boolean, end: number|null}|undefined} optimistic the assumed window
+ * @param {any} permit `permit_join` from the discovery model
+ * @returns {{active: boolean, end: number|null}|undefined} what to keep
+ */
+export function reconcilePermit(optimistic, permit) {
+  if (!optimistic) return undefined;
+  if (!permit || permit.stale === true) return undefined;
+  return permit.active === optimistic.active ? undefined : optimistic;
+}
