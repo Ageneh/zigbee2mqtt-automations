@@ -23,14 +23,22 @@ server.listen(config.port, config.bind, () => {
   console.log(`[gui] mqtt ${config.mqtt.url}, base topic ${config.mqtt.baseTopic}`);
 });
 
+// How long a shutdown waits for the requests already on the wire.
+const DRAIN_TIMEOUT_MS = 5000;
+
 /**
- * Stop accepting connections, close the MQTT client, then exit.
+ * Stop accepting connections, let the in-flight requests finish, close the MQTT client, then exit.
  *
  * @param {string} signal the signal that asked for the stop
  */
 async function shutdown(signal) {
   console.log(`[gui] ${signal}: stopping`);
-  server.close();
+  const drained = new Promise((resolve) => server.close(resolve));
+  const capped = new Promise((resolve) => {
+    const timer = setTimeout(resolve, DRAIN_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  await Promise.race([drained, capped]);
   await bridge.stop();
   process.exit(0);
 }
