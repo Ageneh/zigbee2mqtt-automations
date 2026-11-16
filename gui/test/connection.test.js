@@ -67,7 +67,7 @@ async function startBroker(port) {
  * A publishing client that stands in for zigbee2mqtt.
  *
  * @param {string} url broker URL
- * @returns {Promise<{publish: (topic: string, body: unknown) => void, stop: () => Promise<void>}>} publisher
+ * @returns {Promise<{publish: (topic: string, body: unknown) => void, publishRaw: (topic: string, text: string) => void, stop: () => Promise<void>}>} publisher
  */
 async function startPublisher(url) {
   const client = mqtt.connect(url, { reconnectPeriod: 0 });
@@ -77,6 +77,7 @@ async function startPublisher(url) {
   });
   return {
     publish: (topic, body) => client.publish(`${BASE_TOPIC}/${topic}`, JSON.stringify(body), { retain: true }),
+    publishRaw: (topic, text) => client.publish(`${BASE_TOPIC}/${topic}`, text, { retain: true }),
     stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
   };
 }
@@ -110,6 +111,8 @@ async function harness(port) {
   const broker = await startBroker(port);
   const publisher = await startPublisher(broker.url);
   const bridge = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
+  // The service logs bridge errors; the test only cares that they do not go unhandled.
+  bridge.on('error', () => {});
   const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -165,6 +168,7 @@ describe('connection honesty', () => {
     let broker = await startBroker(port);
     const publisher = await startPublisher(broker.url);
     const bridge = new AutomationsBridge({ mqtt: { url: `mqtt://127.0.0.1:${port}`, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
+    bridge.on('error', () => {});
     const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -250,6 +254,57 @@ describe('connection honesty', () => {
       controller.abort();
     } finally {
       controller.abort();
+      await service.close();
+    }
+  });
+});
+
+describe('malformed bridge payloads', () => {
+  // FIX-23: a payload that cannot be parsed must not leave the previous picture looking current.
+  it('records the rejected payload and marks the model stale', async () => {
+    const port = await freePort();
+    const service = await harness(port);
+    try {
+      service.publisher.publish('bridge/devices', DEVICES);
+      service.publisher.publish('bridge/groups', GROUPS);
+      service.publisher.publish('bridge/info', { permit_join: false });
+      service.publisher.publish('bridge/state', 'online');
+      await waitFor(async () => (await service.discovery()).reachable === true, 'the first read');
+
+      service.publisher.publishRaw('bridge/devices', '{not json');
+      const rejected = await waitFor(async () => {
+        const model = await service.discovery();
+        return model.rejections.length > 0 ? model : undefined;
+      }, 'the rejection to be recorded');
+      assert.equal(rejected.rejections[0].topic, 'bridge/devices');
+      assert.match(rejected.rejections[0].message, /invalid JSON/);
+      assert.equal(rejected.stale, true);
+      assert.equal(rejected.stale_reason, 'rejected-payload');
+      // The last accepted devices are still listed; they are just no longer claimed as current.
+      assert.equal(rejected.devices.length, 1);
+    } finally {
+      await service.close();
+    }
+  });
+
+  // FIX-24: `bridge/info` used to accept any JSON, so a bare string made the bridge look reachable.
+  it('refuses a non-object bridge/info instead of counting it as bridge data', async () => {
+    const port = await freePort();
+    const service = await harness(port);
+    try {
+      service.publisher.publish('bridge/devices', DEVICES);
+      service.publisher.publish('bridge/groups', GROUPS);
+      service.publisher.publishRaw('bridge/info', '"zigbee2mqtt"');
+      service.publisher.publish('bridge/state', 'online');
+
+      const model = await waitFor(async () => {
+        const next = await service.discovery();
+        return next.rejections.length > 0 ? next : undefined;
+      }, 'the info rejection');
+      assert.equal(model.reachable, false);
+      assert.equal(model.rejections[0].topic, 'bridge/info');
+      assert.match(model.rejections[0].message, /not a JSON object/);
+    } finally {
       await service.close();
     }
   });

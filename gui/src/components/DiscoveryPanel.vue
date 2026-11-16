@@ -82,6 +82,13 @@ function capabilityList(device) {
 
     <div v-if="error" class="fd-error">{{ error }}</div>
 
+    <div v-if="discovery?.rejections?.length" class="fd-error" data-testid="discovery-rejections">
+      <div v-for="rejection in discovery.rejections" :key="rejection.topic">
+        z2m's {{ rejection.topic }} payload was rejected at {{ rejection.at }}: {{ rejection.message }}. What is
+        shown below is the last accepted picture, not the current one.
+      </div>
+    </div>
+
     <div v-if="!reachable" class="fd-error" data-testid="discovery-banner">
       z2m is not reachable or its bridge state is stale.
       <template v-if="discovery?.last_read">Last successful read: {{ discovery.last_read }}.</template>

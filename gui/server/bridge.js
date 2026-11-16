@@ -155,11 +155,18 @@ export class AutomationsBridge extends EventEmitter {
    * @param {string} text raw payload
    */
   onBridgeTopic(name, text) {
+    // A refused payload is recorded rather than swallowed: the last good picture stays on screen,
+    // but it is no longer presented as current, and the console can say why.
+    const reject = (message) => {
+      this.bridge.rejections[name] = { topic: `bridge/${name}`, at: new Date().toISOString(), message };
+      this.emit('error', new Error(message));
+      this.emit('discovery', this.discovery());
+    };
     let parsed;
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      this.emit('error', new Error(`bridge/${name} carried invalid JSON: ${error.message}`));
+      reject(`bridge/${name} carried invalid JSON: ${error.message}`);
       return;
     }
     if (name === 'state') {
@@ -167,17 +174,24 @@ export class AutomationsBridge extends EventEmitter {
       this.bridge.state = typeof parsed === 'string' ? parsed : parsed?.state ?? null;
     } else if (name === 'devices' || name === 'groups') {
       if (!Array.isArray(parsed)) {
-        this.emit('error', new Error(`bridge/${name} was not an array`));
+        reject(`bridge/${name} was not an array`);
         return;
       }
       this.bridge[name] = parsed;
       this.bridge.reads[name] = new Date().toISOString();
     } else if (name === 'info') {
+      // Anything but a JSON object is not a bridge info payload; a string would otherwise make the
+      // bridge look reachable with no devices behind it.
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(`bridge/${name} was not a JSON object`);
+        return;
+      }
       this.bridge.info = parsed;
       this.bridge.reads.info = new Date().toISOString();
     } else {
       return;
     }
+    delete this.bridge.rejections[name];
     this.emit('discovery', this.discovery());
   }
 
