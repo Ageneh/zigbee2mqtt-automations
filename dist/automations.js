@@ -51,6 +51,9 @@ function toArray(item) {
 function isDurationInSeconds(value) {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
+// How late the nightly reload may find a time trigger and still run it, in milliseconds. The reload
+// is scheduled at 23:59:59 plus this window, so 00:00:00 and 00:00:01 are already past (FIX-16).
+const MIDNIGHT_GRACE_MS = 2000;
 var ConfigSunCalc;
 (function (ConfigSunCalc) {
     ConfigSunCalc["SOLAR_NOON"] = "solarNoon";
@@ -1399,7 +1402,7 @@ class AutomationsExtension {
             // A throw here used to end the z2m process at midnight (T-40).
             this.guard('Reload of time automations', '', () => this.reloadTimeAutomations());
             this.startMidnightTimeout();
-        }, timeEvent.getTime() - now.getTime() + 2000);
+        }, timeEvent.getTime() - now.getTime() + MIDNIGHT_GRACE_MS);
         this.midnightTimeout.unref();
     }
     /**
@@ -1430,7 +1433,7 @@ class AutomationsExtension {
                     if (!newTimeAutomations[time])
                         newTimeAutomations[time] = [];
                     newTimeAutomations[time].push(timeAutomation);
-                    this.startTimeTriggers(time, timeAutomation);
+                    this.startTimeTriggers(time, timeAutomation, MIDNIGHT_GRACE_MS);
                 }
                 else {
                     // this.log.info(`Registering normal time automation at time [${key}] for:`, timeAutomation);
@@ -1438,7 +1441,7 @@ class AutomationsExtension {
                     if (!newTimeAutomations[key])
                         newTimeAutomations[key] = [];
                     newTimeAutomations[key].push(timeAutomation);
-                    this.startTimeTriggers(key, timeAutomation);
+                    this.startTimeTriggers(key, timeAutomation, MIDNIGHT_GRACE_MS);
                 }
             });
         });
@@ -1451,8 +1454,9 @@ class AutomationsExtension {
      *
      * @param key
      * @param automation
+     * @param graceMs how far past its time a trigger may be and still fire now, in milliseconds
      */
-    startTimeTriggers(key, automation) {
+    startTimeTriggers(key, automation, graceMs = 0) {
         const now = new Date();
         // One handle per instance. Registration arms the instance and the constructor and the nightly
         // reload arm it again, so a stale handle must never survive a re-arm (FIX-01).
@@ -1461,7 +1465,11 @@ class AutomationsExtension {
             clearTimeout(previous);
         const timeEvent = this.matchTimeString(key);
         if (timeEvent !== undefined) {
-            if (timeEvent.getTime() > now.getTime()) {
+            const delta = timeEvent.getTime() - now.getTime();
+            // The nightly reload runs just after 00:00:01, so the two earliest times of the day are
+            // already a moment past. Inside the grace window they fire now instead of never (FIX-16).
+            const due = delta > 0 || (graceMs > 0 && delta >= -graceMs);
+            if (due) {
                 this.logger.debug(`[z2auto] Set timeout at ${timeEvent.toLocaleString()} for [${automation.name}]`);
                 const timeout = setTimeout(() => {
                     this.timeTriggerTimeouts.delete(automation);
@@ -1470,7 +1478,7 @@ class AutomationsExtension {
                         this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'triggered', trigger: { kind: 'time', time: key } });
                         this.runActionsWithConditions(automation, automation.condition, automation.action);
                     });
-                }, timeEvent.getTime() - now.getTime());
+                }, delta > 0 ? delta : 0);
                 timeout.unref();
                 // One handle per time trigger: two time triggers of one automation used to share a slot (T-15).
                 this.timeTriggerTimeouts.set(automation, timeout);

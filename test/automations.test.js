@@ -248,3 +248,29 @@ describe('FIX-15 a missing scene is skipped, not thrown', () => {
     }
   });
 });
+
+describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {
+  it('fires both after the midnight reload tick', async () => {
+    const fixture = setup({
+      start: '2026-06-15T23:59:59',
+      automations: {
+        midnight: { trigger: { time: '00:00:00' }, action: LAMP_ON },
+        oneSecond: { trigger: { time: '00:00:01' }, action: [{ entity: 'desk', payload: 'turn_on' }] },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      // The reload tick lands at 00:00:01; advance just past it.
+      fixture.clock.tick(2500);
+      assert.deepEqual(
+        sends(fixture)
+          .map((send) => send.topic)
+          .sort(),
+        ['zigbee2mqtt/desk/set', 'zigbee2mqtt/lamp/set'],
+        'each of the two earliest times fires once',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
