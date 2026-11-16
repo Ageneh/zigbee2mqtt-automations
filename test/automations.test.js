@@ -274,3 +274,48 @@ describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {
     }
   });
 });
+
+describe('FIX-17 a scene rejects a turn_off_after that is not a number', () => {
+  it('refuses a non-numeric turn_off_after on save', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'scene_save', { name: 'bad', entries: [{ entity: 'lamp', payload: 'turn_on', turn_off_after: 'abc' }] });
+      assert.equal(response.status, 'error', JSON.stringify(response));
+      assert.match(response.error, /turn_off_after/);
+      assert.equal(fixture.extension.scenes.bad, undefined, 'nothing was stored');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('accepts a numeric turn_off_after and waits for it', async () => {
+    const fixture = setup({ scenes: { evening: [{ entity: 'lamp', payload: 'turn_on', turn_off_after: 30 }] } });
+    try {
+      await fixture.extension.start();
+      assert.equal(request(fixture.host, 'scene_run', { name: 'evening' }).status, 'ok');
+      fixture.clock.tick(1000);
+      assert.equal(fixture.host.mqttMessages.length, 0, 'nothing is turned off one second in');
+      fixture.clock.tick(29 * 1000);
+      assert.deepEqual(
+        fixture.host.mqttMessages.map((message) => JSON.parse(message.message)),
+        [{ state: 'OFF' }],
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('logs a non-numeric turn_off_after read from scenes.yaml', async () => {
+    const fixture = setup({ scenes: { bad: [{ entity: 'lamp', payload: 'turn_on', turn_off_after: 'abc' }] } });
+    try {
+      const errors = fixture.host.logLines.filter((line) => line.level === 'error').map((line) => line.message);
+      assert.ok(
+        errors.some((message) => message.includes('turn_off_after')),
+        JSON.stringify(errors),
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

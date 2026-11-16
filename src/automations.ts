@@ -201,6 +201,7 @@ interface ConfigSceneAction {
   payload: ConfigActionPayload;
   logger?: LoggerType;
   scene?: SceneId; // scene name
+  turn_off_after?: TurnOffAfterType;
 }
 
 // Yaml defined scenes
@@ -497,6 +498,10 @@ class AutomationsExtension {
           }
         } else if (action.scene) {
           this.logger.info(`[Scenes] - scene #${action.scene}#`);
+        }
+        // A string duration becomes NaN and Node runs the turn-off after 1 ms (FIX-17).
+        if (action.turn_off_after !== undefined && !isDurationInSeconds(action.turn_off_after)) {
+          this.logger.error(`[Scenes] Config validation error for [${key}]: turn_off_after #${action.turn_off_after}# is not a number of seconds`);
         }
       }
     });
@@ -1337,6 +1342,10 @@ class AutomationsExtension {
       if (action.entity && !action.payload) throw new RequestError(`entry ${index} payload not defined`, 'invalid_definition');
       if (action.scene !== undefined && !this.scenes[String(action.scene)]) {
         throw new RequestError(`entry ${index} scene #${action.scene}# not found`, 'invalid_definition');
+      }
+      // The automation path already refuses this; a scene turned the entity off after ~1 ms (FIX-17).
+      if (action.turn_off_after !== undefined && !isDurationInSeconds(action.turn_off_after)) {
+        throw new RequestError(`entry ${index} turn_off_after #${action.turn_off_after}# is not a number of seconds`, 'invalid_definition');
       }
     }
     const next: ConfigScenes = { ...this.scenes, [name]: entries as ConfigScenes[string] };
