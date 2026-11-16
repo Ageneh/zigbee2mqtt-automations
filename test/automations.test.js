@@ -384,3 +384,27 @@ describe('FIX-20 a suncalc trigger at latitude or longitude 0 is valid', () => {
     }
   });
 });
+
+describe('FIX-21 a between condition with equal endpoints is rejected', () => {
+  it('refuses a time span that starts and ends at the same moment', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const definition = {
+        trigger: { entity: 'lamp', state: 'ON' },
+        condition: [{ between: '08:00:00-08:00:00' }],
+        action: LAMP_ON,
+      };
+      const response = request(fixture.host, 'validate', { definition });
+      assert.equal(response.data.valid, false);
+      assert.ok(
+        response.data.errors.some((issue) => issue.message.includes('is not a time span')),
+        JSON.stringify(response.data.errors),
+      );
+      const realSpan = { ...definition, condition: [{ between: '08:00:00-20:00:00' }] };
+      assert.equal(request(fixture.host, 'validate', { definition: realSpan }).data.valid, true);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

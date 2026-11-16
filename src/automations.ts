@@ -843,7 +843,11 @@ class AutomationsExtension {
           push(path, `condition between #${timeCondition.between}# is not a time span`);
         } else {
           const [startTimeStr, endTimeStr] = timeCondition.between.split('-');
-          if (!this.matchTimeString(startTimeStr) || !this.matchTimeString(endTimeStr)) {
+          const startTime = this.matchTimeString(startTimeStr);
+          const endTime = this.matchTimeString(endTimeStr);
+          // Equal endpoints fell through the inside and outside branches at run time and the
+          // condition was always true; a span of zero length is not a span (FIX-21).
+          if (startTime === undefined || endTime === undefined || startTime.getTime() === endTime.getTime()) {
             push(path, `condition between #${timeCondition.between}# is not a time span`);
           }
         }
