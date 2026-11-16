@@ -5,3 +5,6 @@ branding-options/
 
 # The console is built, not committed
 gui/dist/
+
+# Runtime state of the console, written to the mounted /data directory
+/data/

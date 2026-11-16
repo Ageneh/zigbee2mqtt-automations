@@ -1,0 +1,26 @@
+name: z2auto console
+version: "0.1.0"
+slug: z2auto_console
+description: >-
+  Web console for the z2auto automations and scenes extension. Apache-2.0; a fork of
+  Luligu/zigbee2mqtt-automations, all credit for the original extension to its author.
+url: https://github.com/Luligu/zigbee2mqtt-automations
+arch:
+  - amd64
+  - aarch64
+init: false
+ingress: true
+ingress_port: 8099
+panel_title: z2auto
+panel_icon: mdi:home-automation
+panel_admin: false
+options:
+  mqtt_url: mqtt://core-mosquitto:1883
+  mqtt_base_topic: zigbee2mqtt
+  mqtt_username: ""
+  mqtt_password: ""
+schema:
+  mqtt_url: str
+  mqtt_base_topic: str
+  mqtt_username: str?
+  mqtt_password: password?

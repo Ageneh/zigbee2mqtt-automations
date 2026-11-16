@@ -1,0 +1,49 @@
+# z2auto console as a Home Assistant add-on
+
+This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
+`build.yaml`, `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console
+image with the repository root as its Docker context.
+
+## Install
+
+1. In Home Assistant, open **Settings → Add-ons → Add-on store**, open the three-dot menu, choose
+   **Repositories**, and add the URL of this repository.
+2. Install **z2auto console** and open it from the sidebar.
+
+The add-on is ingress-only. It publishes no host port and sets `panel_admin: false`, so Home
+Assistant's own authentication guards a console that can create, edit, and delete automations.
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `mqtt_url` | `mqtt://core-mosquitto:1883` | Broker URL. `core-mosquitto` is the Mosquitto add-on's host name; change it when the broker runs elsewhere. |
+| `mqtt_base_topic` | `zigbee2mqtt` | Base topic of the zigbee2mqtt instance whose automations the console manages. |
+| `mqtt_username` | empty | Broker user name, when the broker requires one. |
+| `mqtt_password` | empty | Broker password, when the broker requires one. |
+
+`run.sh` maps each option to the environment variable the console already reads, and sets the three
+container defaults: `Z2M_GUI_BIND=0.0.0.0`, `Z2M_GUI_PORT=8099`, `Z2M_GUI_CONFIG_DIR=/data`. An
+empty optional value leaves the service's own default in place.
+
+## Build and run without Home Assistant
+
+```sh
+docker build -t z2auto-console .
+docker run --rm -p 8099:8099 -v "$PWD/data:/data" z2auto-console
+```
+
+With no `/data/options.json` the console falls back to its development defaults, including
+`mqtt://127.0.0.1:1883`. To point a plain container at a broker, write the same JSON the Supervisor
+writes:
+
+```json
+{"mqtt_url": "mqtt://broker.local:1883", "mqtt_base_topic": "zigbee2mqtt"}
+```
+
+## Licensing
+
+The image carries `LICENSE` (Apache-2.0) and `README.md`, which records that z2auto is a fork of
+[Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations) and that all
+credit for the original extension goes to its author. `build.yaml` repeats the licence and the
+source URL as image labels.
