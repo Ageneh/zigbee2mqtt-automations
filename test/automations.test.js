@@ -306,9 +306,27 @@ describe('FIX-17 a scene rejects a turn_off_after that is not a number', () => {
     }
   });
 
-  it('logs a non-numeric turn_off_after read from scenes.yaml', async () => {
-    const fixture = setup({ scenes: { bad: [{ entity: 'lamp', payload: 'turn_on', turn_off_after: 'abc' }] } });
+  it('runs a scenes.yaml scene with a non-numeric turn_off_after without scheduling a turn-off', async () => {
+    const fixture = setup({
+      scenes: {
+        bad: [
+          { entity: 'lamp', payload: 'turn_on', turn_off_after: 'abc' },
+          { entity: 'desk', payload: 'turn_on' },
+        ],
+      },
+    });
     try {
+      await fixture.extension.start();
+      assert.equal(request(fixture.host, 'scene_run', { name: 'bad' }).status, 'ok');
+      // NaN seconds runs a Node timer after ~1 ms, so this is the window the old code turned off in.
+      fixture.clock.tick(1);
+      assert.deepEqual(sends(fixture), [
+        { topic: 'zigbee2mqtt/lamp/set', payload: { state: 'ON' } },
+        { topic: 'zigbee2mqtt/desk/set', payload: { state: 'ON' } },
+      ]);
+      fixture.clock.tick(30 * 1000);
+      assert.deepEqual(fixture.host.mqttMessages, [], 'no turn-off is ever sent');
+      assert.equal(fixture.extension.turnOffAfterTimeouts.badlamp, undefined, 'no timer is armed');
       const errors = fixture.host.logLines.filter((line) => line.level === 'error').map((line) => line.message);
       assert.ok(
         errors.some((message) => message.includes('turn_off_after')),

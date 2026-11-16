@@ -1932,8 +1932,12 @@ class AutomationsExtension {
         topic: `${this.mqttBaseTopic}/${entity.name}/set`,
         message: this.payloadStringify(data),
       });
+      // A non-numeric value is NaN seconds and Node runs the timer after ~1 ms, so it never
+      // schedules: the action runs and only the delayed off is dropped (FIX-17). A scene read from
+      // scenes.yaml reaches this path without the save-time check that refuses the value.
       if (action.turn_off_after) {
-        this.startActionTurnOffTimeout(automation, action);
+        if (isDurationInSeconds(action.turn_off_after)) this.startActionTurnOffTimeout(automation, action);
+        else this.logger.error(`[z2auto] Turn_off_after #${action.turn_off_after}# for automation [${automation.name}] is not a number of seconds so not scheduling it`);
       }
       executed.push({ entity: action.entity, payload: data });
     } // End for (const action of actions)
