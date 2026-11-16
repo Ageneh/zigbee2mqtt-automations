@@ -970,6 +970,14 @@ class AutomationsExtension {
    * @param name automation name
    */
   private unregisterByName(name: string): void {
+    // A pending turn_off_after belongs to this automation: leaving it armed kept turning the
+    // entity off after the automation was disabled or removed (FIX-18).
+    const definition = this.definitions[name];
+    if (definition) {
+      for (const action of toArray(definition.action ?? [])) {
+        if (action && typeof action === 'object') this.stopActionTurnOffTimeout({ name } as EventAutomation, action);
+      }
+    }
     for (const entity of Object.keys(this.eventAutomations)) {
       const list = this.eventAutomations[entity];
       for (let index = list.length - 1; index >= 0; index -= 1) {

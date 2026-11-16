@@ -319,3 +319,34 @@ describe('FIX-17 a scene rejects a turn_off_after that is not a number', () => {
     }
   });
 });
+
+describe('FIX-18 a pending turn_off_after is cancelled by disable and remove', () => {
+  const WITH_TURN_OFF = [{ entity: 'lamp', payload: 'turn_on', turn_off_after: 30 }];
+
+  it('sends no turn-off after the automation is disabled', async () => {
+    const fixture = setup({ automations: { evening: { trigger: { entity: 'lamp', state: 'ON' }, action: WITH_TURN_OFF } } });
+    try {
+      await fixture.extension.start();
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.equal(fixture.extension.turnOffAfterTimeouts.eveninglamp !== undefined, true, 'the turn-off is pending');
+      assert.equal(request(fixture.host, 'disable', { name: 'evening' }).status, 'ok');
+      fixture.clock.tick(31 * 1000);
+      assert.equal(fixture.host.mqttMessages.length, 0, 'the disabled automation sends nothing');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('sends no turn-off after the automation is removed', async () => {
+    const fixture = setup({ automations: { evening: { trigger: { entity: 'lamp', state: 'ON' }, action: WITH_TURN_OFF } } });
+    try {
+      await fixture.extension.start();
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.equal(request(fixture.host, 'remove', { name: 'evening' }).status, 'ok');
+      fixture.clock.tick(31 * 1000);
+      assert.equal(fixture.host.mqttMessages.length, 0, 'the removed automation sends nothing');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
