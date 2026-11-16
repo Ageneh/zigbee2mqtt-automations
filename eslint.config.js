@@ -59,6 +59,20 @@ module.exports = [
     ...tseslint.configs.disableTypeChecked,
   },
   {
+    name: 'Engine Test Files',
+    // The engine tests load the built CommonJS extension and stub z2m's util modules, so they are
+    // scripts and use require() on purpose.
+    files: ['test/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      ecmaVersion: 'latest',
+    },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+      'n/no-unsupported-features/node-builtins': 'off', // node:test is the runner on Node >= 22
+    },
+  },
+  {
     name: 'TypeScript Source Files',
     files: ['src/**/*.ts'],
     ignores: ['src/**/*.test.ts', 'src/**/*.spec.ts'], // Ignore test files

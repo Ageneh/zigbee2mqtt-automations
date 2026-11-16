@@ -514,6 +514,20 @@ class AutomationsExtension {
   }
 
   /**
+   * Register one time automation and arm it immediately.
+   * Registering without arming is what made a console-saved automation look scheduled and never
+   * fire (FIX-01): the summary reads the registration, so only the timer decides whether it runs.
+   *
+   * @param key the time of day the automation runs at, `hh:mm:ss`
+   * @param automation the registered instance
+   */
+  private addTimeAutomation(key: TimeId, automation: TimeAutomation): void {
+    if (!this.timeAutomations[key]) this.timeAutomations[key] = [];
+    this.timeAutomations[key].push(automation);
+    this.startTimeTriggers(key, automation);
+  }
+
+  /**
    * Arm a timer for every registered time trigger.
    */
   private armTimeTriggers(): void {
@@ -583,8 +597,7 @@ class AutomationsExtension {
           };
           const time = times[trigger.time].toLocaleTimeString('en-GB', options);
           this.log.debug(`[z2auto] Registering time automation [${key}] trigger: ${time}`);
-          if (!this.timeAutomations[time]) this.timeAutomations[time] = [];
-          this.timeAutomations[time].push({
+          this.addTimeAutomation(time, {
             name: key,
             execute_once: configAutomation.execute_once,
             trigger: timeTrigger,
@@ -592,8 +605,7 @@ class AutomationsExtension {
             condition: conditions,
           });
         } else if (this.matchTimeString(timeTrigger.time)) {
-          if (!this.timeAutomations[timeTrigger.time]) this.timeAutomations[timeTrigger.time] = [];
-          this.timeAutomations[timeTrigger.time].push({
+          this.addTimeAutomation(timeTrigger.time, {
             name: key,
             execute_once: configAutomation.execute_once,
             trigger: timeTrigger,
@@ -1604,6 +1616,11 @@ class AutomationsExtension {
   private startTimeTriggers(key: TimeId, automation: TimeAutomation): void {
     const now = new Date();
 
+    // One handle per instance. Registration arms the instance and the constructor and the nightly
+    // reload arm it again, so a stale handle must never survive a re-arm (FIX-01).
+    const previous = this.timeTriggerTimeouts.get(automation);
+    if (previous) clearTimeout(previous);
+
     const timeEvent = this.matchTimeString(key);
     if (timeEvent !== undefined) {
       if (timeEvent.getTime() > now.getTime()) {
@@ -1791,8 +1808,7 @@ class AutomationsExtension {
         continue;
       }
       if (action.logger === 'info') this.logger.info(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
-      else if (action.logger === 'warning')
-        this.logger.warning(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
+      else if (action.logger === 'warning') this.logger.warning(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
       else if (action.logger === 'error') this.logger.error(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
       else this.logger.debug(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
       // this.mqtt.onMessage(`${this.mqttBaseTopic}/${entity.name}/set`, Buffer.from(this.payloadStringify(data)));
