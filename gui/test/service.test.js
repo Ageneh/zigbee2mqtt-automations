@@ -256,6 +256,42 @@ describe('service', () => {
     assert.match((await bad.json()).error, /not valid JSON/);
   });
 
+  // FIX-40: a body is only ever JSON, so a plain-text or form post is refused rather than parsed.
+  it('refuses a body that does not declare application/json', async () => {
+    const before = stub.requests.length;
+    const response = await fetch(`${origin}/api/automations`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: '{"name":"Night"}',
+    });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /content-type must be application\/json/);
+    assert.equal(stub.requests.length, before, 'nothing reached the extension');
+
+    const form = await fetch(`${origin}/api/automations`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'name=Night',
+    });
+    assert.equal(form.status, 400);
+  });
+
+  // FIX-40: with a prefix configured, the API is not answered outside it.
+  it('answers only below a configured base path', async () => {
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
+    const prefixedOrigin = `http://127.0.0.1:${prefixed.address().port}`;
+    try {
+      assert.equal((await fetch(`${prefixedOrigin}/api/health`)).status, 404);
+      assert.equal((await fetch(`${prefixedOrigin}/api/discovery`)).status, 404);
+      const health = await fetch(`${prefixedOrigin}/ui/api/health`);
+      assert.equal(health.status, 200);
+      assert.equal((await health.json()).ok, true);
+    } finally {
+      await new Promise((resolve) => prefixed.close(resolve));
+    }
+  });
+
   it('streams state and events over server-sent events', async () => {
     const controller = new AbortController();
     const response = await fetch(`${origin}/api/events`, { signal: controller.signal });

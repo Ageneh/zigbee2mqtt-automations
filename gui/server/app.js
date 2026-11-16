@@ -57,14 +57,20 @@ export function createApp({ config, bridge, distDir }) {
   async function handle(request, response) {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, request.headers['x-forwarded-prefix']);
+    setCommonHeaders(response, request);
+
+    // With a prefix configured, the console answers only below it. Everything else is not ours.
+    const configured = config.basePath ?? '';
+    if (configured && url.pathname !== configured && !url.pathname.startsWith(`${configured}/`)) {
+      sendJson(response, 404, { error: 'not found' });
+      return;
+    }
     if (prefix && url.pathname === prefix) {
       // A page loaded without its trailing slash resolves relative asset paths against the parent.
       response.writeHead(301, { location: `${prefix}/${url.search}` });
       response.end();
       return;
     }
-
-    setCommonHeaders(response, request);
 
     if (pathname === '/api/events') {
       openEventStream(request, response);
@@ -375,6 +381,17 @@ function sendBridgeError(response, error) {
  */
 function readJsonBody(request, allowEmpty = false) {
   return new Promise((resolve, reject) => {
+    // A body is only ever JSON here. A form-encoded or plain-text post is a client mistake, and
+    // refusing it early keeps a stray browser form from reaching the bridge at all.
+    const type = String(request.headers['content-type'] ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (type !== '' && type !== 'application/json') {
+      request.resume();
+      reject(new BadRequestError('content-type must be application/json'));
+      return;
+    }
     const chunks = [];
     let size = 0;
     request.on('data', (chunk) => {
@@ -391,6 +408,10 @@ function readJsonBody(request, allowEmpty = false) {
       if (text.length === 0) {
         if (allowEmpty) resolve({});
         else reject(new BadRequestError('request body is required'));
+        return;
+      }
+      if (type !== 'application/json') {
+        reject(new BadRequestError('content-type must be application/json'));
         return;
       }
       try {
