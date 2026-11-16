@@ -408,3 +408,26 @@ describe('FIX-21 a between condition with equal endpoints is rejected', () => {
     }
   });
 });
+
+describe('FIX-22 a failing subscribe does not end the process', () => {
+  it('resolves start and logs when subscribe rejects', async () => {
+    const clock = new FakeClock('2026-06-15T10:00:00');
+    clock.install();
+    const dir = createConfigDir();
+    writeConfig('automations.yaml', {});
+    writeConfig('scenes.yaml', {});
+    const host = createHost({ entities: ENTITIES, subscribeRejects: true });
+    try {
+      const extension = createExtension(host);
+      await extension.start();
+      const errors = host.logLines.filter((line) => line.level === 'error').map((line) => line.message);
+      assert.ok(
+        errors.some((message) => message.includes('cannot subscribe')),
+        JSON.stringify(errors),
+      );
+    } finally {
+      clock.restore();
+      removeConfigDir(dir);
+    }
+  });
+});

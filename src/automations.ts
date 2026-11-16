@@ -2165,9 +2165,15 @@ class AutomationsExtension {
       this.guard('State change handling', '', () => this.findAndRun(String(data.entity.ID), data.update, data.from, data.to));
     });
 
-    this.mqtt.subscribe(`${this.automationsTopic}/+`);
-    this.mqtt.subscribe(`${this.scenesTopic}/+`);
-    this.mqtt.subscribe(`${this.mqttBaseTopic}/${this.topicPrefix}/request/+`);
+    // z2m's subscribe is async. An unawaited rejection ends the process under Node's default
+    // unhandled-rejection behaviour, which takes z2m down with it (FIX-22).
+    await Promise.all([
+      this.mqtt.subscribe(`${this.automationsTopic}/+`),
+      this.mqtt.subscribe(`${this.scenesTopic}/+`),
+      this.mqtt.subscribe(`${this.mqttBaseTopic}/${this.topicPrefix}/request/+`),
+    ]).catch((error: unknown) => {
+      this.logger.error(`[z2auto] Could not subscribe to the automation topics: ${error instanceof Error ? error.message : String(error)}`);
+    });
 
     this.eventBus.onMQTTMessage(this, (data: MQTTMessage) => {
       this.guard('MQTT message handling', '', () => this.processMessage(data));
