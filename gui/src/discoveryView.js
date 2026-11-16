@@ -51,3 +51,13 @@ export function reconcilePermit(optimistic, permit) {
   if (!permit || permit.stale === true) return undefined;
   return permit.active === optimistic.active ? undefined : optimistic;
 }
+
+/**
+ * The scenes the panel may count and list: a scene without a name cannot be shown as a row.
+ *
+ * @param {any} discovery discovery model from the backend
+ * @returns {Array<{id: number|null, name: string, source: string, owner: string|null}>} named scenes
+ */
+export function namedScenes(discovery) {
+  return (discovery?.scenes ?? []).filter((scene) => typeof scene?.name === 'string' && scene.name.trim() !== '');
+}

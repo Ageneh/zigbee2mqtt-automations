@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
-import { optimisticPermit, permitStatus, reconcilePermit } from '../discoveryView.js';
+import { namedScenes, optimisticPermit, permitStatus, reconcilePermit } from '../discoveryView.js';
 
 // What z2m actually has, plus the one explicit write the console makes: opening the permit-join
 // window. The countdown is derived from the broker's absolute end time, never from a local timer
@@ -45,6 +45,7 @@ const permit = computed(() =>
 );
 const permitActive = computed(() => permit.value.active);
 const permitKnown = computed(() => permit.value.known);
+const scenes = computed(() => namedScenes(props.discovery));
 
 // The ticker exists only while there is a countdown to advance.
 watch(
@@ -199,9 +200,9 @@ function capabilityList(device) {
     </div>
 
     <div class="fd-panel fd-stack">
-      <h2 class="fd-subtitle">Scenes <span class="fd-pill">{{ discovery?.scenes?.length ?? 0 }}</span></h2>
-      <div v-if="!discovery?.scenes?.length" class="fd-note">No scene reported.</div>
-      <div v-for="(scene, index) in discovery?.scenes ?? []" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
+      <h2 class="fd-subtitle">Scenes <span class="fd-pill">{{ scenes.length }}</span></h2>
+      <div v-if="!scenes.length" class="fd-note">No named scene reported.</div>
+      <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
         <strong>{{ scene.name }}</strong>
         <span class="fd-pill">{{ scene.source }}</span>
         <span v-if="scene.owner" class="fd-muted">{{ scene.owner }}</span>

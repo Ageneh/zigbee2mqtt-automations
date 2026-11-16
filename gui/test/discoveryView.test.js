@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { optimisticPermit, permitStatus, reconcilePermit } from '../src/discoveryView.js';
+import { namedScenes, optimisticPermit, permitStatus, reconcilePermit } from '../src/discoveryView.js';
 
 // What the pairing panel may claim, kept out of the component so it can be checked directly.
 
@@ -67,5 +67,27 @@ describe('reconcilePermit', () => {
     const assumed = { active: true, end: NOW + 240_000 };
     assert.equal(reconcilePermit(assumed, { active: false, end: null, stale: true }), undefined);
     assert.equal(reconcilePermit(assumed, undefined), undefined);
+  });
+});
+
+describe('namedScenes', () => {
+  // FIX-27: the panel counted scenes it could not render a row for.
+  it('drops scenes without a name and keeps the rest', () => {
+    const scenes = namedScenes({
+      scenes: [
+        { id: 1, name: 'Reading', source: 'device', owner: 'Lamp' },
+        { id: 2, name: '', source: 'group', owner: 'Downstairs' },
+        { id: 3, name: '   ', source: 'group', owner: 'Downstairs' },
+        { id: 4, name: 'Evening', source: 'group', owner: 'Downstairs' },
+      ],
+    });
+    assert.deepEqual(
+      scenes.map((scene) => scene.name),
+      ['Reading', 'Evening'],
+    );
+  });
+
+  it('returns an empty list without a model', () => {
+    assert.deepEqual(namedScenes(undefined), []);
   });
 });
