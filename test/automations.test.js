@@ -350,3 +350,16 @@ describe('FIX-18 a pending turn_off_after is cancelled by disable and remove', (
     }
   });
 });
+
+describe('FIX-19 execute works on a time automation', () => {
+  it('runs the actions of a time automation when execute is published', async () => {
+    const fixture = setup({ automations: { evening: { trigger: { time: '18:00:00' }, action: LAMP_ON } } });
+    try {
+      await fixture.extension.start();
+      fixture.host.emitMQTTMessage('zigbee2mqtt-automations/evening', 'execute');
+      assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/lamp/set', payload: { state: 'ON' } }]);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

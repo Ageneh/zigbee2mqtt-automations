@@ -1876,19 +1876,19 @@ class AutomationsExtension {
         }
         const automationsMatch = message.topic.match(this.automationsTopicRegex);
         if (automationsMatch) {
-            for (const automations of Object.values(this.eventAutomations)) {
-                for (const automation of automations) {
-                    if (automation.name == automationsMatch[1]) {
-                        this.logger.info(`[z2auto] MQTT message for [${automationsMatch[1]}]: "${message.message}"`);
-                        switch (message.message.trim()) {
-                            case MessagePayload.EXECUTE:
-                                this.log.warning(`Executing automation "${automation.name}": ${this.stringify(automation.action, true)}`);
-                                this.guard(`Executing automation [${automation.name}]`, automation.name, () => this.runActions(automation, automation.action));
-                                break;
-                        }
-                        return;
-                    }
+            // README documents this topic for every automation in automations.yaml, so a time or suncalc
+            // automation answers here as well: scanning only the event registrations dropped the message
+            // without a log or an error (FIX-19).
+            const [automation] = this.instancesOf(automationsMatch[1]);
+            if (automation) {
+                this.logger.info(`[z2auto] MQTT message for [${automationsMatch[1]}]: "${message.message}"`);
+                switch (message.message.trim()) {
+                    case MessagePayload.EXECUTE:
+                        this.log.warning(`Executing automation "${automation.name}": ${this.stringify(automation.action, true)}`);
+                        this.guard(`Executing automation [${automation.name}]`, automation.name, () => this.runActions(automation, automation.action));
+                        break;
                 }
+                return;
             }
         }
         const scenesMatch = message.topic.match(this.scenesTopicRegex);
