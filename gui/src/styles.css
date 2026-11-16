@@ -188,12 +188,20 @@ a {
   appearance: none;
   border: 0;
   background: transparent;
+  display: flex;
+  align-items: center;
+  height: var(--fd-ctl-h);
   text-align: left;
-  padding: var(--fd-2) var(--fd-3);
+  padding: 0 var(--fd-3);
   border-radius: var(--fd-r-control);
   color: var(--fd-text-2);
   cursor: pointer;
   transition: background var(--fd-fast), color var(--fd-fast);
+}
+
+.fd-nav:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
 }
 
 .fd-nav:hover {
@@ -222,10 +230,12 @@ a {
 }
 
 /* A panel that is not like the others: the pairing controls act on the radio network, not on
-   automations, so the border marks it apart. The token has no fallback on purpose — a literal here
-   would be a second colour source that silently drifts from the palette. */
+   automations, so the border marks it apart. The line token, not the solid status colour: at
+   panel width the full-strength warn reads as an error state, which pairing is not. The token has
+   no fallback on purpose — a literal here would be a second colour source that silently drifts
+   from the palette. */
 .fd-panel--warn {
-  border: var(--fd-bw) solid var(--fd-warn);
+  border: var(--fd-bw) solid var(--fd-warn-line);
 }
 
 .fd-card {
@@ -334,20 +344,34 @@ a {
   font-size: var(--fd-size-sm);
 }
 
+/* A text button for actions that sit inside a card: the in-card Remove must not read as another
+   card-sized control competing with the card's own content. 6.39:1 for --fd-text-2 on the
+   --fd-surface-2 card it sits on. */
+.fd-btn--quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--fd-text-2);
+}
+
+.fd-btn--quiet:hover {
+  background: var(--fd-row-hover);
+  color: var(--fd-text);
+}
+
 .fd-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
+/* A tag is a word in a sentence, not a control: a bordered box reads as an input or a button and
+   invites a click that does nothing. 7.05:1 for --fd-text-2 on --fd-surface-1. */
 .fd-tag {
   display: inline-flex;
   align-items: center;
   gap: var(--fd-1);
-  height: 22px;
-  padding: 0 var(--fd-2);
-  border-radius: var(--fd-r-tag);
-  border: var(--fd-bw) solid var(--fd-line);
-  background: var(--fd-surface-2);
+  border: 0;
+  background: none;
+  padding: 0;
   color: var(--fd-text-2);
   font-size: var(--fd-size-meta);
   white-space: nowrap;
@@ -414,6 +438,92 @@ a {
   min-width: 120px;
 }
 
+/* The native box is 13 px and its checked colour is the OS's, not the accent, so it reads as a
+   different product in a form that is otherwise all tokens. */
+.fd-check {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-seg);
+  background: var(--fd-surface-3);
+  cursor: pointer;
+  transition: background var(--fd-fast), border-color var(--fd-fast);
+}
+
+/* The data URI is a mask, not a colour: only its alpha is used, and the glyph is painted with the
+   on-accent token below. That keeps the tick on the palette without a second colour literal. */
+.fd-check::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background-color: var(--fd-text-on-accent);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  transform: scale(0);
+  transition: transform var(--fd-fast);
+}
+
+.fd-check:checked {
+  background: var(--fd-accent);
+  border-color: var(--fd-accent);
+}
+
+.fd-check:checked::after {
+  transform: scale(1);
+}
+
+.fd-check:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* One labelled row of a definition: label column fixed so three triggers line up, value at body
+   size so it reads as prose rather than as a form field. 7.05:1 for --fd-text-2 on --fd-surface-1. */
+.fd-row--entry {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: var(--fd-3);
+  align-items: baseline;
+  padding: var(--fd-2) 0;
+}
+
+.fd-entry-label {
+  font-size: var(--fd-size-meta);
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-2);
+}
+
+.fd-row--entry > :not(.fd-entry-label) {
+  font-size: var(--fd-size-body);
+  min-width: 0;
+}
+
+/* A block of a detail page. The rule, not a heading box, is what separates it. */
+.fd-section {
+  padding-top: var(--fd-4);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+/* The table loses two columns before it loses its readability: the sub-line carries what the
+   hidden column said, at the width where the column no longer fits. */
+.fd-row-sub {
+  display: none;
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-sm);
+}
+
 /* --- tables ------------------------------------------------------------------------------ */
 
 .fd-table {
@@ -421,12 +531,14 @@ a {
   border-collapse: collapse;
 }
 
+/* 10 px --fd-text-3 measured 3.81:1 on --fd-surface-3 and 4.41:1 on --fd-surface-2, both below
+   AA; the label treatment at 11 px --fd-text-2 measures 7.05:1 on --fd-surface-1. */
 .fd-table th {
   text-align: left;
-  font-size: var(--fd-size-micro);
+  font-size: var(--fd-size-meta);
   letter-spacing: var(--fd-track-micro);
   text-transform: uppercase;
-  color: var(--fd-text-3);
+  color: var(--fd-text-2);
   font-weight: 500;
   padding: var(--fd-2) var(--fd-3);
   border-bottom: var(--fd-bw) solid var(--fd-line);
@@ -487,12 +599,13 @@ a {
   overflow: auto;
 }
 
+/* One line of text. The dashed box drew a second empty state inside the panel that was already
+   empty, and 4.41:1 for --fd-text-3 on --fd-surface-2 is below AA. */
 .fd-empty {
-  padding: var(--fd-8);
+  padding: var(--fd-8) 0 0;
   text-align: center;
-  color: var(--fd-text-3);
-  border: var(--fd-bw) dashed var(--fd-line-strong);
-  border-radius: var(--fd-r-card);
+  color: var(--fd-text-2);
+  border: 0;
 }
 
 /* --- feed -------------------------------------------------------------------------------- */
@@ -544,6 +657,40 @@ a {
   gap: var(--fd-4);
 }
 
+/* The dialog body scrolls; the actions must not scroll with it. The negative margins and padding
+   pull the bar out to the dialog's own edges so no scrolling content shows beside or below it, and
+   the padding is repeated in the ≤720 px query where the dialog narrows. */
+.fd-dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--fd-5));
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--fd-3);
+  margin: 0 calc(-1 * var(--fd-5)) calc(-1 * var(--fd-5));
+  padding: var(--fd-3) var(--fd-5) var(--fd-5);
+  background: var(--fd-surface-1);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+/* A result that should not push the page down and should not follow the reader between views. */
+.fd-toast {
+  position: fixed;
+  right: var(--fd-6);
+  bottom: var(--fd-6);
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fd-3);
+  max-width: 420px;
+  padding: var(--fd-4);
+  background: var(--fd-surface-2);
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-card);
+  box-shadow: var(--fd-shadow-pop);
+}
+
 .fd-error {
   color: var(--fd-crit-ink);
   background: var(--fd-crit-soft);
@@ -559,6 +706,21 @@ a {
 }
 
 /* --- narrow screens ---------------------------------------------------------------------- */
+
+/* Between 720 and 900 px the table still fits, but two of its six columns do not earn their
+   width: the next fire time and the last error are both detail the row's sub-line can carry. */
+@media (max-width: 900px) {
+  .fd-table th:nth-child(4),
+  .fd-table td:nth-child(4),
+  .fd-table th:nth-child(6),
+  .fd-table td:nth-child(6) {
+    display: none;
+  }
+
+  .fd-row-sub {
+    display: block;
+  }
+}
 
 /* Below 720 px the sidebar costs more than it gives: it becomes a horizontal bar under the
    topbar, and the feed's fixed columns collapse to one. */
@@ -594,8 +756,79 @@ a {
     gap: var(--fd-1);
   }
 
+  .fd-feed-item > .fd-pill,
+  .fd-feed-item > .fd-tag {
+    justify-self: start;
+  }
+
+  /* A six-column table at 720 px wraps every cell onto three lines. Below this the row becomes a
+     card: the name is its title and the remaining cells are one value each, right-aligned. No
+     `data-label` attribute is required, so a component adopts the class without knowing the
+     columns. The header is hidden visually but stays in the accessibility tree. */
+  .fd-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .fd-table,
+  .fd-table tbody,
+  .fd-table tr,
+  .fd-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .fd-table tr {
+    margin-bottom: var(--fd-2);
+    padding: var(--fd-3);
+    border: var(--fd-bw) solid var(--fd-line);
+    border-radius: var(--fd-r-card);
+    background: var(--fd-surface-2);
+  }
+
+  .fd-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--fd-3);
+    padding: var(--fd-1) 0;
+    border-bottom: 0;
+    text-align: right;
+  }
+
+  .fd-table td:first-child {
+    display: block;
+    padding-bottom: var(--fd-2);
+    font-size: var(--fd-size-value);
+    text-align: left;
+  }
+
+  .fd-table th:nth-child(5),
+  .fd-table td:nth-child(5) {
+    display: none;
+  }
+
   .fd-dialog {
     padding: var(--fd-4);
+  }
+
+  .fd-dialog-actions {
+    bottom: calc(-1 * var(--fd-4));
+    margin: 0 calc(-1 * var(--fd-4)) calc(-1 * var(--fd-4));
+    padding: var(--fd-3) var(--fd-4) var(--fd-4);
+  }
+
+  .fd-toast {
+    left: var(--fd-4);
+    right: var(--fd-4);
+    bottom: var(--fd-4);
+    max-width: none;
   }
 
   .fd-field {
