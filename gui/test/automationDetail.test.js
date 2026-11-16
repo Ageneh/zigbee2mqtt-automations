@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { duplicateMessage } from '../src/saveFlow.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -23,6 +24,7 @@ before(async () => {
   });
   components = {
     AutomationDetail: (await server.ssrLoadModule('/src/components/AutomationDetail.vue')).default,
+    DefinitionEditor: (await server.ssrLoadModule('/src/components/DefinitionEditor.vue')).default,
   };
 });
 
@@ -54,5 +56,17 @@ describe('AutomationDetail', () => {
     assert.match(html, /New automation/);
     assert.match(html, /role="dialog"/);
     assert.doesNotMatch(html, /Press Test to evaluate/);
+  });
+
+  // WP-03: the duplicate refusal has to be readable where the person pressed save, which is the
+  // editor's own error slot — the page banner sits behind the scrim.
+  it('shows the duplicate refusal in the editor error slot', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: '',
+      definition: { trigger: [{}], action: [{}] },
+      error: duplicateMessage('Kitchen light'),
+    });
+    assert.match(html, /role="alert"/);
+    assert.match(html, /An automation called “Kitchen light” already exists\. Close this and open it to change it\./);
   });
 });

@@ -33,3 +33,17 @@ export function saveAllowed({ creating, seededHash, currentHash }) {
   if (creating) return true;
   return seededHash !== undefined && seededHash === currentHash;
 }
+
+/**
+ * Whether a create would land on a name that already exists. The engine replaces the automation
+ * under a name without a word, so the check happens here, against the list the console already
+ * holds, before anything is written.
+ *
+ * @param {{creating: boolean, target: string, names: Array<string|{name: string}>}} state
+ *   the editor's mode, the name it wants and the automations the console lists
+ * @returns {boolean} whether the name is taken
+ */
+export function createConflicts({ creating, target, names }) {
+  if (!creating) return false;
+  return names.some((entry) => (typeof entry === 'string' ? entry : entry?.name) === target);
+}

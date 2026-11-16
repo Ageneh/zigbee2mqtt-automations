@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { formatTime, kindLabel } from '../format.js';
-import { saveAllowed } from '../editorState.js';
+import { saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
@@ -131,39 +131,31 @@ async function confirmRemove() {
 
 /**
  * Save the definition the editor built. Every refusal lands in the editor's own error slot: the
- * page banner is behind the dialog scrim, where the person cannot read it.
+ * page banner is behind the dialog scrim, where the person cannot read it. The decision itself
+ * lives in saveFlow.js, which refuses a duplicate name before writing anything.
  *
  * @param {Record<string, unknown>} next the definition to save
  * @param {string} target the name to save it under
  * @param {string|undefined} seededHash the hash the editor's rows were built from
  */
-async function saveDefinition(next, target, seededHash) {
+async function save(next, target, seededHash) {
   editorError.value = undefined;
   savingEditor.value = true;
   try {
-    // Rows built from a version the page no longer holds are never sent: the extension would accept
-    // them under the newer hash and overwrite what is on disk. Re-read and let the person review.
-    if (!saveAllowed({ creating: creating.value, seededHash, currentHash: hash.value })) {
-      await load();
-      editorError.value = 'the definition changed on disk; review it and save again';
+    const result = await saveDefinition({
+      api,
+      creating: creating.value,
+      target,
+      next,
+      seededHash,
+      currentHash: hash.value,
+    });
+    if (!result.ok) {
+      // A stale version is re-read so the editor shows what is on disk; a duplicate leaves the
+      // dialog exactly as it is, with the name the person typed still in it.
+      if (result.conflict) await load();
+      editorError.value = result.error;
       return;
-    }
-    const validation = await api.validate(next, target);
-    if (!validation.valid) {
-      editorError.value = `validation failed: ${validation.errors.map((issue) => `${issue.path || 'definition'}: ${issue.message}`).join('; ')}`;
-      return;
-    }
-    try {
-      await api.save(target, next, creating.value ? undefined : hash.value);
-    } catch (failure) {
-      // The extension answers a stale hash with this message and no error code, so the message is
-      // what identifies it: re-read, keep the editor open, and let the person save again.
-      if (/changed since it was read/.test(failure.message ?? '')) {
-        await load();
-        editorError.value = 'the definition changed on disk; review it and save again';
-        return;
-      }
-      throw failure;
     }
     editing.value = false;
     if (creating.value) {
@@ -173,8 +165,6 @@ async function saveDefinition(next, target, seededHash) {
     }
     await load();
     emit('changed');
-  } catch (failure) {
-    editorError.value = failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
   } finally {
     savingEditor.value = false;
   }
@@ -361,7 +351,7 @@ onMounted(load);
       :error="editorError"
       :saving="savingEditor"
       @cancel="closeEditor"
-      @save="saveDefinition"
+      @save="save"
     />
   </section>
 </template>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { saveAllowed, seedEditor } from '../src/editorState.js';
+import { createConflicts, saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The editor's rows belong to one version of the definition. Two defects live here: rows seeded
 // once and never re-derived (so a re-read never reaches the person), and rows sent under a hash
@@ -61,5 +61,29 @@ describe('saveAllowed', () => {
 
   it('refuses a save for an existing automation whose version was never read', () => {
     assert.equal(saveAllowed({ creating: false, seededHash: undefined, currentHash: 'h2' }), false);
+  });
+});
+
+describe('createConflicts', () => {
+  // WP-03: a create under a name that is already taken replaces that automation. The check runs
+  // against the list the console already holds, before anything is written.
+  it('reports a create whose name is taken', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen light', names: ['Kitchen light'] }), true);
+  });
+
+  it('accepts the list entries the console keeps, which are objects', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen light', names: [{ name: 'Kitchen light' }] }), true);
+  });
+
+  it('allows a create under a name nothing uses', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Hallway', names: ['Kitchen light'] }), false);
+  });
+
+  it('never reports a conflict for an edit, which is meant to replace its own name', () => {
+    assert.equal(createConflicts({ creating: false, target: 'Kitchen light', names: ['Kitchen light'] }), false);
+  });
+
+  it('allows a create when the console holds no list at all', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Hallway', names: [] }), false);
   });
 });
