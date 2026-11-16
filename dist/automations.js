@@ -241,52 +241,75 @@ class AutomationsExtension {
         return this.loadAutomations();
     }
     /**
-     * Read and validate scenes.yaml. Scenes are validated by logging, exactly as before, because a
-     * bad scene must never stop the extension from loading (T-41).
+     * Read scenes.yaml into a local, without touching the registered scenes.
+     * An unreadable file keeps the scenes already in memory: a bad scene must never stop the
+     * extension from loading (T-41), and a reload must not lose what is still running (FIX-02).
+     *
+     * @returns {ConfigScenes} the scenes on disk, or the current ones when the file cannot be read
      */
-    loadScenes() {
-        let configScenes = {};
+    readScenes() {
         try {
-            configScenes = readIfExists(joinPath('scenes.yaml')) || {};
-            this.scenes = configScenes;
-            Object.entries(this.scenes).forEach(([key, configScene]) => {
-                const actions = toArray(configScene);
-                this.logger.info(`[Scenes] Registering scene [${key}]`);
-                for (const action of actions) {
-                    if (action.entity) {
-                        if (!this.zigbee.resolveEntity(action.entity)) {
-                            this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# not found`);
-                        }
-                        if (!action.payload) {
-                            this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# payload not found`);
-                        }
-                    }
-                    else if (action.scene) {
-                        this.logger.info(`[Scenes] - scene #${action.scene}#`);
-                    }
-                }
-            });
+            return (readIfExists(joinPath('scenes.yaml')) || {});
         }
         catch (_error) {
             this.logger.info(`[z2auto] Error loading file scenes.yaml: see stderr for explanation`);
+            return this.scenes;
         }
     }
     /**
-     * Read automations.yaml, keep the definitions as they are on disk and register each entry.
-     * A single bad automation is logged and skipped (T-41).
+     * Log the validation verdict of every scene. Scenes are validated by logging, exactly as before,
+     * because a bad scene must never stop the extension from loading (T-41).
      *
-     * @returns {boolean} true when automations.yaml was read
+     * @param configScenes the scenes to check
      */
-    loadAutomations() {
-        let configAutomations = {};
+    validateScenes(configScenes) {
+        Object.entries(configScenes).forEach(([key, configScene]) => {
+            const actions = toArray(configScene);
+            this.logger.info(`[Scenes] Registering scene [${key}]`);
+            for (const action of actions) {
+                if (action.entity) {
+                    if (!this.zigbee.resolveEntity(action.entity)) {
+                        this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# not found`);
+                    }
+                    if (!action.payload) {
+                        this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# payload not found`);
+                    }
+                }
+                else if (action.scene) {
+                    this.logger.info(`[Scenes] - scene #${action.scene}#`);
+                }
+            }
+        });
+    }
+    /**
+     * Read and install scenes.yaml.
+     */
+    loadScenes() {
+        this.scenes = this.readScenes();
+        this.validateScenes(this.scenes);
+    }
+    /**
+     * Read automations.yaml into a local, without touching the registered automations.
+     *
+     * @returns {ConfigAutomations | undefined} the definitions on disk, or undefined when the file cannot be read
+     */
+    readAutomations() {
         try {
-            configAutomations = (readIfExists(joinPath('automations.yaml')) || {});
+            return (readIfExists(joinPath('automations.yaml')) || {});
         }
         catch (error) {
             this.logger.error(`[z2auto] Error loading file automations.yaml: see stderr for explanation`);
             console.log(error);
-            return false;
+            return undefined;
         }
+    }
+    /**
+     * Keep the definitions and register each entry. A single bad automation is logged and skipped
+     * (T-41).
+     *
+     * @param configAutomations the definitions to install
+     */
+    installAutomations(configAutomations) {
         this.definitions = configAutomations;
         Object.entries(configAutomations).forEach(([key, configAutomation]) => {
             try {
@@ -297,6 +320,17 @@ class AutomationsExtension {
                 this.logger.error(`[z2auto] Config validation error for [${key}]: ${error instanceof Error ? error.message : String(error)}; automation skipped`);
             }
         });
+    }
+    /**
+     * Read and install automations.yaml.
+     *
+     * @returns {boolean} true when automations.yaml was read
+     */
+    loadAutomations() {
+        const configAutomations = this.readAutomations();
+        if (configAutomations === undefined)
+            return false;
+        this.installAutomations(configAutomations);
         return true;
     }
     /**
@@ -1095,12 +1129,32 @@ class AutomationsExtension {
         return { ran: executed.length > 0, actions: executed };
     }
     opReload() {
-        this.clearRegistrations();
-        this.definitions = {};
-        this.scenes = {};
-        this.loadScenes();
-        if (!this.loadAutomations())
+        // Read both files before dropping anything: a half-written automations.yaml used to stop the
+        // whole engine while the retained state still called every automation active (FIX-02).
+        let nextScenes;
+        let nextAutomations;
+        try {
+            nextScenes = this.readScenes();
+            nextAutomations = this.readAutomations();
+        }
+        catch (error) {
+            // Only reachable if a reader throws something other than a parse error: keep what runs.
+            this.armTimeTriggers();
+            throw error;
+        }
+        finally {
+            // The clock keeps running whichever way the read went.
+            this.startMidnightTimeout();
+        }
+        if (nextAutomations === undefined) {
+            this.armTimeTriggers();
             throw new RequestError('automations.yaml could not be read', 'load_failed');
+        }
+        this.clearRegistrations();
+        this.scenes = nextScenes;
+        this.validateScenes(nextScenes);
+        this.definitions = {};
+        this.installAutomations(nextAutomations);
         const errors = [];
         for (const name of this.failedRegistrations) {
             for (const issue of this.validateAutomation(this.definitions[name])) {
@@ -1323,6 +1377,9 @@ class AutomationsExtension {
      * The timeout callback then will start the time triggers for tomorrow and start again a timeout for the next day.
      */
     startMidnightTimeout() {
+        // One clock only: reload re-arms it, and a second timer would double every daily reload.
+        if (this.midnightTimeout)
+            clearTimeout(this.midnightTimeout);
         const now = new Date();
         const timeEvent = new Date();
         timeEvent.setHours(23);

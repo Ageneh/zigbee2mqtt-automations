@@ -9,7 +9,7 @@
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 
-const { FakeClock, createConfigDir, createExtension, createHost, latestState, removeConfigDir, request, writeConfig } = require('./helpers/harness');
+const { FakeClock, corruptConfig, createConfigDir, createExtension, createHost, latestState, removeConfigDir, request, writeConfig } = require('./helpers/harness');
 
 const ENTITIES = [
   { ID: '0x001', name: 'lamp' },
@@ -100,6 +100,46 @@ describe('FIX-01 a time automation saved or enabled through the console is armed
       assert.equal(fixture.extension.timeTriggerTimeouts.size, 1);
       fixture.clock.tick(8 * HOUR);
       assert.equal(sends(fixture).length, 1);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+describe('FIX-02 a failed reload keeps the engine running and the state honest', () => {
+  const EVENT_AUTOMATION = { trigger: { entity: 'lamp', state: 'ON' }, action: LAMP_ON };
+
+  it('keeps the registrations and the retained state when automations.yaml cannot be read', async () => {
+    const fixture = setup({ automations: { evening: EVENT_AUTOMATION } });
+    try {
+      await fixture.extension.start();
+      const before = latestState(fixture.host);
+      assert.equal(before.automations[0].active, true);
+      corruptConfig('automations.yaml');
+      const response = request(fixture.host, 'reload');
+      assert.equal(response.status, 'error', JSON.stringify(response));
+      assert.match(response.error, /automations\.yaml/);
+      assert.deepEqual(latestState(fixture.host), before, 'the retained state still lists the running automation');
+      assert.ok(fixture.extension.midnightTimeout, 'the midnight clock keeps running');
+      fixture.host.emitStateChange('0x001', { state: 'ON' }, { state: 'OFF' }, { state: 'ON' });
+      assert.equal(sends(fixture).length, 1, 'the previous automation still fires');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('reports the new counts after a successful reload', async () => {
+    const fixture = setup({ automations: { evening: EVENT_AUTOMATION } });
+    try {
+      await fixture.extension.start();
+      writeConfig('automations.yaml', {
+        evening: EVENT_AUTOMATION,
+        night: { trigger: { entity: 'desk', state: 'ON' }, action: LAMP_ON },
+      });
+      const response = request(fixture.host, 'reload');
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.automations, 2);
+      assert.equal(response.data.scenes, 0);
     } finally {
       teardown(fixture);
     }
