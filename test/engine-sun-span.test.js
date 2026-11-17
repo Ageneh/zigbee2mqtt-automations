@@ -337,8 +337,11 @@ describe('a definition that loaded before the span rule tightened still loads', 
   });
 });
 
-describe('weekday with a span that crosses midnight names the day the span started', () => {
+describe('weekday with a span that crosses midnight applies to the clock time as written', () => {
   const NIGHT = { weekday: ['mon'], between: '20:00:00-06:00:00' };
+  const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  // 2026-06-14 is a Sunday; the week below runs Sunday 00:00 to Saturday 23:59.
+  const WEEK_START = Date.UTC(2026, 5, 14);
 
   /**
    * @param {object} fixture fixture returned by setup
@@ -351,29 +354,49 @@ describe('weekday with a span that crosses midnight names the day the span start
     return fixture.extension.evaluateTimeCondition(condition).result;
   }
 
-  it('Monday night runs Monday 20:00 to Tuesday 06:00; 01:00 on a Monday is Sunday night', async () => {
-    // 2026-06-15 is a Monday.
-    const fixture = setup({ zone: 'Europe/Berlin', start: '2026-06-15T12:00:00' });
+  /**
+   * @param {number} dayIndex 0 for the Sunday that opens the week
+   * @param {number} minute minute of that day
+   * @returns {string} local ISO instant
+   */
+  function localIso(dayIndex, minute) {
+    const date = new Date(WEEK_START + dayIndex * 86400000);
+    const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+    const mm = String(minute % 60).padStart(2, '0');
+    return `${date.toISOString().slice(0, 10)}T${hh}:${mm}:00`;
+  }
+
+  it('truth table: one week, every minute, weekday mon + 20:00:00-06:00:00 is the clock time as written', async () => {
+    const fixture = setup({ zone: 'Europe/Berlin', start: '2026-06-14T12:00:00' });
     try {
       await fixture.extension.start();
-      assert.equal(at(fixture, '2026-06-15T01:00:00', NIGHT), false, 'Monday 01:00 belongs to Sunday night');
-      assert.equal(at(fixture, '2026-06-15T21:00:00', NIGHT), true, 'Monday 21:00 starts Monday night');
-      assert.equal(at(fixture, '2026-06-16T01:00:00', NIGHT), true, 'Tuesday 01:00 is still Monday night');
-      assert.equal(at(fixture, '2026-06-16T06:00:00', NIGHT), true, 'the span end is inclusive');
-      assert.equal(at(fixture, '2026-06-16T21:00:00', NIGHT), false, 'Tuesday 21:00 starts Tuesday night');
-      assert.equal(at(fixture, '2026-06-15T12:00:00', NIGHT), false, 'Monday noon is outside the span');
+      let trueMinutes = 0;
+      const windows = [];
+      for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+        for (let minute = 0; minute < 1440; minute += 1) {
+          const expected = DAY_NAMES[dayIndex] === 'mon' && (minute <= 6 * 60 || minute >= 20 * 60);
+          const actual = at(fixture, localIso(dayIndex, minute), NIGHT);
+          if (actual) trueMinutes += 1;
+          if (actual !== expected) windows.push(`${DAY_NAMES[dayIndex]} ${localIso(dayIndex, minute).slice(11, 16)} expected ${expected} got ${actual}`);
+        }
+      }
+      assert.deepEqual(windows.slice(0, 5), [], `${windows.length} minutes differ from the pre-167e3c3 meaning`);
+      // Monday 00:00-06:00 inclusive is 361 minutes, Monday 20:00-23:59 is 240.
+      assert.equal(trueMinutes, 361 + 240, 'Monday only: 00:00-06:00 and 20:00-24:00');
     } finally {
       teardown(fixture);
     }
   });
 
-  it('Sunday night wraps the week: Monday 01:00 is true for sun, Sunday 01:00 is true for sat', async () => {
+  it('Monday 00:00-06:00 belongs to Monday, Saturday 00:00-06:00 does not, Tuesday small hours do not', async () => {
     const fixture = setup({ zone: 'Europe/Berlin', start: '2026-06-15T12:00:00' });
     try {
       await fixture.extension.start();
-      assert.equal(at(fixture, '2026-06-15T01:00:00', { weekday: ['sun'], between: '20:00:00-06:00:00' }), true, 'Monday 01:00 is Sunday night');
-      assert.equal(at(fixture, '2026-06-14T01:00:00', { weekday: ['sat'], between: '20:00:00-06:00:00' }), true, 'Sunday 01:00 is Saturday night');
-      assert.equal(at(fixture, '2026-06-14T01:00:00', { weekday: ['sun'], between: '20:00:00-06:00:00' }), false, 'Sunday 01:00 is not Sunday night');
+      assert.equal(at(fixture, '2026-06-15T01:00:00', NIGHT), true, 'Monday 01:00 runs');
+      assert.equal(at(fixture, '2026-06-15T21:00:00', NIGHT), true, 'Monday 21:00 runs');
+      assert.equal(at(fixture, '2026-06-16T01:00:00', NIGHT), false, 'Tuesday 01:00 does not run');
+      assert.equal(at(fixture, '2026-06-20T01:00:00', NIGHT), false, 'Saturday 01:00 does not run');
+      assert.equal(at(fixture, '2026-06-15T12:00:00', NIGHT), false, 'Monday noon is outside the span');
     } finally {
       teardown(fixture);
     }
@@ -383,8 +406,8 @@ describe('weekday with a span that crosses midnight names the day the span start
     const fixture = setup({ zone: 'Europe/Berlin', start: '2026-06-15T12:00:00' });
     try {
       await fixture.extension.start();
-      assert.equal(at(fixture, '2026-06-15T01:00:00', { weekday: ['mon'], between: '00:00:00-06:00:00' }), true, 'a same-day span is Monday 00:00 to 06:00');
-      assert.equal(at(fixture, '2026-06-15T01:00:00', { weekday: ['mon'] }), true, 'weekday alone is the calendar day');
+      assert.equal(at(fixture, '2026-06-15T01:00:00', { weekday: ['mon'], between: '00:00:00-06:00:00' }), true);
+      assert.equal(at(fixture, '2026-06-15T01:00:00', { weekday: ['mon'] }), true);
       assert.equal(at(fixture, '2026-06-16T01:00:00', { weekday: ['mon'] }), false);
     } finally {
       teardown(fixture);
@@ -395,10 +418,45 @@ describe('weekday with a span that crosses midnight names the day the span start
     const fixture = setup({ zone: 'Europe/Berlin', start: '2026-03-29T12:00:00' });
     try {
       await fixture.extension.start();
-      // 2026-03-29 is a Sunday; the night of Saturday 28 to Sunday 29 is the short one.
-      assert.equal(at(fixture, '2026-03-29T05:00:00', { weekday: ['sat'], between: '20:00:00-06:00:00' }), true, 'Sunday 05:00 is Saturday night');
-      assert.equal(at(fixture, '2026-03-29T05:00:00', { weekday: ['sun'], between: '20:00:00-06:00:00' }), false);
-      assert.equal(at(fixture, '2026-03-30T05:00:00', { weekday: ['sun'], between: '20:00:00-06:00:00' }), true, 'Monday 05:00 is Sunday night');
+      // 2026-03-29 is a Sunday.
+      assert.equal(at(fixture, '2026-03-29T05:00:00', { weekday: ['sun'], between: '20:00:00-06:00:00' }), true);
+      assert.equal(at(fixture, '2026-03-29T05:00:00', { weekday: ['sat'], between: '20:00:00-06:00:00' }), false);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('no warning at load: the meaning did not change, so there is nothing to say', async () => {
+    const fixture = setup({
+      zone: 'Europe/Berlin',
+      start: '2026-06-15T12:00:00',
+      automations: { weeknight: { trigger: EVENT_TRIGGER, condition: [NIGHT], action: LAMP_ON } },
+    });
+    try {
+      await fixture.extension.start();
+      const warned = fixture.host.logLines.filter((line) => line.level === 'warning' && line.message.includes('[weeknight]'));
+      assert.deepEqual(warned, [], 'a plain weekday + midnight-crossing span loads silently');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('a legacy three-part span with a weekday warns about the form, and "runs as before" is true', async () => {
+    const legacy = { weekday: ['mon'], between: '20:00:00-06:00:00-23:00:00' };
+    const fixture = setup({
+      zone: 'Europe/Berlin',
+      start: '2026-06-15T12:00:00',
+      automations: { old_night: { trigger: EVENT_TRIGGER, condition: [legacy], action: LAMP_ON } },
+    });
+    try {
+      await fixture.extension.start();
+      const warned = fixture.host.logLines.filter((line) => line.level === 'warning' && line.message.includes('[old_night]'));
+      assert.equal(warned.length, 1);
+      assert.match(warned[0].message, /It still runs as before/);
+      // "As before" is the pre-167e3c3 meaning: Monday clock time, third part ignored.
+      assert.equal(at(fixture, '2026-06-15T01:00:00', legacy), true, 'Monday 01:00 runs');
+      assert.equal(at(fixture, '2026-06-15T21:00:00', legacy), true, 'Monday 21:00 runs');
+      assert.equal(at(fixture, '2026-06-20T01:00:00', legacy), false, 'Saturday 01:00 does not run');
     } finally {
       teardown(fixture);
     }
