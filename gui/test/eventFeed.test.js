@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { createServer } from 'vite';
+import { createSSRApp, h } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { mergeHistory } from '../src/shellState.js';
+
+// The feed renders through Vite's own pipeline and Vue's server renderer, so these are the real
+// component and its real template. The select's own click behaviour is not exercised here; the
+// filter is passed as a prop so both empty states can be rendered.
+let server;
+let EventFeed;
+
+before(async () => {
+  globalThis.document = { baseURI: 'http://localhost/' };
+  server = await createServer({
+    root: new URL('..', import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+  });
+  EventFeed = (await server.ssrLoadModule('/src/components/EventFeed.vue')).default;
+});
+
+after(async () => {
+  await server?.close();
+});
+
+/**
+ * @param {Record<string, unknown>} props component props
+ * @returns {Promise<string>} the rendered markup
+ */
+function render(props) {
+  return renderToString(createSSRApp({ render: () => h(EventFeed, props) }));
+}
+
+const AT = '2026-11-16T10:15:00.000Z';
+
+const devices = [{ friendly_name: 'Kitchen Lamp', ieee_address: '0xabc' }];
+
+describe('EventFeed', () => {
+  it('describes each event type in words, with no JSON braces on screen', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [
+        {
+          type: 'triggered',
+          name: 'evening lights',
+          at: AT,
+          trigger: { kind: 'event', entity: 'kitchen lamp', action: 'toggle' },
+        },
+        {
+          type: 'ran',
+          name: 'evening lights',
+          at: AT,
+          actions: [{ entity: 'kitchen lamp', payload: { state: 'ON' } }],
+        },
+        {
+          type: 'conditions_failed',
+          name: 'evening lights',
+          at: AT,
+          conditions: [{ detail: '{"entity":"kitchen lamp","state":"OFF"}' }],
+        },
+        {
+          type: 'error',
+          name: 'evening lights',
+          at: AT,
+          error: 'entity #kitchen lamp# not found',
+        },
+      ],
+    });
+    assert.doesNotMatch(html, /\{"/, 'a machine record reached the screen');
+    assert.match(html, /kitchen lamp — action toggle/);
+    assert.match(html, /kitchen lamp — state ON/);
+    assert.match(html, /kitchen lamp — is “OFF”/);
+    assert.match(html, /entity “kitchen lamp” not found/);
+    assert.match(html, /conditions not met/);
+  });
+
+  it('resolves a device to its friendly name, and leaves one it does not know as written', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      devices,
+      events: [
+        { type: 'error', name: 'evening lights', at: AT, error: 'entity #0xabc# did not answer' },
+        { type: 'error', name: 'evening lights', at: AT, error: 'entity #0xdef# did not answer' },
+      ],
+    });
+    assert.match(html, /entity “Kitchen Lamp” did not answer/);
+    assert.match(html, /entity “0xdef” did not answer/);
+    assert.doesNotMatch(html, /“0xabc”/);
+  });
+
+  it('says nothing has happened yet when no filter is chosen', async () => {
+    const html = await render({ now: Date.parse(AT), events: [], automations: [{ name: 'evening lights' }] });
+    assert.match(html, /Nothing yet\. Triggers, runs, failed conditions and errors appear here as they happen\./);
+  });
+
+  it('says the chosen automation has no events when a filter is chosen', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [],
+      automations: [{ name: 'evening lights' }, { name: 'night light' }],
+      filter: 'night light',
+    });
+    assert.match(html, /No events for “night light” yet\./);
+    assert.doesNotMatch(html, /Nothing yet\./);
+  });
+
+  it('does not duplicate a live event that is already in the history it merged', () => {
+    const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
+    const merged = mergeHistory([event], [event]);
+    assert.equal(merged.length, 1);
+    const later = { type: 'ran', name: 'evening lights', at: '2026-11-16T10:16:00.000Z', actions: [] };
+    assert.equal(mergeHistory([event], [later, event]).length, 2);
+  });
+});
