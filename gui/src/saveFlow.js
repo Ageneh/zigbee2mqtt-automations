@@ -4,7 +4,11 @@ import { createConflicts, saveAllowed } from './editorState.js';
 // kept out of the component and written as one decision function: it either refuses before writing,
 // or it writes exactly once. Every branch returns the same four keys, so the caller maps one shape.
 
-const CONFLICT = 'the definition changed on disk; review it and save again';
+// Both recovery paths below are real, so the message may name both: `keep` adopts the disk hash and
+// the next save replaces that version, `load` reads it and reseeds the editor. A message that
+// promised either without the matching state change would send the person at a dead button.
+export const CONFLICT_MESSAGE =
+  'This automation changed on disk. Your changes are still here. Save again to replace the saved version, or load the saved version to discard yours.';
 
 /**
  * @param {string} name the name the create wanted
@@ -53,7 +57,7 @@ function failureText(failure) {
  *   is taken, and `error` the message to show
  */
 export async function saveDefinition({ api, creating, target, next, seededHash, currentHash, names }) {
-  if (!saveAllowed({ creating, seededHash, currentHash })) return refused({ conflict: true, error: CONFLICT });
+  if (!saveAllowed({ creating, seededHash, currentHash })) return refused({ conflict: true, error: CONFLICT_MESSAGE });
 
   if (creating) {
     let known = names;
@@ -86,10 +90,36 @@ export async function saveDefinition({ api, creating, target, next, seededHash, 
     if (/changed since it was read/.test(failure.message ?? '')) {
       return creating
         ? refused({ duplicate: true, error: duplicateMessage(target) })
-        : refused({ conflict: true, error: CONFLICT });
+        : refused({ conflict: true, error: CONFLICT_MESSAGE });
     }
     return refused({ error: failureText(failure) });
   }
 
   return { ok: true, conflict: false, duplicate: false, error: undefined };
+}
+
+/**
+ * Recover from a conflict along the choice the person made.
+ *
+ * Both choices re-read the automation, because the hash on disk is the one thing neither can do
+ * without: the page holds a stale hash, so a second save under it is refused by the extension
+ * whatever the person intended. They differ in what comes back.
+ *
+ * `keep` returns the hash alone. The editor's rows stay exactly as they are, adopt that hash, and
+ * the next save carries it, which replaces the version on disk. Returning the definition too would
+ * invite a caller to reseed from it and lose the edit it just promised to keep, so it is left out.
+ *
+ * `load` returns the definition as well, and the caller reseeds from it: the disk version is what
+ * the person asked to see, and their edit goes away on purpose.
+ *
+ * @param {'keep'|'load'} choice which of the two honest choices the person made
+ * @param {{api: object, target: string}} input the console's request layer and the automation name
+ * @returns {Promise<{hash: string, definition: Record<string, unknown>|undefined, reseed: boolean}>}
+ *   the hash now on disk, the definition only for `load`, and whether the caller must reseed
+ */
+export async function resolveConflict(choice, { api, target }) {
+  if (choice !== 'keep' && choice !== 'load') throw new Error(`unknown conflict choice: ${choice}`);
+  const body = await api.read(target);
+  if (choice === 'load') return { hash: body.hash, definition: body.definition, reseed: true };
+  return { hash: body.hash, definition: undefined, reseed: false };
 }

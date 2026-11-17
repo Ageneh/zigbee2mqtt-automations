@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
 import { formatTime, kindLabel } from '../format.js';
-import { saveDefinition } from '../saveFlow.js';
+import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
@@ -45,6 +45,12 @@ const confirming = ref(undefined);
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
+// Bumped only when the editor's rows must be re-derived from the definition the page holds. The
+// editor watches this instead of `hash`, so adopting a new hash after a conflict leaves the rows
+// the person typed exactly where they are.
+const reseedToken = ref(0);
+// Whether the editor's error slot is the conflict banner, i.e. whether it offers the reload.
+const editorConflict = ref(false);
 let confirmFocus;
 
 const triggers = computed(() => toList(definition.value?.trigger));
@@ -100,9 +106,9 @@ function actionLabel(index) {
 async function load() {
   if (creating.value) return;
   try {
-    const body = await api.read(props.name);
-    definition.value = body.definition;
-    hash.value = body.hash;
+    const disk = await resolveConflict('load', { api, target: props.name });
+    definition.value = disk.definition;
+    hash.value = disk.hash;
     history.value = await api.history(props.name, 40);
     // A result computed against the previous definition says nothing about this one.
     testResult.value = undefined;
@@ -187,6 +193,7 @@ async function confirmRemove() {
  */
 async function save(next, target, seededHash) {
   editorError.value = undefined;
+  editorConflict.value = false;
   savingEditor.value = true;
   try {
     const result = await saveDefinition({
@@ -198,9 +205,22 @@ async function save(next, target, seededHash) {
       currentHash: hash.value,
     });
     if (!result.ok) {
-      // A stale version is re-read so the editor shows what is on disk; a duplicate leaves the
-      // dialog exactly as it is, with the name the person typed still in it.
-      if (result.conflict) await load();
+      // A conflict keeps the rows the person typed and takes only the hash now on disk, so the
+      // next save really replaces that version. Re-reading the whole definition here would reseed
+      // the editor and throw the edit away — the defect this path exists to remove. A duplicate
+      // leaves the dialog exactly as it is, with the name the person typed still in it.
+      if (result.conflict) {
+        try {
+          const disk = await resolveConflict('keep', { api, target });
+          hash.value = disk.hash;
+          editorConflict.value = true;
+        } catch (failure) {
+          // The hash could not be adopted, so a second save would be refused again. Say why rather
+          // than leave the person pressing a button whose refusal they cannot act on.
+          editorError.value = failure.message;
+          return;
+        }
+      }
       editorError.value = result.error;
       return;
     }
@@ -217,9 +237,26 @@ async function save(next, target, seededHash) {
   }
 }
 
+/**
+ * The person chose the version on disk over their own: read it, adopt it, and reseed the editor
+ * from it. This is the only place the rows are re-derived while the editor is open, which is why
+ * it is the only place the reseed token is bumped.
+ */
+async function reloadSaved() {
+  editorError.value = undefined;
+  editorConflict.value = false;
+  await load();
+  if (error.value) {
+    editorError.value = error.value;
+    return;
+  }
+  reseedToken.value += 1;
+}
+
 function closeEditor() {
   editing.value = false;
   editorError.value = undefined;
+  editorConflict.value = false;
   if (creating.value) emit('back');
 }
 
@@ -245,9 +282,18 @@ watch(confirming, async (value) => {
   }
 });
 
+// A reload from disk while the editor is open replaces the version the rows were built from. The
+// rows stay (that is the point of the conflict path), but the person is told the disk moved, so
+// the next save is a choice they made rather than an overwrite they never saw.
 watch(
   () => props.reloadToken,
-  () => load(),
+  async () => {
+    const before = hash.value;
+    await load();
+    if (!editing.value || creating.value || hash.value === before) return;
+    editorConflict.value = true;
+    editorError.value = CONFLICT_MESSAGE;
+  },
 );
 
 onMounted(load);
@@ -421,8 +467,11 @@ onMounted(load);
       :discovery="discovery"
       :scene-names="sceneNames"
       :error="editorError"
+      :conflict="editorConflict"
+      :reseed-token="reseedToken"
       :saving="savingEditor"
       @cancel="closeEditor"
+      @reload="reloadSaved"
       @save="save"
     />
   </section>

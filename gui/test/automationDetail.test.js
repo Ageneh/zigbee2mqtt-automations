@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { duplicateMessage } from '../src/saveFlow.js';
+import { CONFLICT_MESSAGE, duplicateMessage } from '../src/saveFlow.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -112,5 +112,26 @@ describe('AutomationDetail', () => {
     });
     assert.match(html, /role="alert"/);
     assert.match(html, /An automation called “Kitchen light” already exists\. Close this and open it to change it\./);
+  });
+
+  // WP-08 / O2: the conflict banner names two actions, so the second one has to be on screen with
+  // it. Without the button the message would promise a choice the dialog does not offer.
+  it('offers the load action next to a conflict, and only then', async () => {
+    const conflicting = await render(components.DefinitionEditor, {
+      name: 'Kitchen light',
+      definition: { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] },
+      error: CONFLICT_MESSAGE,
+      conflict: true,
+    });
+    assert.match(conflicting, /role="alert"/);
+    assert.match(conflicting, /Save again to replace the saved version, or load the saved version to discard yours\./);
+    assert.match(conflicting, /Load the saved version<\/button>/);
+
+    const duplicate = await render(components.DefinitionEditor, {
+      name: 'Kitchen light',
+      definition: { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] },
+      error: duplicateMessage('Kitchen light'),
+    });
+    assert.doesNotMatch(duplicate, /Load the saved version/);
   });
 });

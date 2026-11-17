@@ -31,6 +31,13 @@ const props = defineProps({
   // a scene picked from them is refused on save.
   sceneNames: { type: Array, default: () => [] },
   error: { type: String, default: undefined },
+  // Whether that error is a conflict: the rows are stale against the version on disk, so the
+  // dialog also offers the reload that would replace them with it.
+  conflict: { type: Boolean, default: false },
+  // Bumped by the page when the rows must be re-derived from `definition` — a deliberate reload.
+  // A plain `hash` change is not that: after a conflict the page adopts the disk hash so the next
+  // save replaces it, and reseeding then would discard the edit the person chose to keep.
+  reseedToken: { type: Number, default: 0 },
   saving: { type: Boolean, default: false },
 });
 
@@ -41,7 +48,7 @@ const sceneOptions = computed(() =>
     : [{ label: 'Scenes (scenes.yaml)', items: props.sceneNames.map((name) => ({ value: name, label: name })) }],
 );
 
-const emit = defineEmits(['cancel', 'save']);
+const emit = defineEmits(['cancel', 'reload', 'save']);
 
 const seed = seedEditor(props.definition);
 const seededHash = ref(props.hash);
@@ -67,8 +74,8 @@ const errorText = computed(() => ERROR.value ?? props.error);
 
 /**
  * Re-derive every row from the definition the page now holds, and adopt the hash that came with it.
- * A hash change means the content on disk changed, so an in-progress edit is replaced on purpose:
- * the person is told to review the version that is actually there.
+ * Only a deliberate reload gets here: the person asked for the version on disk, so the rows they
+ * had are replaced on purpose.
  *
  * @param {Record<string, unknown>} definition the definition as just read
  * @param {string|undefined} hashValue its hash
@@ -82,8 +89,18 @@ function reseed(definition, hashValue) {
   seededHash.value = hashValue;
 }
 
+// A new hash means the content on disk moved. The rows stay as they are and adopt it: that is what
+// makes the next save replace the version on disk instead of being refused under a stale hash.
+// Re-deriving them here would throw away the edit this path exists to keep.
 watch(
   () => props.hash,
+  (value) => {
+    seededHash.value = value;
+  },
+);
+
+watch(
+  () => props.reseedToken,
   () => reseed(props.definition, props.hash),
 );
 
@@ -251,6 +268,10 @@ function save() {
         {{ creating ? 'New automation' : `Edit “${name}”` }}
       </h2>
       <div v-if="errorText" class="fd-error" role="alert">{{ errorText }}</div>
+      <div v-if="conflict" class="fd-row" data-testid="conflict-actions">
+        <span class="fd-spacer" />
+        <button class="fd-btn fd-btn--sm" @click="emit('reload')">Load the saved version</button>
+      </div>
 
       <label v-if="creating" class="fd-field">
         <span class="fd-label">Name</span>
