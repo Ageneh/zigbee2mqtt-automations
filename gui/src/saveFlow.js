@@ -1,4 +1,5 @@
 import { createConflicts, saveAllowed } from './editorState.js';
+import { humanise } from './format.js';
 
 // The save path is the only place a person can lose an automation they built months ago, so it is
 // kept out of the component and written as one decision function: it either refuses before writing,
@@ -32,6 +33,30 @@ function refused({ conflict = false, duplicate = false, error }) {
  */
 function failureText(failure) {
   return failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+}
+
+/**
+ * One validation issue as the sentence the editor's form uses.
+ *
+ * The extension writes `trigger[0]: trigger has none of action, attribute or state`; the dialog
+ * shows that row as "Trigger 1" and never shows `[0]`. `humanise` already knows that vocabulary
+ * and drops the engine's `config validation error:` prefix, so the path is humanised rather than
+ * echoed. The engine's message usually repeats the path's own word, which reads as a stutter once
+ * the path is humanised, so that repeat is dropped for a numbered row. A whole-collection issue
+ * (`trigger: no triggers defined`) keeps the colon, because there the path is the subject.
+ *
+ * @param {{path?: string, message: string}} issue one entry of the extension's error list
+ * @returns {string} one sentence, e.g. `Trigger 1 has none of action, attribute or state`
+ */
+function issueText(issue) {
+  const path = humanise(issue.path);
+  const message = humanise(issue.message);
+  if (!path) return message;
+  const label = `${path[0].toUpperCase()}${path.slice(1)}`;
+  if (!/ \d+$/.test(label)) return `${label}: ${message}`;
+  const word = label.split(' ')[0].toLowerCase();
+  const rest = message.toLowerCase().startsWith(`${word} `) ? message.slice(word.length + 1) : message;
+  return `${label} ${rest}`;
 }
 
 /**
@@ -78,7 +103,7 @@ export async function saveDefinition({ api, creating, target, next, seededHash, 
   const validation = await api.validate(next, target);
   if (!validation.valid) {
     return refused({
-      error: `validation failed: ${validation.errors.map((issue) => `${issue.path || 'definition'}: ${issue.message}`).join('; ')}`,
+      error: `Could not save: ${validation.errors.map(issueText).join('; ')}.`,
     });
   }
 

@@ -14,11 +14,11 @@ const DISK = { trigger: [{ entity: 'strip', for: 10 }], action: [{ entity: 'stri
 const TYPED = { trigger: [{ entity: 'lamp', for: 30 }], action: [{ entity: 'lamp', payload: 'toggle' }] };
 
 /**
- * @param {{names?: Array<{name: string}|string>, valid?: boolean, save?: Function, list?: Function, read?: Function}} [options]
+ * @param {{names?: Array<{name: string}|string>, valid?: boolean, errors?: Array<{path?: string, message: string}>, save?: Function, list?: Function, read?: Function}} [options]
  *   the fake's behaviour
  * @returns {{api: object, calls: string[][]}} the fake api and the calls it received
  */
-function fakeApi({ names = [], valid = true, save, list, read } = {}) {
+function fakeApi({ names = [], valid = true, errors, save, list, read } = {}) {
   const calls = [];
   const api = {
     read: async (target) => {
@@ -33,7 +33,11 @@ function fakeApi({ names = [], valid = true, save, list, read } = {}) {
     },
     validate: async (definition, target) => {
       calls.push(['validate', definition, target]);
-      return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ path: 'trigger', message: 'bad' }] };
+      if (valid) return { valid: true, errors: [] };
+      return {
+        valid: false,
+        errors: errors ?? [{ path: 'trigger[0]', message: 'trigger has none of action, attribute or state' }],
+      };
     },
     save: async (target, definition, expectedHash) => {
       calls.push(['save', target, definition, expectedHash]);
@@ -173,8 +177,55 @@ describe('saveDefinition', () => {
 
     assert.equal(result.ok, false);
     assert.equal(result.duplicate, false);
-    assert.match(result.error, /validation failed: trigger: bad/);
+    assert.equal(result.error, 'Could not save: Trigger 1 has none of action, attribute or state.');
     assert.deepEqual(saved(calls), []);
+  });
+
+  // The refusal is rendered in one `role="alert"` slot, so it is one string. It must name the row
+  // the way the form does ("Trigger 1"), not the engine's path syntax, which appears nowhere in
+  // the dialog.
+  it('names each row the way the form does, without the engine path syntax', async () => {
+    const { api } = fakeApi({
+      valid: false,
+      errors: [
+        { path: 'trigger[0]', message: 'trigger has none of action, attribute or state' },
+        { path: 'action[1]', message: 'action payload not defined' },
+      ],
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(
+      result.error,
+      'Could not save: Trigger 1 has none of action, attribute or state; Action 2 payload not defined.',
+    );
+    assert.match(result.error, /Trigger 1/);
+    assert.doesNotMatch(result.error, /\[0\]/);
+  });
+
+  it('keeps the quoted device name from an entity message', async () => {
+    const { api } = fakeApi({
+      valid: false,
+      errors: [{ path: 'action[0]', message: 'action entity #Kitchen Plug# not found' }],
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.error, 'Could not save: Action 1 entity “Kitchen Plug” not found.');
   });
 });
 
