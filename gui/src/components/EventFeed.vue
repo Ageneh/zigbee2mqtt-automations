@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import { clock, formatTime } from '../format.js';
 import { describeEvent, eventTypeLabel } from '../describe.js';
+import { anchorScrollTop, eventKey } from '../shellState.js';
 
 const props = defineProps({
   events: { type: Array, default: () => [] },
@@ -16,6 +17,7 @@ const props = defineProps({
 });
 
 const filter = ref(props.filter);
+const feedEl = ref(null);
 
 const visible = computed(() => (filter.value === '' ? props.events : props.events.filter((event) => event.name === filter.value)));
 
@@ -23,12 +25,43 @@ const rows = computed(() => {
   const tick = props.now;
   return visible.value.map((event) => ({
     event,
+    // The row's identity is its content, the same key `mergeHistory` dedupes on, so two errors that
+    // share a millisecond are two rows rather than one overwritten row.
+    key: eventKey(event),
     tick,
     time: clock(event.at),
     stamp: formatTime(event.at),
     label: eventTypeLabel(event.type),
     line: describeEvent(event, { devices: props.devices }),
   }));
+});
+
+// The newest row, as one sentence, for the feed's own narrow live region. The whole section used to
+// be the live region, which made every arrival re-announce the list; this announces only what is new.
+const announcement = computed(() => {
+  const newest = rows.value[0];
+  if (!newest) return '';
+  return `${newest.label}: ${newest.event.name} ${newest.line}`;
+});
+
+// A person reading an old error keeps their place. New rows are prepended, and a fixed scrollTop
+// would push the line they are reading further down by one row per arrival; growing the offset by
+// exactly the height that was added above holds the first visible row where it was.
+let scrollBefore = 0;
+let heightBefore = 0;
+
+onBeforeUpdate(() => {
+  const element = feedEl.value;
+  if (!element) return;
+  scrollBefore = element.scrollTop;
+  heightBefore = element.scrollHeight;
+});
+
+onUpdated(() => {
+  const element = feedEl.value;
+  if (!element) return;
+  const next = anchorScrollTop({ scrollTop: scrollBefore, addedAbove: element.scrollHeight - heightBefore });
+  if (next !== element.scrollTop) element.scrollTop = next;
 });
 
 /**
@@ -56,8 +89,16 @@ function pill(type) {
 
     <div v-if="rows.length === 0 && filter !== ''" class="fd-empty" data-testid="event-empty">No events for “{{ filter }}” yet.</div>
     <div v-else-if="rows.length === 0" class="fd-empty" data-testid="event-empty">Nothing yet. Triggers, runs, failed conditions and errors appear here as they happen.</div>
-    <div v-else class="fd-feed" data-testid="event-feed">
-      <div v-for="row in rows" :key="`${row.event.at}|${row.event.name}|${row.event.type}`" class="fd-feed-item">
+    <div v-else ref="feedEl" class="fd-feed" data-testid="event-feed">
+      <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
+           event and nothing it already read. -->
+      <span
+        role="status"
+        data-testid="event-announcement"
+        style="position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0"
+        >{{ announcement }}</span
+      >
+      <div v-for="row in rows" :key="row.key" class="fd-feed-item">
         <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
         <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
         <span class="fd-value"

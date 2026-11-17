@@ -75,7 +75,7 @@ describe('SceneList', () => {
 
   it('says the extension has not published anything yet (list-state waiting)', async () => {
     const html = await render(components.SceneList, { scenes: [], listState: 'waiting' });
-    assert.match(html, /has not published the automations yet/);
+    assert.match(html, /The automations extension has not published on zigbee2mqtt\/automations yet\./);
     assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
   });
 

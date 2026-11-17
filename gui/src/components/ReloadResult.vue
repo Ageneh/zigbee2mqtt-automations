@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, watch } from 'vue';
+import { humanise } from '../format.js';
 import { autoDismisses, reloadFailureText } from '../shellState.js';
 
 // A reload is a reply to a button, not a change to the page: it belongs in a corner that disappears,
@@ -15,9 +16,27 @@ const props = defineProps({
   // Bumped by the caller for every reload, so a second reload restarts the six seconds even when
   // its text is identical.
   token: { type: Number, default: 0 },
+  // The devices discovery knows, so a message naming `#lamp_hall#` can say the friendly name.
+  devices: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['dismiss']);
+
+/**
+ * One failed definition, in the console's vocabulary rather than the engine's.
+ *
+ * A person who hand-edits `automations.yaml` and presses Reload is the one reader of this toast, and
+ * `trigger[0]: trigger has none of …` is the engine's log line, not the console's. The same
+ * humaniser the save refusal and the list use rewrites both halves.
+ *
+ * @param {Record<string, any>} issue one validation issue from the reload reply
+ * @returns {string} display text
+ */
+function issueText(issue) {
+  const path = humanise(issue.path, { devices: props.devices });
+  const message = humanise(issue.message, { devices: props.devices });
+  return path ? `${path}: ${message}` : message;
+}
 
 const DISMISS_AFTER_MS = 6000;
 let timer;
@@ -49,8 +68,10 @@ onBeforeUnmount(clearTimer);
       <span class="fd-note">{{ note }}</span>
       <template v-if="errors.length">
         <span class="fd-label">{{ reloadFailureText(errors.length) }}</span>
-        <span v-for="issue in errors" :key="`${issue.path}:${issue.message}`" class="fd-mono fd-truncate" :title="issue.message">
-          {{ issue.path }}: {{ issue.message }}
+        <!-- The lines wrap inside the toast rather than clipping: a few short sentences are worth
+             more than a tooltip nobody can reach on a phone. -->
+        <span v-for="issue in errors" :key="`${issue.path}:${issue.message}`" class="fd-mono">
+          {{ issueText(issue) }}
         </span>
       </template>
     </div>

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  anchorScrollTop,
   autoDismisses,
+  eventKey,
+  FEED_LIMIT,
   listState,
   listStateText,
   mergeHistory,
   plural,
   reloadFailureText,
   reloadSummary,
+  viewChangeClears,
 } from '../src/shellState.js';
 
 describe('listState', () => {
@@ -63,15 +67,35 @@ describe('listState', () => {
 });
 
 describe('listStateText', () => {
-  it('names the extension and its topic while waiting, and no plumbing', () => {
+  it('names the extension and its own topic while waiting, and no plumbing', () => {
     const text = listStateText('waiting', { baseTopic: 'home/zigbee2mqtt' });
-    assert.match(text, /home\/zigbee2mqtt has not published the automations yet/);
+    assert.match(text, /The automations extension has not published on home\/zigbee2mqtt\/automations yet\./);
     assert.match(text, /Check that the extension is installed/);
     assert.doesNotMatch(text, /broker/i);
   });
 
   it('names the default topic when the console does not know it', () => {
-    assert.match(listStateText('waiting'), /zigbee2mqtt has not published the automations yet/);
+    assert.match(listStateText('waiting'), /The automations extension has not published on zigbee2mqtt\/automations yet\./);
+  });
+
+  it('says which half is missing: zigbee2mqtt answers, the extension does not', () => {
+    const text = listStateText('waiting', { baseTopic: 'zigbee2mqtt', reachable: true, deviceCount: 3 });
+    assert.match(text, /zigbee2mqtt is answering \(3 devices\)/);
+    assert.match(text, /so check that the extension is installed/);
+    // One component per sentence: the extension publishes, zigbee2mqtt answers.
+    assert.doesNotMatch(text, /zigbee2mqtt has not published/);
+    assert.match(listStateText('waiting', { reachable: true, deviceCount: 1 }), /answering \(1 device\)/);
+  });
+
+  it('does not claim zigbee2mqtt is answering when it is not', () => {
+    const text = listStateText('waiting', { baseTopic: 'zigbee2mqtt', reachable: false });
+    assert.match(text, /zigbee2mqtt is not answering either/);
+    assert.doesNotMatch(text, /is answering/);
+  });
+
+  it('keeps the topic the extension publishes on, not the z2m root', () => {
+    const text = listStateText('waiting', { baseTopic: 'home/zigbee2mqtt', reachable: true, deviceCount: 2 });
+    assert.match(text, /home\/zigbee2mqtt\/automations/);
   });
 
   it('marks a stale copy as last known', () => {
@@ -117,6 +141,27 @@ describe('autoDismisses', () => {
   });
 });
 
+describe('viewChangeClears (O7)', () => {
+  it('ends a request failure and a clean reload toast, and leaves the live-stream notice alone', () => {
+    assert.deepEqual(viewChangeClears({ reloadErrors: [] }), {
+      dismissReload: true,
+      clearRequestError: true,
+      clearLiveError: false,
+    });
+  });
+
+  it('keeps a reload result that dropped definitions', () => {
+    const clears = viewChangeClears({ reloadErrors: [{ path: 'a.yaml', message: 'bad' }] });
+    assert.equal(clears.dismissReload, false);
+    // The request banner still goes: it is about the request, not about the loss.
+    assert.equal(clears.clearRequestError, true);
+  });
+
+  it('survives an absent error list', () => {
+    assert.equal(viewChangeClears().dismissReload, true);
+  });
+});
+
 describe('mergeHistory', () => {
   const first = { at: '2026-01-01T10:00:00.000Z', name: 'a', type: 'ran' };
   const second = { at: '2026-01-01T10:05:00.000Z', name: 'a', type: 'triggered' };
@@ -150,5 +195,73 @@ describe('mergeHistory', () => {
 
   it('drops records that are not events', () => {
     assert.deepEqual(mergeHistory([null, first, undefined], [], 200), [first]);
+  });
+});
+
+describe('mergeHistory on event content (O4)', () => {
+  const burst = Array.from({ length: 5 }, (_, index) => ({
+    at: '2026-11-16T10:00:00.000Z',
+    name: 'evening lights',
+    type: 'error',
+    error: `device ${index} did not answer`,
+  }));
+
+  it('keeps five distinct errors that share one millisecond', () => {
+    // The old `at|name|type` key collapsed the whole burst to one row.
+    assert.equal(mergeHistory([], burst).length, 5);
+  });
+
+  it('still collapses a replayed history, because the key is content, not arrival', () => {
+    const replayed = mergeHistory(burst, burst);
+    assert.equal(replayed.length, 5);
+    // And again, a pass later: an arrival sequence would have doubled it here.
+    assert.equal(mergeHistory(replayed, burst).length, 5);
+  });
+
+  it('treats two records that differ only in field order as one event', () => {
+    const left = { at: '2026-11-16T10:00:00.000Z', name: 'a', type: 'ran', actions: [] };
+    const right = { actions: [], type: 'ran', name: 'a', at: '2026-11-16T10:00:00.000Z' };
+    assert.equal(mergeHistory([left], [right]).length, 1);
+  });
+
+  it('collapses two events identical in every field, which no client can tell apart', () => {
+    const event = { at: '2026-11-16T10:00:00.000Z', name: 'a', type: 'ran', actions: [] };
+    assert.equal(mergeHistory([event], [{ ...event }]).length, 1);
+  });
+});
+
+describe('eventKey', () => {
+  it('is stable across key order and unique across content', () => {
+    const one = { at: 'x', name: 'a', type: 'ran' };
+    const same = { type: 'ran', at: 'x', name: 'a' };
+    const other = { at: 'x', name: 'a', type: 'error' };
+    assert.equal(eventKey(one), eventKey(same));
+    assert.notEqual(eventKey(one), eventKey(other));
+  });
+});
+
+describe('anchorScrollTop (M4)', () => {
+  it('holds the row a scrolled-up reader is on when content grows above it', () => {
+    assert.equal(anchorScrollTop({ scrollTop: 120, addedAbove: 48 }), 168);
+  });
+
+  it('leaves a reader at the top at the top, where the newest event is', () => {
+    assert.equal(anchorScrollTop({ scrollTop: 0, addedAbove: 48 }), 0);
+  });
+
+  it('does not move backwards when the content shrank', () => {
+    assert.equal(anchorScrollTop({ scrollTop: 120, addedAbove: -40 }), 120);
+  });
+});
+
+describe('FEED_LIMIT', () => {
+  it('is the history the extension holds, and the cap the feed keeps', () => {
+    assert.equal(FEED_LIMIT, 200);
+    const many = Array.from({ length: 250 }, (_, index) => ({
+      at: `2026-11-16T10:00:${String(index % 60).padStart(2, '0')}.000Z`,
+      name: `n${index}`,
+      type: 'ran',
+    }));
+    assert.equal(mergeHistory(many, [], FEED_LIMIT).length, FEED_LIMIT);
   });
 });

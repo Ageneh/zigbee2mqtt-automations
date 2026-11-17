@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { FEED_LIMIT } from '../src/shellState.js';
 
 // The shell and its reload toast, rendered through Vite's own pipeline and Vue's server renderer:
 // the real templates, no jsdom, no second copy of the markup. What a server render cannot show is a
@@ -53,6 +55,21 @@ describe('App', () => {
     const html = await render(components.App, {});
     assert.doesNotMatch(html, /data-testid="reload-result"/);
   });
+
+  it('asks the extension for the whole history it keeps (W2-07)', async () => {
+    // `loadHistory` runs from `onMounted`, which a server render never reaches, so the request
+    // cannot be observed by rendering. The assertion is on the source: the shell must hand the
+    // feed's own limit to `api.history`, and must no longer carry a second, smaller constant.
+    const source = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8');
+    assert.match(source, /api\.history\(undefined, FEED_LIMIT\)/);
+    assert.doesNotMatch(source, /HISTORY_LIMIT\s*=\s*\d+/);
+    assert.equal(FEED_LIMIT, 200);
+  });
+
+  it('announces the broker state in a narrow live region of its own', async () => {
+    const html = await render(components.App, {});
+    assert.match(html, /data-testid="connection"[^>]*role="status"|role="status"[^>]*data-testid="connection"/);
+  });
 });
 
 describe('ReloadResult', () => {
@@ -62,6 +79,24 @@ describe('ReloadResult', () => {
     assert.match(html, /class="fd-toast"/);
     assert.match(html, /Reloaded 2 automations and 1 scene\./);
     assert.match(html, />Dismiss</);
+  });
+
+  it('speaks the console’s words, not the engine’s paths (M2)', async () => {
+    const errors = [
+      { path: 'trigger[0]', message: 'trigger has none of action, attribute or state' },
+      { path: 'action[1]', message: 'unknown entity #0xabc#' },
+    ];
+    const html = await render(components.ReloadResult, {
+      note: 'Reloaded 0 automations and 0 scenes.',
+      errors,
+      devices: [{ friendly_name: 'Kitchen Lamp', ieee_address: '0xabc' }],
+    });
+    assert.match(html, /Trigger 1: trigger has none of action, attribute or state/);
+    assert.match(html, /Action 2: unknown entity “Kitchen Lamp”/);
+    assert.doesNotMatch(html, /trigger\[0\]/);
+    assert.doesNotMatch(html, /#0xabc#/);
+    // The lines wrap inside the toast; the tooltip-only clipping is gone.
+    assert.doesNotMatch(html, /fd-truncate/);
   });
 
   it('keeps the definitions the reload dropped, in compact lines', async () => {
