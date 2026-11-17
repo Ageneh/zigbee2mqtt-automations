@@ -50,7 +50,6 @@ const reloadNote = ref(undefined);
 const reloadErrors = ref([]);
 const reloadToken = ref(0);
 const now = ref(Date.now());
-let source;
 let clockTimer;
 
 const automations = computed(() => state.value?.automations ?? []);
@@ -172,11 +171,10 @@ onMounted(() => {
     subscribe,
     mergeEvents: mergeHistory,
   });
-  source = shell.source;
 });
 
 onBeforeUnmount(() => {
-  source?.close();
+  // The shell owns the stream and any pending reconnect, so one call ends both.
   shell?.dispose();
   clearInterval(clockTimer);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshClockWhenVisible);

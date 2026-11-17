@@ -14,6 +14,23 @@ const DEFAULT_BASE_TOPIC = 'zigbee2mqtt';
 export const CONNECT_GRACE_MS = 10_000;
 
 /**
+ * How long the console waits before it re-opens a stream that stopped, and how long that wait may
+ * grow. `EventSource` retries on its own only while a failure looks transient: an add-on update
+ * that answers 502 through the ingress, or a response with the wrong content type, makes the
+ * browser close the stream for good, and then the tab sits on a dead connection with no way back.
+ * The console therefore re-opens the stream itself, doubling the wait from the first value to the
+ * cap so a console that stays down does not take a request every second.
+ */
+export const RECONNECT_BASE_MS = 1_000;
+export const RECONNECT_MAX_MS = 15_000;
+
+/**
+ * What the banner says while the console is between streams. The old wording told the reader to
+ * reload the page, which stopped being true the moment the console took the reconnect over.
+ */
+export const RECONNECTING_TEXT = 'Live updates stopped. The console is reconnecting.';
+
+/**
  * How many events the console keeps, and therefore how many it asks the extension for. The
  * extension holds up to 200 and serves any positive limit; asking for fewer than it keeps left a
  * whole error burst unreachable behind a fifty-row window.
@@ -36,6 +53,11 @@ export const FEED_LIMIT = 200;
  * `connected` is three-valued: `undefined` means the console has not heard from the broker yet and
  * nothing has failed, which is loading; only a `false` that something reported is offline.
  *
+ * A lost connection is only "offline" for a console that holds nothing. Once a state body has
+ * arrived, losing the link makes the console a holder of the last known truth, not a console that
+ * has never heard from the extension: that distinction is what kept a tab blank after a console
+ * restart, blaming Zigbee2MQTT for a state the console had held a second earlier.
+ *
  * @param {{connected?: boolean, loaded?: boolean, stateLoaded?: boolean, stateStale?: boolean, count?: number}} input
  *   `connected` is the broker connection, `loaded` whether the console holds a state body,
  *   `stateLoaded` whether the extension has ever published one, or undefined when the console has
@@ -46,7 +68,7 @@ export const FEED_LIMIT = 200;
 export function listState({ connected, loaded, stateLoaded, stateStale, count } = {}) {
   if (stateStale === true) return 'stale';
   if (connected === undefined) return 'loading';
-  if (connected !== true) return 'offline';
+  if (connected !== true) return loaded === true ? 'stale' : 'offline';
   if (loaded !== true) return stateLoaded === false ? 'waiting' : 'loading';
   if ((count ?? 0) > 0) return 'ready';
   return stateLoaded === false ? 'waiting' : 'empty';
@@ -125,9 +147,25 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {(history: Array<unknown>, live: Array<unknown>, limit: number) => Array<unknown>} shell.mergeEvents folds history into the feed
  * @param {number} [limit] how many events to keep
  * @param {number} [graceMs] how long silence counts as loading before it counts as offline
- * @returns {{source: {close: () => void}, ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>, dispose: () => void}} the stream, the first load, and the refresh entry points
+ * @param {number} [reconnectBaseMs] the first wait before a stopped stream is re-opened
+ * @param {number} [reconnectMaxMs] the longest that wait may grow to
+ * @returns {{ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>, dispose: () => void}} the first load, the refresh entry points, and the teardown
  */
-export function startShell({ state, discovery, events, connected, error, liveError, api, subscribe, mergeEvents, limit = FEED_LIMIT, graceMs = CONNECT_GRACE_MS }) {
+export function startShell({
+  state,
+  discovery,
+  events,
+  connected,
+  error,
+  liveError,
+  api,
+  subscribe,
+  mergeEvents,
+  limit = FEED_LIMIT,
+  graceMs = CONNECT_GRACE_MS,
+  reconnectBaseMs = RECONNECT_BASE_MS,
+  reconnectMaxMs = RECONNECT_MAX_MS,
+}) {
   // How many live frames of each kind have arrived. A body captured a count when it started; if the
   // count has moved by the time it lands, a live frame is newer and the body is stale.
   let stateFrames = 0;
@@ -179,8 +217,39 @@ export function startShell({ state, discovery, events, connected, error, liveErr
     }
   }
 
-  // Before any body is awaited: the connection frame must be able to arrive first.
-  const source = subscribe({
+  // The stream the console is listening on, and the machinery that puts a new one back. The console
+  // owns the reconnect rather than trusting `EventSource`'s own retry, which gives up for good on a
+  // failure that is not a plain network error — a 502 from the ingress while the add-on restarts is
+  // exactly that — and which, when it does retry, does so without telling the shell it succeeded.
+  let source;
+  let reconnectTimer;
+  let attempts = 0;
+  // Set when a stream stops and cleared when one comes back: a reconnect has to re-read the bodies,
+  // because the frames it missed are gone, and a first connection has nothing to re-read.
+  let streamLost = false;
+  let disposed = false;
+
+  function scheduleReconnect() {
+    if (disposed) return;
+    source?.close();
+    source = undefined;
+    // One pending attempt at a time. Two timers would open two streams, and the abandoned one
+    // reports its own failure later — after the page has already recovered.
+    clearTimeout(reconnectTimer);
+    const wait = Math.min(reconnectBaseMs * 2 ** attempts, reconnectMaxMs);
+    attempts += 1;
+    reconnectTimer = setTimeout(openStream, wait);
+    reconnectTimer.unref?.();
+  }
+
+  function openStream() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    if (disposed) return;
+    source = subscribe(handlers);
+  }
+
+  const handlers = {
     onState: (next) => {
       stateFrames += 1;
       state.value = next;
@@ -200,17 +269,48 @@ export function startShell({ state, discovery, events, connected, error, liveErr
         liveError.value = undefined;
       }
     },
-    onError: () => {
-      settleOffline();
-      // EventSource retries on its own; only surface a first failure.
-      if (!connected.value) liveError.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
+    onOpen: () => {
+      attempts = 0;
+      // An attempt that was already scheduled is moot now, and letting it fire would open a second
+      // stream beside this one.
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      // The stream is back, so the reconnect banner is no longer true.
+      liveError.value = undefined;
+      // A live frame that arrives after a reconnect carries only what changed since it was opened,
+      // and a console that restarted published its whole state to nobody. Re-read the bodies the
+      // stream cannot replay, or the page stays on the state it held before the restart.
+      if (streamLost) {
+        streamLost = false;
+        loadState();
+        loadDiscovery();
+        loadHistory();
+      }
     },
-  });
+    onError: () => {
+      if (disposed) return;
+      // Nothing is known to be down: the console holds a state body and is only missing the stream,
+      // so the list keeps its rows under the last-known sentence and this banner says what is
+      // happening. Only a console that never heard anything becomes "offline".
+      if (connected.value === undefined) settleOffline();
+      liveError.value = RECONNECTING_TEXT;
+      streamLost = true;
+      scheduleReconnect();
+    },
+  };
+
+  // Before any body is awaited: the connection frame must be able to arrive first.
+  openStream();
 
   const ready = Promise.all([loadState(), loadDiscovery(), loadHistory()]);
-  // Cancels the grace; the shell calls it when it unmounts.
-  const dispose = () => clearTimeout(graceTimer);
-  return { source, ready, loadState, loadDiscovery, dispose };
+  // Cancels the grace and any pending reconnect, and closes the stream the shell unmounts with.
+  const dispose = () => {
+    disposed = true;
+    clearTimeout(graceTimer);
+    clearTimeout(reconnectTimer);
+    source?.close();
+  };
+  return { ready, loadState, loadDiscovery, dispose };
 }
 
 /**

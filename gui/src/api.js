@@ -58,15 +58,18 @@ export const api = {
 /**
  * Follow the backend's event stream.
  *
- * @param {{onState?: (state: unknown) => void, onEvent?: (event: unknown) => void, onDiscovery?: (model: unknown) => void, onConnection?: (status: {connected: boolean}) => void, onError?: (error: Event) => void}} handlers callbacks
+ * @param {{onState?: (state: unknown) => void, onEvent?: (event: unknown) => void, onDiscovery?: (model: unknown) => void, onConnection?: (status: {connected: boolean}) => void, onError?: (error: Event) => void, onOpen?: () => void}} handlers callbacks
  * @returns {EventSource} the stream, so the caller can close it
  */
-export function subscribe({ onState, onEvent, onDiscovery, onConnection, onError }) {
+export function subscribe({ onState, onEvent, onDiscovery, onConnection, onError, onOpen }) {
   const source = new EventSource(new URL('api/events', base));
   if (onState) source.addEventListener('state', (message) => onState(JSON.parse(message.data)));
   if (onEvent) source.addEventListener('event', (message) => onEvent(JSON.parse(message.data)));
   if (onDiscovery) source.addEventListener('discovery', (message) => onDiscovery(JSON.parse(message.data)));
   if (onConnection) source.addEventListener('connection', (message) => onConnection(JSON.parse(message.data)));
   if (onError) source.addEventListener('error', onError);
+  // Fires on every successful open, including the ones this module's caller re-opened itself. It is
+  // how the shell learns that a stream it lost is back, rather than guessing from a first frame.
+  if (onOpen) source.addEventListener('open', onOpen);
   return source;
 }
