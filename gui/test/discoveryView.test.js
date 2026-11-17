@@ -62,6 +62,33 @@ describe('permitStatus', () => {
     assert.equal(permitStatus(undefined, NOW).known, false);
   });
 
+  // W10b: z2m does not always republish `permit_join:false` when the window ends — a restart
+  // replaying stale retained info, a dropped `bridge/info`, or a z2m that stops republishing while
+  // `bridge/state` still reads online. The countdown clamped at zero and kept claiming the window
+  // was open, which also kept Close enabled and Open disabled.
+  it('stops saying open once the end has passed, even without a republish (W10b)', () => {
+    const status = permitStatus({ permit_join: { active: true, end: NOW - 5_000, stale: false } }, NOW);
+    assert.equal(status.known, true);
+    assert.equal(status.active, false, 'the ticker and the Close button must stop');
+    assert.equal(status.label, 'expired');
+    assert.doesNotMatch(status.label, /left/);
+    assert.doesNotMatch(status.state, /Pairing window open/);
+    assert.match(status.state, /end has passed/);
+  });
+
+  it('treats the exact end instant as passed (W10b)', () => {
+    const status = permitStatus({ permit_join: { active: true, end: NOW, stale: false } }, NOW);
+    assert.equal(status.active, false);
+    assert.equal(status.label, 'expired');
+  });
+
+  it('still counts down and offers Close on a window whose end is ahead (positive control)', () => {
+    const status = permitStatus({ permit_join: { active: true, end: NOW + 5_000, stale: false } }, NOW);
+    assert.equal(status.active, true);
+    assert.equal(status.label, '0:05 left');
+    assert.equal(status.state, 'Pairing window open.');
+  });
+
   // FIX-28: the ticker runs while `active` is true and stops when it is not.
   it('reports active only when there is something to count down', () => {
     assert.equal(permitStatus({ permit_join: { active: true, end: NOW + 1000, stale: false } }, NOW).active, true);

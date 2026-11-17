@@ -23,6 +23,18 @@ export function permitStatus(discovery, now = Date.now()) {
   if (typeof permit.end !== 'number') {
     return { known: true, active: true, end: null, label: 'open', state: 'Pairing window open.' };
   }
+  if (permit.end <= now) {
+    // z2m has not republished `permit_join:false` yet, but the window it reported has ended, so it
+    // can no longer accept a device. Saying "open" here also kept Close enabled and Open disabled
+    // for a window that is behind the clock.
+    return {
+      known: true,
+      active: false,
+      end: permit.end,
+      label: 'expired',
+      state: "Pairing window's end has passed; Zigbee2MQTT has not confirmed it closed.",
+    };
+  }
   if (permit.requested === true) {
     // Asked for, not confirmed: the pill says so instead of counting down a window z2m never reported.
     return {

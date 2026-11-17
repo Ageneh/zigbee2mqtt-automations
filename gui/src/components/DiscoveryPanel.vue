@@ -228,7 +228,9 @@ function capabilityList(device) {
 
     <div class="fd-panel fd-stack">
       <h2 class="fd-subtitle">Groups <span class="fd-pill">{{ discovery?.groups?.length ?? 0 }}</span></h2>
-      <div v-if="!discovery?.groups?.length" class="fd-note">No groups reported.</div>
+      <div v-if="!discovery?.groups?.length" class="fd-note">
+        {{ reachable ? 'No groups reported.' : 'No groups read from Zigbee2MQTT yet.' }}
+      </div>
       <div v-for="group in discovery?.groups ?? []" :key="group.id" class="fd-card fd-stack">
         <div class="fd-row fd-row-wrap">
           <strong>{{ displayText(group.friendly_name) }}</strong>
@@ -245,7 +247,9 @@ function capabilityList(device) {
         Scenes in Zigbee2MQTT (not usable in automations)
         <span class="fd-pill">{{ scenes.length }}</span>
       </h2>
-      <div v-if="!scenes.length" class="fd-note">No scenes reported by Zigbee2MQTT.</div>
+      <div v-if="!scenes.length" class="fd-note">
+        {{ reachable ? 'No scenes reported by Zigbee2MQTT.' : 'No scenes read from Zigbee2MQTT yet.' }}
+      </div>
       <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
         <strong>{{ displayText(scene.name) }}</strong>
         <span class="fd-pill">{{ displayText(scene.source) }}</span>

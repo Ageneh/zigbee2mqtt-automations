@@ -96,6 +96,50 @@ describe('DiscoveryPanel', () => {
     assert.match(html, /No scenes reported by Zigbee2MQTT\./);
   });
 
+  // W10b: with z2m not answering the console holds no group or scene list, so "no groups reported"
+  // states a fact about z2m it cannot know. The Devices section two blocks above already says what
+  // it has and has not read; these two now do the same.
+  it('says nothing was read from z2m, not that there are none, while z2m is not answering (W10b)', async () => {
+    const html = text(await render(components.DiscoveryPanel, {
+      discovery: model({ reachable: false, stale: true, stale_reason: 'bridge-down' }),
+    }));
+    assert.match(html, /No groups read from Zigbee2MQTT yet\./);
+    assert.match(html, /No scenes read from Zigbee2MQTT yet\./);
+    assert.doesNotMatch(html, /No groups reported\./);
+    assert.doesNotMatch(html, /No scenes reported by Zigbee2MQTT\./);
+  });
+
+  it('still reports an empty live network as empty when z2m is answering (positive control)', async () => {
+    const html = text(await render(components.DiscoveryPanel, { discovery: model({ reachable: true }) }));
+    assert.match(html, /No groups reported\./);
+    assert.match(html, /No scenes reported by Zigbee2MQTT\./);
+    assert.doesNotMatch(html, /read from Zigbee2MQTT yet/);
+  });
+
+  // W10b: a window whose end is behind the clock is over. The pill stopped saying open, and the
+  // two buttons follow it: Close is no longer offered for a window that cannot be closed.
+  it('does not offer Close on a window whose end has passed (W10b)', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({ permit_join: { active: true, end: Date.now() - 5_000, stale: false } }),
+    });
+    const close = html.slice(html.indexOf('data-testid="pairing-close"'));
+    const open = html.slice(html.indexOf('data-testid="pairing-open"'));
+    assert.match(close.slice(0, close.indexOf('>')), /disabled/);
+    assert.doesNotMatch(open.slice(0, open.indexOf('>')), /disabled/);
+    assert.match(html, /expired/);
+  });
+
+  it('offers Close and disables Open while a live window is counting down (positive control)', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({ permit_join: { active: true, end: Date.now() + 240_000, stale: false } }),
+    });
+    const close = html.slice(html.indexOf('data-testid="pairing-close"'));
+    const open = html.slice(html.indexOf('data-testid="pairing-open"'));
+    assert.doesNotMatch(close.slice(0, close.indexOf('>')), /disabled/);
+    assert.match(open.slice(0, open.indexOf('>')), /disabled/);
+    assert.match(html, /\d{1,2}:\d{2} left/);
+  });
+
   // WP-11: `1 members` is what a template, not a person, writes.
   it('pluralises the group member count at 0, 1 and 2', async () => {
     const html = await render(components.DiscoveryPanel, {
