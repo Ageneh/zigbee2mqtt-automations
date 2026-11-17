@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { mergeHistory } from '../src/shellState.js';
+import { appendEvent, mergeHistory } from '../src/shellState.js';
 
 // The feed renders through Vite's own pipeline and Vue's server renderer, so these are the real
 // component and its real template. The select's own click behaviour is not exercised here; the
@@ -134,6 +134,32 @@ describe('EventFeed', () => {
           { type: 'error', name: 'evening lights', at: AT, error: 'device 2 did not answer' },
         ],
       ),
+    });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
+    assert.match(html, /device 1 did not answer/);
+    assert.match(html, /device 2 did not answer/);
+  });
+
+  // W10b: two genuine events identical in every field are two rows. They also need two list keys,
+  // or Vue would collapse them into one row even though the feed kept both.
+  it('renders two identical live events as two rows (W10b)', async () => {
+    const event = { type: 'error', name: 'evening lights', at: AT, error: 'device did not answer' };
+    const html = await render({
+      now: Date.parse(AT),
+      events: appendEvent(appendEvent([], event), { ...event }),
+    });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
+    // Two rows plus the one live-region sentence that announces the newest of them.
+    assert.equal(html.match(/device did not answer/g)?.length, 3);
+  });
+
+  it('renders two distinct events as two rows (positive control)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [
+        { type: 'error', name: 'evening lights', at: AT, error: 'device 1 did not answer' },
+        { type: 'error', name: 'evening lights', at: AT, error: 'device 2 did not answer' },
+      ],
     });
     assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
     assert.match(html, /device 1 did not answer/);

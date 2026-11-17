@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   anchorScrollTop,
+  appendEvent,
   autoDismisses,
   eventKey,
   FEED_LIMIT,
@@ -249,9 +250,56 @@ describe('mergeHistory on event content (O4)', () => {
     assert.equal(mergeHistory([left], [right]).length, 1);
   });
 
-  it('collapses two events identical in every field, which no client can tell apart', () => {
+  it('collapses the same event replayed from the history and held by the live feed', () => {
     const event = { at: '2026-11-16T10:00:00.000Z', name: 'a', type: 'ran', actions: [] };
     assert.equal(mergeHistory([event], [{ ...event }]).length, 1);
+  });
+});
+
+describe('mergeHistory never deduplicates live against live (W10b)', () => {
+  const event = { at: '2026-11-16T10:00:00.000Z', name: 'evening lights', type: 'error', error: 'device 0 did not answer' };
+
+  it('keeps two live arrivals that are identical in every field', () => {
+    // A retry storm, or the same error fired twice inside one millisecond. Content alone cannot
+    // tell these apart, so the feed must not decide they are one event.
+    const merged = mergeHistory([], [event, { ...event }]);
+    assert.equal(merged.length, 2);
+    assert.deepEqual(merged[0], event);
+    assert.deepEqual(merged[1], event);
+  });
+
+  it('keeps them one arrival at a time, the way the live stream delivers them', () => {
+    const first = appendEvent([], event);
+    const second = appendEvent(first, { ...event });
+    assert.equal(second.length, 2);
+    // And a history replay of the same list still adds nothing on top of them.
+    assert.equal(mergeHistory([event], second).length, 2);
+  });
+
+  it('still collapses a history that repeats its own record (positive control)', () => {
+    assert.equal(mergeHistory([event, { ...event }], []).length, 1);
+  });
+});
+
+describe('the feed lists the newer arrival first within one millisecond (W10b)', () => {
+  const at = '2026-11-16T10:00:05.000Z';
+  const older = { at, name: 'evening lights', type: 'error', error: 'arrival-A' };
+  const newer = { at, name: 'evening lights', type: 'error', error: 'arrival-B' };
+
+  it('puts a new arrival above one that shares its stamp', () => {
+    const feed = appendEvent(appendEvent([], older), newer);
+    assert.deepEqual(feed.map((event) => event.error), ['arrival-B', 'arrival-A']);
+  });
+
+  it('puts the live feed above a history replay of the same instant', () => {
+    const merged = mergeHistory([older], [newer]);
+    assert.deepEqual(merged.map((event) => event.error), ['arrival-B', 'arrival-A']);
+  });
+
+  it('still orders strictly newer events first across different stamps (positive control)', () => {
+    const late = { at: '2026-11-16T10:00:06.000Z', name: 'evening lights', type: 'error', error: 'later' };
+    const feed = appendEvent([newer, older], late);
+    assert.deepEqual(feed.map((event) => event.error), ['later', 'arrival-B', 'arrival-A']);
   });
 });
 

@@ -2,7 +2,7 @@
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import { clock, displayText, formatTime } from '../format.js';
 import { describeEvent, eventTypeLabel } from '../describe.js';
-import { anchorScrollTop, eventKey } from '../shellState.js';
+import { anchorScrollTop, eventRowKey } from '../shellState.js';
 
 const props = defineProps({
   events: { type: Array, default: () => [] },
@@ -25,9 +25,9 @@ const rows = computed(() => {
   const tick = props.now;
   return visible.value.map((event) => ({
     event,
-    // The row's identity is its content, the same key `mergeHistory` dedupes on, so two errors that
-    // share a millisecond are two rows rather than one overwritten row.
-    key: eventKey(event),
+    // The row's identity is the record itself, not its content: two errors that share a millisecond
+    // are two rows, and so are two that share every field, which the feed now keeps.
+    key: eventRowKey(event),
     tick,
     time: clock(event.at),
     stamp: formatTime(event.at),

@@ -266,7 +266,9 @@ export function startShell({
       discovery.value = next;
     },
     onEvent: (event) => {
-      events.value = mergeEvents(events.value, [event], limit);
+      // An arrival is never folded through the history merge: two live events identical in every
+      // field are two rows, and the newer of two arrivals in one millisecond goes above the older.
+      events.value = appendEvent(events.value, event, limit);
     },
     onConnection: (status) => {
       connected.value = status.connected;
@@ -390,22 +392,24 @@ export function reloadFailureText(count) {
  * The console's event list: what the extension kept from before this page loaded, plus what has
  * arrived since, newest first, without the overlap counted twice.
  *
- * Two events are the same event when their content is the same, not when they arrived in the same
- * pass. An arrival sequence would keep a re-read of the history and lose nothing else; keying on
- * `at|name|type` loses an error burst, where several failures share one millisecond and differ only
- * in their message. The content key keeps both guarantees: five distinct errors stay five, and a
- * replayed history still collapses to one copy of each.
+ * A replay of the history is folded into the feed that is already showing: an event the live feed
+ * already holds is dropped, so a reconnect never lists it twice. Two live arrivals are never
+ * deduplicated against each other, because two events identical in every field can be two things
+ * that really happened — a retry storm, or the same error fired twice inside one millisecond.
+ *
+ * The live feed is the newer one, so it goes first; a stable sort by `at` alone then keeps the
+ * newer arrival above the older one inside the same millisecond, where `at` cannot tell them apart.
  *
  * @param {Array<Record<string, unknown>>} history events read back from the service
- * @param {Array<Record<string, unknown>>} live events that arrived over the stream
+ * @param {Array<Record<string, unknown>>} live events that arrived over the stream, newest first
  * @param {number} [limit] how many to keep
  * @returns {Array<Record<string, unknown>>} merged, newest first
  */
 export function mergeHistory(history, live, limit = FEED_LIMIT) {
-  const seen = new Set();
-  const merged = [];
-  for (const event of [...(history ?? []), ...(live ?? [])]) {
-    if (!event || typeof event !== 'object') continue;
+  const merged = (live ?? []).filter(isEvent);
+  const seen = new Set(merged.map(eventKey));
+  for (const event of history ?? []) {
+    if (!isEvent(event)) continue;
     const key = eventKey(event);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -413,6 +417,30 @@ export function mergeHistory(history, live, limit = FEED_LIMIT) {
   }
   merged.sort((left, right) => stamp(right) - stamp(left));
   return merged.slice(0, Math.max(0, limit));
+}
+
+/**
+ * One live arrival into the feed. Nothing is deduplicated: two identical events are two rows, and
+ * the new arrival goes above an older one that shares its millisecond, because it is the newer of
+ * the two and the feed reads newest first.
+ *
+ * @param {Array<Record<string, unknown>>} events the feed as it stands, newest first
+ * @param {Record<string, unknown>} event the event that just arrived
+ * @param {number} [limit] how many to keep
+ * @returns {Array<Record<string, unknown>>} the feed with the arrival at its place
+ */
+export function appendEvent(events, event, limit = FEED_LIMIT) {
+  const merged = [event, ...(events ?? [])].filter(isEvent);
+  merged.sort((left, right) => stamp(right) - stamp(left));
+  return merged.slice(0, Math.max(0, limit));
+}
+
+/**
+ * @param {unknown} value one feed entry
+ * @returns {boolean} whether it is an event record the feed can render
+ */
+function isEvent(value) {
+  return Boolean(value) && typeof value === 'object';
 }
 
 /**
@@ -441,6 +469,28 @@ export function anchorScrollTop({ scrollTop, addedAbove }) {
  */
 export function eventKey(event) {
   return canonicalJson(event);
+}
+
+// One identity per event record, so two rows that are identical in every field are still two rows.
+const rowIds = new WeakMap();
+let nextRowId = 0;
+
+/**
+ * A `v-for` key for one feed row. The content key cannot serve here: the feed keeps two genuine
+ * events that are identical in every field, and a list keyed by content would give both rows the
+ * same key. This one is stable for the record and different for the copy.
+ *
+ * @param {Record<string, unknown>} event one event record
+ * @returns {string} a key unique to this record
+ */
+export function eventRowKey(event) {
+  if (!event || typeof event !== 'object') return `row-${eventKey(event)}`;
+  let id = rowIds.get(event);
+  if (id === undefined) {
+    id = (nextRowId += 1);
+    rowIds.set(event, id);
+  }
+  return `row-${id}`;
 }
 
 /**
