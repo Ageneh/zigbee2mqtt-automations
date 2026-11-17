@@ -10,11 +10,15 @@
  *
  * The reproduction, in the order the report performed it:
  *   1. Serve the console, open it, and wait for the automation rows.
- *   2. Kill the console process under the open page.
- *   3. Start it again on the same port.
+ *   2. Kill the console process under the open page, and leave a responder on its port that answers
+ *      502 — the ingress the add-on restarts behind. A plain refused connection is not the failure:
+ *      the browser's own `EventSource` retries that by itself. A 502 makes it give up for good, so
+ *      only the console's own reconnect can bring the stream back.
+ *   3. Stop the responder and start the console again on the same port.
  *   4. Assert, without touching the page, that a row the restarted console publishes — one the page
- *      never held before the restart — reaches it, and that the page never claims the extension has
- *      not been heard from. A row the page already held would prove nothing: it survives the outage.
+ *      never held before the restart — reaches it, that the console asked for the state body again
+ *      after the restart, and that the page never claims the extension has not been heard from. A
+ *      row the page already held would prove nothing: it survives the outage.
  *
  * Invocation (no new dependency; Playwright comes from the machine's npx cache)
  *
@@ -26,6 +30,7 @@
  */
 import { createRequire } from 'node:module';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -212,6 +217,33 @@ async function startConsole(brokerPort, port, configDir) {
 }
 
 /**
+ * Hold the console's port while it is down and answer like the ingress that fronts it during an
+ * add-on restart: every request gets a 502. A plain refused connection is retried by the browser's
+ * own `EventSource`; a 502 fails it for good, so recovering from it requires the console to open
+ * the stream itself.
+ *
+ * @param {number} port the port the console will take back
+ * @returns {Promise<{close: () => Promise<void>}>} the responder handle
+ */
+async function startFailureResponder(port) {
+  const server = createHttpServer((request, response) => {
+    response.writeHead(502, { 'content-type': 'text/plain' });
+    response.end('bad gateway');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
+  return {
+    close: async () => {
+      const closed = new Promise((resolve) => server.close(resolve));
+      server.closeAllConnections?.();
+      await closed;
+    },
+  };
+}
+
+/**
  * @param {number} ms how long to wait
  * @returns {Promise<void>} resolves after the wait
  */
@@ -245,6 +277,7 @@ async function main() {
   const configDir = await mkdtemp(path.join(os.tmpdir(), 'z2auto-restart-'));
   let broker;
   let consoleHandle;
+  let failureResponder;
   let browser;
 
   try {
@@ -261,6 +294,10 @@ async function main() {
       }
     });
     const page = await browser.newPage();
+    // Every request the page makes, so a state read after the restart can be told from the first
+    // load the page did before the outage.
+    const requests = [];
+    page.on('request', (request) => requests.push({ url: request.url(), at: Date.now() }));
     // The page's own event streams, recorded so a failure can name the source that reported it.
     await page.addInitScript(() => {
       const Native = window.EventSource;
@@ -282,13 +319,19 @@ async function main() {
     record('a fresh page shows the automation row', true, ROW);
 
     // 2. The console process goes away under the open page — an add-on update, a Supervisor restart.
+    // Its ingress keeps answering, and a 502 is what the page sees: the browser gives up on the
+    // stream for good rather than retrying it.
     await consoleHandle.close();
     consoleHandle = undefined;
-    await wait(3000);
+    failureResponder = await startFailureResponder(port);
+    await wait(6000);
     const lost = await pageHas(page, ROW);
     record('the page keeps the row it already had while the console is down', lost, lost ? '' : 'rows vanished early');
 
-    // 3. The console comes back on the same port.
+    // 3. The console comes back on the same port, so the responder has to let go of it first.
+    await failureResponder.close();
+    failureResponder = undefined;
+    const restartedAt = Date.now();
     consoleHandle = await startConsole(broker.port, port, configDir);
 
     // 4. Nothing touches the page. It has to find its own way back, and the only proof of that is a
@@ -308,6 +351,15 @@ async function main() {
       "the restarted console's re-read reaches the page with no reload",
       recovered,
       recovered ? ROW_AFTER : 'the new row never arrived',
+    );
+
+    // The row can arrive on a state frame alone; the re-read the intent requires is the state body
+    // being asked for again, which only the shell's `open` handler does.
+    const reread = requests.filter((entry) => entry.at > restartedAt && entry.url.endsWith('/api/state'));
+    record(
+      'the restarted console asks for the state body again',
+      reread.length > 0,
+      reread.length > 0 ? `${reread.length} request(s) after the restart` : 'no api/state request after the restart',
     );
 
     const blamed = await pageHas(page, NOT_HEARD);
@@ -338,6 +390,7 @@ async function main() {
   } finally {
     await browser?.close();
     await consoleHandle?.close();
+    await failureResponder?.close();
     await broker?.close();
     await rm(configDir, { recursive: true, force: true });
   }
