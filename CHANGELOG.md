@@ -19,6 +19,22 @@ component it belongs to.
   change. A running Node process cannot observe the host zone otherwise: a zone changed any other
   way (a copied zoneinfo file, another process's `TZ`) needs a restart of zigbee2mqtt.
 
+- [extension]: A sun trigger (`sunrise`, `sunset` and the others) is computed for the day it is armed
+  for. It used to ask for the sun at 00:00:01, which answers for the previous day wherever solar noon
+  falls after 12:00 local: every zone on summer time and the west of every zone all year. In March
+  the sunset trigger was 1.2 to 1.8 minutes off at A Coruña and Berlin, the sunrise 1.8 to 2.4
+  minutes; the gap grows with latitude. On a day the sun does not set or rise (midsummer or midwinter
+  inside the polar circle) nothing is armed, a warning says so, and the nightly reload tries again.
+- [extension]: A definition on disk that used `between: 00:00:00-00:00:00` or a three-part span such
+  as `08:00:00-20:00:00-23:00:00` is loaded again. Both forms are still refused when saved, but a
+  file written before the span rule tightened lost those automations at load. Load now reads them as
+  the old engine did (equal ends mean all day, a third part is ignored) and logs one warning per
+  automation. Write them as `start-end` to save them again.
+- [extension]: A `weekday` condition combined with a `between` span that crosses midnight names the day
+  the span starts. `weekday: [mon]` with `20:00:00-06:00:00` is true from Monday 20:00 to Tuesday
+  06:00, so Monday 01:00 is Sunday night and is false. Without a crossing span the weekday is the
+  calendar day, as before.
+
 ### Added
 
 - [extension]: The retained state carries `timezone`, the IANA zone the schedule is written in.

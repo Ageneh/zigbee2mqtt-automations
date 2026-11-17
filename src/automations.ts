@@ -89,7 +89,13 @@ const LATE_FIRE_MS = 10 * 60 * 1000;
 // the zone is read once, and V8 caches the offset. The watch reads the link on every tick.
 const LOCALTIME_PATH = '/etc/localtime';
 
-type TimeSpan = { start: number; end: number };
+// The key a sun automation sits under on a day its sun event does not happen: the sun never sets in
+// midsummer north of the polar circle and never rises in midwinter. Not a clock time, so nothing is
+// armed and no next fire is published, but the automation stays registered and the nightly reload
+// looks the sun up again.
+const NO_SUN_TODAY = 'no-sun-today';
+
+type TimeSpan = { start: number; end: number; legacy?: string };
 
 /**
  * Parse HH:MM:SS into seconds after midnight. A clock time is a position on the wall clock, not an
@@ -111,18 +117,26 @@ function parseClockSeconds(timeString: unknown): number | undefined {
  * Parse a `between` value. One parser serves validation and run time, so a definition that
  * validates means the same thing on every day it runs.
  *
+ * Two forms are refused when a definition is written but were accepted before the span rule was
+ * tightened, so a file already on disk may hold them: equal ends (`00:00:00-00:00:00`, which meant
+ * all day) and a third part (`08:00:00-20:00:00-23:00:00`, whose third part was ignored). `lenient`
+ * reads them the way the old engine did and names what it found in `legacy`; without it they are
+ * not a span. Saving stays strict, loading is lenient: a definition that loaded before must still
+ * load.
+ *
  * @param span text like 08:00:00-20:00:00
- * @returns {TimeSpan | undefined} the two ends in seconds of the day, or undefined when it is not a span;
- * equal ends are not a span (they used to read as always true)
+ * @param lenient accept the two legacy forms
+ * @returns {TimeSpan | undefined} the two ends in seconds of the day, or undefined when it is not a span
  */
-function parseTimeSpan(span: unknown): TimeSpan | undefined {
+function parseTimeSpan(span: unknown, lenient = false): TimeSpan | undefined {
   if (typeof span !== 'string') return undefined;
   const parts = span.split('-');
-  if (parts.length !== 2) return undefined;
+  if (parts.length < 2 || (parts.length > 2 && !lenient)) return undefined;
   const start = parseClockSeconds(parts[0]);
   const end = parseClockSeconds(parts[1]);
-  if (start === undefined || end === undefined || start === end) return undefined;
-  return { start, end };
+  if (start === undefined || end === undefined) return undefined;
+  if (start === end) return lenient ? { start, end, legacy: 'equal ends mean all day' } : undefined;
+  return parts.length > 2 ? { start, end, legacy: `the third part ${parts[2]} is ignored` } : { start, end };
 }
 
 /**
@@ -142,6 +156,7 @@ function localClockSeconds(date: Date): number {
  * @returns {boolean} true when inside
  */
 function spanContains(span: TimeSpan, seconds: number): boolean {
+  if (span.start === span.end) return true; // legacy all-day span, only produced by a lenient parse
   if (span.start < span.end) return seconds >= span.start && seconds <= span.end;
   return seconds >= span.start || seconds <= span.end;
 }
@@ -699,7 +714,7 @@ class AutomationsExtension {
       this.logger.info(`[z2auto] Automation [${key}] not registered since active is false`);
       return;
     }
-    const issues = this.validateAutomation(configAutomation);
+    const issues = this.validateAutomation(configAutomation, true);
     if (issues.length > 0) {
       this.failedRegistrations.add(key);
       // Log the first issue, as load always did: one error line per automation.
@@ -707,6 +722,7 @@ class AutomationsExtension {
       return;
     }
     this.failedRegistrations.delete(key);
+    this.warnAboutLegacySpans(key, configAutomation);
 
     const actions = toArray(configAutomation.action);
     const conditions = configAutomation.condition ? toArray(configAutomation.condition) : [];
@@ -718,24 +734,7 @@ class AutomationsExtension {
         this.logger.info(`[z2auto] Registering time automation [${key}] trigger: ${timeTrigger.time}`);
         const suncalcs = Object.values(ConfigSunCalc);
         if (suncalcs.includes(timeTrigger.time as ConfigSunCalc)) {
-          const suncalc = new SunCalc();
-          const times = suncalc.getTimes(new Date(), timeTrigger.latitude, timeTrigger.longitude, timeTrigger.elevation ? timeTrigger.elevation : 0) as object;
-          this.logger.debug(
-            `[z2auto] Sunrise at ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset at ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()} for latitude:${
-              timeTrigger.latitude
-            } longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0}`,
-          );
-          this.log.debug(
-            `[z2auto] For latitude:${timeTrigger.latitude} longitude:${timeTrigger.longitude} elevation:${timeTrigger.elevation ? timeTrigger.elevation : 0} suncalc are:\n`,
-            times,
-          );
-          const options = {
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          };
-          const time = times[trigger.time].toLocaleTimeString('en-GB', options);
+          const time = this.sunKeyFor(key, timeTrigger);
           this.log.debug(`[z2auto] Registering time automation [${key}] trigger: ${time}`);
           this.addTimeAutomation(time, {
             name: key,
@@ -787,6 +786,52 @@ class AutomationsExtension {
   }
 
   /**
+   * The clock key a sun trigger takes today. SunCalc answers for the solar day nearest the instant
+   * it is given. Asked at 00:00:01 it answers for yesterday wherever solar noon falls after 12:00
+   * local, which is every zone on summer time and the western part of every zone all year, so the
+   * question is asked at local noon of today: noon is at most half a day from today's solar noon
+   * and further from any other.
+   *
+   * @param name automation name, for the log
+   * @param trigger the sun trigger
+   * @returns {TimeId} `hh:mm:ss`, or NO_SUN_TODAY when the event does not happen today
+   */
+  private sunKeyFor(name: string, trigger: ConfigTimeTrigger): TimeId {
+    const today = new Date();
+    const noon = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12);
+    const elevation = trigger.elevation ? trigger.elevation : 0;
+    const times = new SunCalc().getTimes(noon, trigger.latitude, trigger.longitude, elevation) as object;
+    this.logger.debug(
+      `[z2auto] Sun at latitude:${trigger.latitude} longitude:${trigger.longitude} elevation:${elevation}: sunrise ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()}`,
+    );
+    const at = times[String(trigger.time)] as Date;
+    if (Number.isNaN(at.getTime())) {
+      this.logger.warning(`[z2auto] [${name}] ${trigger.time} does not occur today at latitude:${trigger.latitude} longitude:${trigger.longitude}, so it is not armed today`);
+      return NO_SUN_TODAY;
+    }
+    return at.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  /**
+   * Say once, at load, that a definition uses a `between` form that saving now refuses. The
+   * definition keeps working; the warning is how its owner learns the form will not save again.
+   *
+   * @param key automation name
+   * @param configAutomation the definition that just passed validation
+   */
+  private warnAboutLegacySpans(key: string, configAutomation: ConfigAutomations[string]): void {
+    for (const condition of configAutomation.condition ? toArray(configAutomation.condition) : []) {
+      const between = (condition as ConfigTimeCondition | undefined)?.between;
+      const legacy = between === undefined ? undefined : parseTimeSpan(between, true)?.legacy;
+      if (legacy !== undefined) {
+        this.logger.warning(
+          `[z2auto] [${key}] condition between ${between} is an old form that is no longer saved: ${legacy}. It still runs as before; write it as start-end to save it again`,
+        );
+      }
+    }
+  }
+
+  /**
    * The first id of a trigger's entity list that z2m cannot resolve.
    *
    * @param entity one entity id or a list of them
@@ -802,9 +847,10 @@ class AutomationsExtension {
    * load still logs only the first one. `path` names the part of the definition that is wrong.
    *
    * @param configAutomation the definition to check
+   * @param legacySpans accept the two `between` forms the old engine took (see parseTimeSpan); only load sets it
    * @returns {ValidationIssue[]} every problem found; an empty list means the definition is valid
    */
-  private validateAutomation(configAutomation: ConfigAutomations[string]): ValidationIssue[] {
+  private validateAutomation(configAutomation: ConfigAutomations[string], legacySpans = false): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
     const push = (path: string, message: string): void => {
       issues.push({ path, message });
@@ -931,7 +977,7 @@ class AutomationsExtension {
       if (timeCondition.before !== undefined && !this.matchTimeString(timeCondition.before)) {
         push(path, `condition before #${timeCondition.before}# is not a time`);
       }
-      if (timeCondition.between !== undefined && parseTimeSpan(timeCondition.between) === undefined) {
+      if (timeCondition.between !== undefined && parseTimeSpan(timeCondition.between, legacySpans) === undefined) {
         push(path, `condition between #${timeCondition.between}# is not a time span`);
       }
     }
@@ -1511,7 +1557,7 @@ class AutomationsExtension {
     this.installAutomations(nextAutomations);
     const errors: ValidationIssue[] = [];
     for (const name of this.failedRegistrations) {
-      for (const issue of this.validateAutomation(this.definitions[name])) {
+      for (const issue of this.validateAutomation(this.definitions[name], true)) {
         errors.push({ path: `${name}.${issue.path}`, message: issue.message });
       }
     }
@@ -1625,10 +1671,19 @@ class AutomationsExtension {
   private evaluateTimeCondition(condition: ConfigTimeCondition): { result: boolean; message: string } {
     const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
     const now = new Date();
-    if (condition.weekday && !condition.weekday.includes(days[now.getDay()])) {
-      return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${days[now.getDay()]}` };
-    }
     const nowSeconds = localClockSeconds(now);
+    if (condition.weekday) {
+      // A span that crosses midnight belongs to the day it starts on: "Monday 20:00-06:00" ends on
+      // Tuesday 06:00, so Tuesday 01:00 is Monday night and Monday 01:00 is Sunday night. Without a
+      // crossing span the weekday is the calendar day of the instant.
+      const span = condition.between ? parseTimeSpan(condition.between, true) : undefined;
+      const inSmallHours = span !== undefined && span.start > span.end && nowSeconds <= span.end;
+      const day = days[inSmallHours ? (now.getDay() + 6) % 7 : now.getDay()];
+      if (!condition.weekday.includes(day)) {
+        const why = inSmallHours ? `the span ${condition.between} that is running began yesterday, on ${day}` : `today is ${day}`;
+        return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since ${why}` };
+      }
+    }
     if (condition.before) {
       const time = parseClockSeconds(condition.before);
       if (time === undefined) {
@@ -1648,7 +1703,8 @@ class AutomationsExtension {
       }
     }
     if (condition.between) {
-      const span = parseTimeSpan(condition.between);
+      // Lenient: a definition that loaded with a legacy span runs it the way it always ran.
+      const span = parseTimeSpan(condition.between, true);
       if (span === undefined) {
         return { result: false, message: `config validation error: between #${condition.between}# is not a time span, condition is false` };
       }
@@ -1862,16 +1918,7 @@ class AutomationsExtension {
         if (suncalcs.includes(timeAutomation.trigger.time as ConfigSunCalc)) {
           // 0 is a real latitude and longitude, not a missing one (FIX-20).
           if (typeof timeAutomation.trigger.latitude !== 'number' || typeof timeAutomation.trigger.longitude !== 'number') return;
-          const suncalc = new SunCalc();
-          const times = suncalc.getTimes(new Date(), timeAutomation.trigger.latitude, timeAutomation.trigger.longitude, timeAutomation.trigger.elevation ?? 0);
-          // this.log.info(`Key:[${key}] For latitude:${timeAutomation.trigger.latitude} longitude:${timeAutomation.trigger.longitude} elevation:${timeAutomation.trigger.elevation ?? 0} suncalcs are:\n`, times);
-          const options = {
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          };
-          const time = times[timeAutomation.trigger.time].toLocaleTimeString('en-GB', options);
+          const time = this.sunKeyFor(timeAutomation.name, timeAutomation.trigger as ConfigTimeTrigger);
           // this.log.info(`Registering suncalc time automation at time [${time}] for:`, timeAutomation);
           this.logger.info(`[z2auto] Registering suncalc time automation at time [${time}] for: ${this.stringify(timeAutomation)}`);
           if (!newTimeAutomations[time]) newTimeAutomations[time] = [];
@@ -1923,6 +1970,10 @@ class AutomationsExtension {
 
     this.armedFires.delete(automation);
 
+    if (key === NO_SUN_TODAY) {
+      this.logger.debug(`[z2auto] [${automation.name}] has no sun time today, nothing armed`);
+      return;
+    }
     const timeEvent = this.matchTimeString(key);
     if (timeEvent !== undefined) {
       const delta = timeEvent.getTime() - now.getTime();

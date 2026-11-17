@@ -153,14 +153,16 @@ describe('between compares clock times, not Dates built on a day that may lack t
     }
   });
 
-  it('a zero-length span stays rejected, and a malformed one is rejected the same way everywhere', async () => {
+  it('a zero-length span stays refused at save, and a malformed one is false everywhere', async () => {
     const fixture = setup({ zone: 'Europe/Berlin', start: '2026-03-29T12:00:00' });
     try {
       await fixture.extension.start();
       assert.equal(validates(fixture, '02:00:00-02:00:00'), false);
       assert.equal(validates(fixture, '02:00:00'), false);
       assert.equal(validates(fixture, '25:00:00-03:00:00'), false);
-      for (const bad of ['02:00:00-02:00:00', '02:00:00', '25:00:00-03:00:00']) {
+      // Equal ends are the one form that is refused at save yet still runs: a definition that loaded
+      // before the rule tightened means "all day", see engine-sun-span.test.js. Malformed text never does.
+      for (const bad of ['02:00:00', '25:00:00-03:00:00']) {
         assert.equal(evaluateAt(fixture, '2026-03-29T12:00:00', { between: bad }), false, `${bad} is false at run time, never always-true`);
       }
     } finally {
