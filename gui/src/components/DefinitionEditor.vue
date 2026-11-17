@@ -12,6 +12,7 @@ import {
   definitionsEqual,
   fieldsForRow,
   sunCalcLabel,
+  topLevelUnknownKeys,
   unknownKeys,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
@@ -55,6 +56,13 @@ const seed = seedEditor(props.definition);
 const seededHash = ref(props.hash);
 const nameValue = ref(props.name);
 const creating = computed(() => props.name === '');
+// A name of only whitespace has nothing to show and nothing the extension will save: `save()` trims
+// the target to '' and `requireName` refuses it. The editor refuses first, with the one sentence
+// that can fix it, instead of opening a form whose Save cannot succeed.
+const unnameable = computed(() => !creating.value && String(props.name ?? '').trim() === '');
+// Keys the automation carries that the editor has no field for, so the person can see that a save
+// keeps them.
+const definitionKeys = computed(() => topLevelUnknownKeys(props.definition));
 const triggers = ref(seed.triggers);
 const conditions = ref(seed.conditions);
 const actions = ref(seed.actions);
@@ -180,7 +188,27 @@ function currentDefinition() {
     actions: actions.value,
     executeOnce: executeOnce.value,
     active: active.value,
+    // The automation as it arrived, so keys the editor has no field for survive the save and an
+    // untouched editor compares equal to the file it read.
+    source: props.definition,
   });
+}
+
+// Every clock field takes the `HH:MM` a person writes and writes the `HH:MM:SS` the engine requires,
+// so every clock field says so. A span field names both halves.
+const CLOCK_HINTS = {
+  time: '07:30 or 07:30:00',
+  after: '07:30 or 07:30:00',
+  before: '07:30 or 07:30:00',
+  between: '20:00-08:00 or 20:00:00-08:00:00',
+};
+
+/**
+ * @param {string} key a field key
+ * @returns {string|undefined} the format hint that field carries, if it is a clock field
+ */
+function clockHint(key) {
+  return CLOCK_HINTS[key];
 }
 
 const dirty = computed(() => {
@@ -313,6 +341,14 @@ function save() {
         <button class="fd-btn fd-btn--sm" @click="emit('reload')">Load the saved version</button>
       </div>
 
+      <!-- A name of only whitespace cannot be saved from here, so the form is not offered. The
+           sentence names the only place the name can be fixed. -->
+      <div v-if="unnameable" class="fd-error" data-testid="unnameable" role="alert">
+        This automation's name has no visible characters, and the extension will not save it. Fix
+        its name in automations.yaml, then reload this page.
+      </div>
+
+      <template v-else>
       <label v-if="creating" class="fd-field">
         <span class="fd-label">Name</span>
         <input ref="nameInputRef" v-model="nameValue" class="fd-input" autocomplete="off" />
@@ -330,6 +366,11 @@ function save() {
             <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then remove itself
           </label>
         </div>
+      </div>
+      <!-- Keys the automation carries that no field here shows, such as a hand-written
+           `description`. A save keeps them, and the dialog says so. -->
+      <div v-if="definitionKeys.length" class="fd-note" data-testid="kept-keys-automation">
+        Kept as written: {{ definitionKeys.join(', ') }}
       </div>
 
       <section class="fd-stack">
@@ -378,7 +419,7 @@ function save() {
                 v-model="trigger.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
-                :placeholder="field.key === 'time' ? '07:30 or 07:30:00' : undefined"
+                :placeholder="clockHint(field.key)"
                 :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
               />
             </label>
@@ -436,6 +477,7 @@ function save() {
                 v-model="condition.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
+                :placeholder="clockHint(field.key)"
                 :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
               />
             </label>
@@ -525,11 +567,12 @@ function save() {
           <button class="fd-btn fd-btn--danger" @click="emit('cancel')">Discard changes</button>
         </div>
       </div>
+      </template>
 
       <div class="fd-row fd-dialog-actions">
         <span class="fd-spacer" />
-        <button class="fd-btn" @click="requestCancel">Cancel</button>
-        <button class="fd-btn fd-btn--primary" :disabled="saving || submitting" @click="save">Save</button>
+        <button class="fd-btn" @click="requestCancel">{{ unnameable ? 'Close' : 'Cancel' }}</button>
+        <button v-if="!unnameable" class="fd-btn fd-btn--primary" :disabled="saving || submitting" @click="save">Save</button>
       </div>
     </div>
   </div>

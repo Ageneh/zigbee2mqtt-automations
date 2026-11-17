@@ -195,24 +195,87 @@ export function rowKeys(row, scope) {
 
 export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
 
-// The engine wants a clock time as `HH:MM:SS` (`src/automations.ts` rejects `07:30`), but the field
-// is free text and `07:30` is how a person writes half past seven. Accept it on the way in and give
-// the engine its full form on the way out. A value that already carries seconds is left alone.
-const CLOCK_MINUTE = /^(\d{1,2}):(\d{2})$/;
+// A comparison value is matched by identity against what the device publishes (`src/automations.ts`
+// compares with `===`), and zigbee2mqtt publishes a numeric attribute as a JSON number. So a value
+// the person typed that reads as a number has to be stored as one: `state: 100` written as the
+// string `"100"` never fires, with no validation error to say so. `above` and `below` are always
+// numbers and live in NUMBER_KEYS; these three are the ones that may legitimately be either.
+export const COMPARE_KEYS = new Set(['state', 'equal', 'not_equal']);
+
+// Only text a number prints back identically is a number. That keeps `100` and `-5.5` numeric while
+// `007` (a code), `1.50` (a fixed-point spelling) and `1e3` stay the text they were typed as.
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
 
 /**
- * @param {unknown} value a trigger's `time`
- * @returns {unknown} `07:30` as `07:30:00`, anything else unchanged
+ * @param {string} text a value the person typed
+ * @returns {string|number} the number it spells, or the text unchanged
+ */
+export function typedScalar(text) {
+  if (!PLAIN_NUMBER.test(text)) return text;
+  const value = Number(text);
+  return String(value) === text ? value : text;
+}
+
+// The engine wants a clock time as `HH:MM:SS` (`src/automations.ts` rejects `07:30`), but the field
+// is free text and `07:30` is how a person writes half past seven. Accept it on the way in and give
+// the engine its full form on the way out. The same contract applies to a condition's `after`,
+// `before` and both halves of `between`, so every clock field is normalised, not only a trigger's.
+const CLOCK_MINUTE = /^(\d{1,2}):(\d{2})$/;
+const CLOCK_SECOND = /^(\d{1,2}):(\d{2}):(\d{2})$/;
+
+/**
+ * @param {number} value one clock part
+ * @returns {string} the part as two digits
+ */
+function padClockPart(value) {
+  return String(value).padStart(2, '0');
+}
+
+/**
+ * @param {string} text one clock value, already trimmed
+ * @returns {string|undefined} its `HH:MM:SS` form, or undefined when it is not a valid clock time
+ */
+function clockOrUndefined(text) {
+  const minutes = CLOCK_MINUTE.exec(text);
+  if (minutes) {
+    const hours = Number(minutes[1]);
+    const mins = Number(minutes[2]);
+    // Out-of-range values are left as typed so the engine's own refusal names the real problem.
+    if (hours > 23 || mins > 59) return undefined;
+    return `${padClockPart(hours)}:${minutes[2]}:00`;
+  }
+  const seconds = CLOCK_SECOND.exec(text);
+  if (seconds) {
+    const hours = Number(seconds[1]);
+    const mins = Number(seconds[2]);
+    const secs = Number(seconds[3]);
+    if (hours > 23 || mins > 59 || secs > 59) return undefined;
+    return `${padClockPart(hours)}:${padClockPart(mins)}:${padClockPart(secs)}`;
+  }
+  return undefined;
+}
+
+/**
+ * @param {unknown} value a clock field's value
+ * @returns {unknown} `07:30` as `07:30:00`, surrounding spaces removed, anything else unchanged
  */
 export function normaliseClockTime(value) {
   if (typeof value !== 'string') return value;
-  const match = CLOCK_MINUTE.exec(value);
-  if (!match) return value;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  // Out-of-range values are left as typed so the engine's own refusal names the real problem.
-  if (hours > 23 || minutes > 59) return value;
-  return `${String(hours).padStart(2, '0')}:${match[2]}:00`;
+  return clockOrUndefined(value.trim()) ?? value;
+}
+
+/**
+ * @param {unknown} value a condition's `between`
+ * @returns {unknown} `20:00-08:00` as `20:00:00-08:00:00`, anything else unchanged
+ */
+export function normaliseClockSpan(value) {
+  if (typeof value !== 'string') return value;
+  const parts = value.split('-');
+  if (parts.length !== 2) return value;
+  const start = clockOrUndefined(parts[0].trim());
+  const end = clockOrUndefined(parts[1].trim());
+  if (start === undefined || end === undefined) return value;
+  return `${start}-${end}`;
 }
 
 /**
@@ -323,12 +386,19 @@ export function fromRow(row, keys, source = undefined) {
     if (typeof raw === 'number' || typeof raw === 'boolean') {
       result[key] = raw;
     } else if (LIST_KEYS.has(key) && text.includes(',')) {
-      result[key] = text.split(',').map((item) => item.trim());
+      result[key] = text.split(',').map((item) => {
+        const trimmed = item.trim();
+        // A list of states or values is compared item by item, so each numeric item becomes a
+        // number for the same reason a single one does.
+        return COMPARE_KEYS.has(key) ? typedScalar(trimmed) : trimmed;
+      });
     } else if (text === 'true' || text === 'false') {
       result[key] = text === 'true';
+    } else if (COMPARE_KEYS.has(key)) {
+      // A comparison value: store the type the text honestly spells. Everything else stays the text
+      // the person typed, byte for byte.
+      result[key] = typedScalar(text);
     } else {
-      // Everything else is the text the person typed. No trimming and no numeric conversion: a
-      // value that looks like a number is still a value, and the engine matches on it byte for byte.
       result[key] = text;
     }
   }
@@ -383,6 +453,21 @@ function carryUnknown(entry, source, scope) {
   return entry;
 }
 
+// The keys `buildDefinition` itself writes. Anything else on the automation object is a key the
+// editor has no field for and must carry as written.
+const DEFINITION_KEYS = ['trigger', 'condition', 'action', 'execute_once', 'active'];
+
+/**
+ * The automation's own keys that the editor has no field for, such as a hand-written `description`.
+ *
+ * @param {Record<string, unknown>|undefined} definition the automation as it arrived
+ * @returns {string[]} those keys
+ */
+export function topLevelUnknownKeys(definition) {
+  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) return [];
+  return Object.keys(definition).filter((key) => !DEFINITION_KEYS.includes(key));
+}
+
 /**
  * Rebuild the definition the editor would save from its editable rows.
  *
@@ -391,10 +476,10 @@ function carryUnknown(entry, source, scope) {
  * is the only writer, so an editor that also wrote it would flip the state of an automation the
  * person never meant to touch.
  *
- * @param {{triggers: Array<object>, conditions?: Array<object>, actions: Array<object>, executeOnce?: boolean, active?: boolean}} state editor state
+ * @param {{triggers: Array<object>, conditions?: Array<object>, actions: Array<object>, executeOnce?: boolean, active?: boolean, source?: Record<string, unknown>}} state editor state
  * @returns {Record<string, unknown>} the definition
  */
-export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true }) {
+export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true, source = undefined }) {
   const next = {
     trigger: triggers.map((trigger) => {
       const entry = fromRow(trigger.fields, rowKeys(trigger, 'trigger'), trigger.source);
@@ -420,11 +505,27 @@ export function buildDefinition({ triggers, conditions = [], actions, executeOnc
   };
   const conditionList = conditions.map((condition) => {
     const entry = fromRow(condition.fields, rowKeys(condition, 'condition'), condition.source);
-    return carryUnknown(entry, condition.source, 'condition');
+    carryUnknown(entry, condition.source, 'condition');
+    // The engine requires `HH:MM:SS` for a condition's clock fields too, and the same person types
+    // the same `20:00` in both places. Normalise every clock field, not just a trigger's `time`.
+    for (const key of ['after', 'before']) {
+      if (typeof entry[key] === 'string') entry[key] = normaliseClockTime(entry[key]);
+    }
+    if (typeof entry.between === 'string') entry.between = normaliseClockSpan(entry.between);
+    return entry;
   });
   if (conditionList.length > 0) next.condition = conditionList;
   if (executeOnce) next.execute_once = true;
   if (!active) next.active = false;
+  // A hand-written top-level key (`description`) belongs to the automation, not to a field the
+  // editor can show, so it is carried as written. `condition` and `execute_once` are the schema's
+  // own keys: when the file spelled them out, the save spells them out too, so an untouched editor
+  // writes the file it read instead of dropping keys the person never saw.
+  if (source !== null && typeof source === 'object') {
+    for (const key of topLevelUnknownKeys(source)) next[key] = source[key];
+    if (Object.prototype.hasOwnProperty.call(source, 'condition') && conditionList.length === 0) next.condition = [];
+    if (Object.prototype.hasOwnProperty.call(source, 'execute_once') && !executeOnce) next.execute_once = false;
+  }
   return next;
 }
 

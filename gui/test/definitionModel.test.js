@@ -21,8 +21,10 @@ import {
   sceneNameTaken,
   sceneRows,
   toList,
+  topLevelUnknownKeys,
   toRow,
   triggerKindOf,
+  typedScalar,
 } from '../src/definitionModel.js';
 
 const triggerKeys = TRIGGER_FIELDS.map((field) => field.key);
@@ -345,7 +347,7 @@ describe('what a save writes (WP-07)', () => {
   it('round-trips a condition and a scene action', () => {
     const definition = {
       trigger: [{ entity: 'sensor' }],
-      condition: [{ after: '20:00', before: '23:00' }],
+      condition: [{ after: '20:00:00', before: '23:00:00' }],
       action: [{ scene: 'evening' }],
     };
     assert.deepEqual(roundTrip(definition), definition);
@@ -433,5 +435,185 @@ describe('clock times typed the natural way (W3 defect 1)', () => {
     rows.triggers[0].fields.time = '07:30';
     const saved = buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions });
     assert.equal(saved.trigger[0].time, '07:30:00');
+  });
+});
+
+// A trigger's `state`/`equal` and a condition's are compared by identity (`===` in
+// `src/automations.ts`), and zigbee2mqtt publishes a numeric attribute as a JSON number. Writing
+// the typed `100` back as the string `"100"` made the most common numeric automation silently never
+// fire. The value a person edits now takes the type its text honestly spells.
+describe('a typed comparison value keeps its honest type (W3 fix 2)', () => {
+  const ACTION = { entity: 'lamp', payload: 'toggle' };
+
+  /**
+   * @param {Record<string, unknown>} trigger one trigger as it sits in the file
+   * @param {string} key the field the person edits
+   * @param {string|number} value what they typed
+   * @returns {Record<string, unknown>} the trigger as the save writes it
+   */
+  function editTrigger(trigger, key, value) {
+    const rows = definitionRows({ trigger: [trigger], action: [ACTION] });
+    rows.triggers[0].fields[key] = value;
+    return buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions }).trigger[0];
+  }
+
+  /**
+   * @param {Record<string, unknown>} condition one condition as it sits in the file
+   * @param {string} key the field the person edits
+   * @param {string|number} value what they typed
+   * @returns {Record<string, unknown>} the condition as the save writes it
+   */
+  function editCondition(condition, key, value) {
+    const rows = definitionRows({ trigger: [{ entity: 'sensor' }], condition: [condition], action: [ACTION] });
+    rows.conditions[0].fields[key] = value;
+    return buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions }).condition[0];
+  }
+
+  it('stores a numeric state typed in the dialog as a number that would match', () => {
+    const saved = editTrigger({ entity: 'sensor', attribute: 'battery' }, 'state', '100');
+    assert.equal(typeof saved.state, 'number');
+    assert.equal(saved.state, 100);
+    // The engine's own comparator: `value === equalValue`. A string here never fires.
+    assert.equal(100 === saved.state, true);
+  });
+
+  it('does the same for equal and for a condition', () => {
+    assert.equal(editTrigger({ entity: 'sensor', attribute: 'battery' }, 'equal', '80').equal, 80);
+    assert.equal(editCondition({ entity: 'sensor', attribute: 'battery' }, 'state', '55').state, 55);
+    assert.equal(editCondition({ entity: 'sensor', attribute: 'battery' }, 'equal', '55').equal, 55);
+  });
+
+  it('keeps a negative and a fractional number numeric', () => {
+    assert.equal(editTrigger({ entity: 'sensor', attribute: 'temperature' }, 'state', '-5').state, -5);
+    assert.equal(editTrigger({ entity: 'sensor', attribute: 'temperature' }, 'state', '21.5').state, 21.5);
+  });
+
+  it('keeps above and below numeric, which they already were', () => {
+    assert.equal(editTrigger({ entity: 'sensor', attribute: 'battery' }, 'above', '50').above, 50);
+    assert.equal(editTrigger({ entity: 'sensor', attribute: 'battery' }, 'below', '10').below, 10);
+  });
+
+  it('leaves text that is not a number the text it was', () => {
+    assert.equal(editTrigger({ entity: 'lamp' }, 'state', 'on').state, 'on');
+    // A code with a leading zero and a fixed-point spelling are not the number they resemble.
+    assert.equal(editTrigger({ entity: 'lamp' }, 'state', '007').state, '007');
+    assert.equal(editTrigger({ entity: 'lamp' }, 'state', '1.50').state, '1.50');
+    assert.equal(editTrigger({ entity: 'lamp' }, 'state', '1e3').state, '1e3');
+  });
+
+  it('types each item of a value list on its own', () => {
+    assert.deepEqual(editTrigger({ entity: 'lamp' }, 'state', '1,2').state, [1, 2]);
+    assert.deepEqual(editTrigger({ entity: 'lamp' }, 'state', 'on,off').state, ['on', 'off']);
+    assert.deepEqual(editTrigger({ entity: 'lamp' }, 'state', '007,008').state, ['007', '008']);
+  });
+
+  it('keeps a numeric value the person did not touch numeric', () => {
+    const saved = roundTrip({ trigger: [{ entity: 'sensor', attribute: 'battery', state: 100 }], action: [ACTION] });
+    assert.equal(saved.trigger[0].state, 100);
+    assert.equal(typeof saved.trigger[0].state, 'number');
+  });
+
+  it('converts only text a number prints back identically', () => {
+    assert.equal(typedScalar('100'), 100);
+    assert.equal(typedScalar('-5'), -5);
+    assert.equal(typedScalar('21.5'), 21.5);
+    assert.equal(typedScalar('007'), '007');
+    assert.equal(typedScalar('1.50'), '1.50');
+    assert.equal(typedScalar('1e3'), '1e3');
+    assert.equal(typedScalar(' 100 '), ' 100 ');
+  });
+});
+
+describe('clock times in conditions (W3 fix 2)', () => {
+  const ACTION = { entity: 'lamp', payload: 'toggle' };
+
+  /**
+   * @param {Record<string, unknown>} condition one time condition
+   * @returns {Record<string, unknown>} the condition as an unchanged save writes it
+   */
+  function saveCondition(condition) {
+    return roundTrip({ trigger: [{ entity: 'sensor' }], condition: [condition], action: [ACTION] }).condition[0];
+  }
+
+  it('normalises after and before to HH:MM:SS', () => {
+    const saved = saveCondition({ after: '20:00', before: '23:00' });
+    assert.equal(saved.after, '20:00:00');
+    assert.equal(saved.before, '23:00:00');
+  });
+
+  it('normalises both halves of between', () => {
+    assert.equal(saveCondition({ between: '20:00-08:00' }).between, '20:00:00-08:00:00');
+    assert.equal(saveCondition({ between: '20:00 - 08:00' }).between, '20:00:00-08:00:00');
+  });
+
+  it('tolerates surrounding spaces in every clock field', () => {
+    assert.equal(saveCondition({ after: ' 20:00 ' }).after, '20:00:00');
+    assert.equal(saveCondition({ before: '07:30:00 ' }).before, '07:30:00');
+    assert.equal(roundTrip({ trigger: [{ time: ' 07:30 ' }], action: [ACTION] }).trigger[0].time, '07:30:00');
+  });
+
+  it('leaves a value the engine will refuse for the right reason', () => {
+    assert.equal(saveCondition({ after: '25:00' }).after, '25:00');
+    assert.equal(saveCondition({ between: '20:00' }).between, '20:00');
+    assert.equal(saveCondition({ weekday: 'mon' }).weekday, 'mon');
+  });
+});
+
+// `buildDefinition` used to be given only the rows, so a hand-written top-level key such as
+// `description` was deleted the first time the editor saved the automation.
+describe('top-level keys the editor has no field for (W3 fix 2)', () => {
+  const ACTION = { entity: 'lamp', payload: 'toggle' };
+
+  it('carries a hand-written description through a save', () => {
+    const definition = { trigger: [{ entity: 'lamp' }], action: [ACTION], description: 'why this exists' };
+    const rows = definitionRows(definition);
+    const saved = buildDefinition({ ...rows, source: definition });
+    assert.equal(saved.description, 'why this exists');
+  });
+
+  it('round-trips the whole automation, unknown keys and all', () => {
+    const definition = { trigger: [{ entity: 'lamp' }], action: [ACTION], description: 'kept', owner: 'hallway' };
+    const rows = definitionRows(definition);
+    assert.deepEqual(buildDefinition({ ...rows, source: definition }), definition);
+  });
+
+  it('lists the keys it carries, and none of the schema keys', () => {
+    assert.deepEqual(topLevelUnknownKeys({ trigger: [], description: 'x', foo: 1 }), ['description', 'foo']);
+    assert.deepEqual(
+      topLevelUnknownKeys({ trigger: [], condition: [], action: [], execute_once: true, active: false }),
+      [],
+    );
+    assert.deepEqual(topLevelUnknownKeys(undefined), []);
+  });
+});
+
+// An untouched open-and-save must write the file it read. `condition: []` and `execute_once: false`
+// are semantically the defaults, but dropping them made `definitionsEqual` report a change, so the
+// dialog claimed unsaved work for an automation nobody touched.
+describe('an unchanged save rewrites no key either (W3 fix 2)', () => {
+  const BASE = { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+
+  it('writes back an explicit empty condition list', () => {
+    const definition = { ...BASE, condition: [] };
+    const rows = definitionRows(definition);
+    const saved = buildDefinition({ ...rows, source: definition });
+    assert.deepEqual(saved, definition);
+    assert.equal(definitionsEqual(saved, definition), true);
+  });
+
+  it('writes back an explicit execute_once: false', () => {
+    const definition = { ...BASE, execute_once: false };
+    const rows = definitionRows(definition);
+    const saved = buildDefinition({ ...rows, source: definition });
+    assert.deepEqual(saved, definition);
+    assert.equal(definitionsEqual(saved, definition), true);
+  });
+
+  it('still writes nothing for a definition that never spelled them out', () => {
+    const rows = definitionRows(BASE);
+    const saved = buildDefinition({ ...rows, source: BASE });
+    assert.equal(Object.prototype.hasOwnProperty.call(saved, 'condition'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(saved, 'execute_once'), false);
+    assert.equal(definitionsEqual(saved, BASE), true);
   });
 });

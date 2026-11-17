@@ -155,6 +155,54 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     assert.match(html, /placeholder="07:30 or 07:30:00"/);
   });
 
+  it('states the accepted clock format in the condition clock fields too (W3 fix 2)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], condition: [{ after: '20:00', before: '23:00' }], action: LAMP },
+    });
+    const conditionCard = html.slice(html.indexOf('Condition 1'), html.indexOf('Actions'));
+    assert.equal((conditionCard.match(/placeholder="07:30 or 07:30:00"/g) ?? []).length, 2);
+  });
+
+  it('names both halves of a between field', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], condition: [{ between: '20:00-08:00' }], action: LAMP },
+    });
+    assert.match(html, /placeholder="20:00-08:00 or 20:00:00-08:00:00"/);
+  });
+
+  it('says the automation itself keeps keys with no field (W3 fix 2)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP, description: 'why this exists' },
+    });
+    assert.match(html, /data-testid="kept-keys-automation"/);
+    assert.match(html, /Kept as written: description/);
+  });
+
+  it('refuses to open a form it cannot save for a name of only whitespace (W3 fix 2)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: '   ',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP },
+    });
+    assert.match(html, /data-testid="unnameable"/);
+    assert.match(html, /automations\.yaml/);
+    // No Save button, and no form behind it.
+    assert.doesNotMatch(html, /fd-btn--primary/);
+    assert.doesNotMatch(html, /Add trigger/);
+  });
+
+  it('still offers the form for a name that has visible characters', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'Hallway',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP },
+    });
+    assert.doesNotMatch(html, /data-testid="unnameable"/);
+    assert.match(html, /Add trigger/);
+    assert.match(html, /fd-btn--primary/);
+  });
+
   it('says which keys the editor keeps without a field of their own (W3 defect 4)', async () => {
     const html = await render(components.DefinitionEditor, {
       name: 'x',

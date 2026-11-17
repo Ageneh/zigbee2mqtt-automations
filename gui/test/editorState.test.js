@@ -106,8 +106,25 @@ describe('createConflicts near-identical names', () => {
     assert.equal(createConflicts({ creating: true, target: 'trailing  ', names: ['trailing'] }), true);
   });
 
+  it('reports a name that differs only in case or in a run of internal whitespace', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen  light', names: ['Kitchen light'] }), true);
+    assert.equal(createConflicts({ creating: true, target: 'kitchen light', names: ['Kitchen light'] }), true);
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen\tlight', names: ['Kitchen light'] }), true);
+  });
+
+  it('reports a name that differs only in an invisible format character', () => {
+    // U+200B zero-width space, U+00AD soft hyphen: neither renders, so both read as the plain name.
+    const zeroWidth = `Kitchen${String.fromCharCode(0x200b)}light`;
+    const softHyphen = `Kit${String.fromCharCode(0x00ad)}chen light`;
+    assert.equal(createConflicts({ creating: true, target: zeroWidth, names: ['Kitchenlight'] }), true);
+    assert.equal(createConflicts({ creating: true, target: softHyphen, names: ['Kitchen light'] }), true);
+  });
+
   it('still allows a name that really is different', () => {
-    assert.equal(createConflicts({ creating: true, target: 'Kitchen  light', names: ['Kitchen light'] }), false);
-    assert.equal(createConflicts({ creating: true, target: 'kitchen light', names: ['Kitchen light'] }), false);
+    // A trailing digit is how a person tells two otherwise identical automations apart.
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen light 2', names: ['Kitchen light'] }), false);
+    // Diacritics are deliberately not folded: Küche and Kuce are different names.
+    assert.equal(createConflicts({ creating: true, target: 'Küche', names: ['Kuce'] }), false);
+    assert.equal(createConflicts({ creating: true, target: 'Hallway', names: ['Kitchen light'] }), false);
   });
 });

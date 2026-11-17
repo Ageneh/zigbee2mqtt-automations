@@ -57,14 +57,31 @@ export function createConflicts({ creating, target, names }) {
 /**
  * A name as a person reads it, for comparing two names on screen.
  *
- * The names are keys, so the engine keeps them apart, but two rows that render identically are a
- * trap: an NFC and an NFD spelling of the same word are different strings and the same name to the
- * eye, and so is a name with a trailing newline. Both are normalised away here only for the
- * comparison; the name the person typed is what gets saved.
+ * The names are keys, so the engine keeps them apart, but two rows that read identically are a
+ * trap. Four differences are invisible on screen and all four are folded away here, for the
+ * comparison only — the name the person typed is what gets saved:
+ *
+ * - Unicode normalisation: NFC and NFD spell the same word differently (the original defect).
+ * - Unicode `Cf` format characters: a zero-width space, a soft hyphen or a bidi mark renders as
+ *   nothing at all, so it cannot distinguish two names a reader sees as the same.
+ * - Whitespace: leading, trailing and a run inside the name (including a newline or a tab) all
+ *   render as one gap or none, so `Kitchen  light` and `Kitchen light` read the same.
+ * - Case: `Kitchen light` and `kitchen light` are two rows that read as the same name.
+ *
+ * Deliberately not folded: diacritics (`Küche` and `Kuce` stay distinct), punctuation, and a
+ * trailing digit, which is how a person tells two otherwise identical automations apart. Case
+ * folding is `toLowerCase`, which is not full Unicode case folding: `ß`/`ss` and the Greek final
+ * sigma are left as distinct.
  *
  * @param {string|undefined} name the name as held
- * @returns {string} the name as it renders
+ * @returns {string} the name as it reads
  */
 function comparableName(name) {
-  return typeof name === 'string' ? name.normalize('NFC').trim() : '';
+  if (typeof name !== 'string') return '';
+  return name
+    .normalize('NFC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase();
 }
