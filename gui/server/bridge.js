@@ -296,7 +296,7 @@ export class AutomationsBridge extends EventEmitter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(transaction);
-        const error = new Error(`zigbee2mqtt did not answer within ${secondsOf(timeoutMs)} seconds. Check that it is running, then try again.`);
+        const error = new Error(`the z2auto extension did not answer within ${secondsOf(timeoutMs)} seconds. Check that it is installed and that it publishes on ${this.prefix}.`);
         error.op = op;
         error.timeout = true;
         reject(error);

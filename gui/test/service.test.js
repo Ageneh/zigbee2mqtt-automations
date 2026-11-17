@@ -245,8 +245,11 @@ describe('service', () => {
   it('answers 504 when the extension does not reply', async () => {
     const silent = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: 'nobody-home' }, requestTimeoutMs: 150 }).start();
     await new Promise((resolve) => silent.once('connection', resolve));
-    // The message is written for a person: it names zigbee2mqtt and a duration, never the op name.
-    await assert.rejects(() => silent.request('list', {}), { message: /^zigbee2mqtt did not answer within .* seconds\./ });
+    // The message is written for a person: it names the extension and the topic it should publish on,
+    // never zigbee2mqtt (which may be answering perfectly) and never the op name.
+    await assert.rejects(() => silent.request('list', {}), {
+      message: /^the z2auto extension did not answer within .* seconds\. Check that it is installed and that it publishes on nobody-home\/automations\.$/,
+    });
     await silent.stop();
   });
 

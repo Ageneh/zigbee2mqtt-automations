@@ -388,9 +388,14 @@ describe('extension state freshness', () => {
       await assert.rejects(
         () => service.bridge.request('reload', {}),
         (error) => {
-          assert.match(error.message, /^zigbee2mqtt did not answer within 1\.5 seconds\./);
+          assert.match(
+            error.message,
+            /^the z2auto extension did not answer within 1\.5 seconds\. Check that it is installed and that it publishes on zigbee2mqtt\/automations\.$/,
+          );
           assert.doesNotMatch(error.message, /reload/);
           assert.doesNotMatch(error.message, /ms\b/);
+          // z2m may be answering perfectly; the blame must land on the extension.
+          assert.doesNotMatch(error.message, /zigbee2mqtt did not answer/);
           return true;
         },
       );
