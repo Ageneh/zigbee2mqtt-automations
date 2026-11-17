@@ -40,6 +40,18 @@ const shellExplains = computed(() => state.value === 'waiting' || state.value ==
 const showCount = computed(() => props.automations.length > 0 || state.value === 'empty');
 
 /**
+ * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
+ * row whose button had no visible box and could not be clicked; such a row says "Unnamed" instead.
+ * The automation's real name stays the value the row opens, so the placeholder never reaches a save.
+ *
+ * @param {string} name the automation's name
+ * @returns {string} the name, or a placeholder when it has no visible characters
+ */
+function displayName(name) {
+  return String(name ?? '').trim() === '' ? 'Unnamed automation' : name;
+}
+
+/**
  * The engine's own log text, rewritten for a person.
  *
  * @param {Record<string, any>} automation one automation summary
@@ -94,7 +106,12 @@ function errorText(automation) {
         <tbody>
           <tr v-for="automation in automations" :key="automation.name">
             <td>
-              <button class="fd-linkish" @click="emit('open', automation.name)">{{ automation.name }}</button>
+              <button
+                class="fd-linkish"
+                :title="automation.name"
+                :aria-label="displayName(automation.name)"
+                @click="emit('open', automation.name)"
+              >{{ displayName(automation.name) }}</button>
               <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
               <!-- Below 900 px the next fire, last run and last error columns are hidden; this
                    line is where their information stays readable, which is the width a person

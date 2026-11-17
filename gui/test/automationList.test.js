@@ -118,6 +118,18 @@ describe('AutomationList', () => {
     assert.match(html, /<button class="fd-linkish"[^>]*>evening lights<\/button>/);
   });
 
+  it('gives a name of only whitespace a visible label so its row can be opened (W3 defect 9)', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ name: '   ', active: true, kind: 'event' }],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    // The row still opens the automation's real name; only the words on screen are a placeholder.
+    assert.match(html, /<button[^>]*>Unnamed automation<\/button>/);
+    assert.match(html, /title="   "/);
+  });
+
   it('renders each list state the shell hands it', async () => {
     const offline = await render(components.AutomationList, { automations: [], listState: 'offline' });
     assert.match(offline, /hasn&#39;t heard from Zigbee2MQTT yet/);

@@ -12,6 +12,7 @@ import {
   definitionsEqual,
   fieldsForRow,
   sunCalcLabel,
+  unknownKeys,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
 import { enterDialog, escapeIntent, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -377,9 +378,15 @@ function save() {
                 v-model="trigger.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
+                :placeholder="field.key === 'time' ? '07:30 or 07:30:00' : undefined"
                 :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
               />
             </label>
+          </div>
+          <!-- Keys the editor has no field for are kept as written, not dropped on save. The card
+               says so rather than hiding the fact that the file carries more than it shows. -->
+          <div v-if="unknownKeys(trigger, 'trigger').length" class="fd-note" data-testid="kept-keys">
+            Kept as written: {{ unknownKeys(trigger, 'trigger').join(', ') }}
           </div>
           <!-- The engine refuses a trigger with no criterion and names a schema path nobody can act
                on. The card says it in the dialog's own words while the card is still empty. -->
@@ -432,6 +439,9 @@ function save() {
                 :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
               />
             </label>
+          </div>
+          <div v-if="unknownKeys(condition, 'condition').length" class="fd-note" data-testid="kept-keys">
+            Kept as written: {{ unknownKeys(condition, 'condition').join(', ') }}
           </div>
         </div>
       </section>
@@ -501,6 +511,9 @@ function save() {
             <span class="fd-label">Payload when turning off (JSON, optional)<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
             <textarea v-model="action.payloadOff" class="fd-input fd-input--mono" rows="2" />
           </label>
+          <div v-if="unknownKeys(action, 'action').length" class="fd-note" data-testid="kept-keys">
+            Kept as written: {{ unknownKeys(action, 'action').join(', ') }}
+          </div>
         </div>
       </section>
 

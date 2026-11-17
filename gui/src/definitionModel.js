@@ -195,6 +195,44 @@ export function rowKeys(row, scope) {
 
 export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
 
+// The engine wants a clock time as `HH:MM:SS` (`src/automations.ts` rejects `07:30`), but the field
+// is free text and `07:30` is how a person writes half past seven. Accept it on the way in and give
+// the engine its full form on the way out. A value that already carries seconds is left alone.
+const CLOCK_MINUTE = /^(\d{1,2}):(\d{2})$/;
+
+/**
+ * @param {unknown} value a trigger's `time`
+ * @returns {unknown} `07:30` as `07:30:00`, anything else unchanged
+ */
+export function normaliseClockTime(value) {
+  if (typeof value !== 'string') return value;
+  const match = CLOCK_MINUTE.exec(value);
+  if (!match) return value;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  // Out-of-range values are left as typed so the engine's own refusal names the real problem.
+  if (hours > 23 || minutes > 59) return value;
+  return `${String(hours).padStart(2, '0')}:${match[2]}:00`;
+}
+
+/**
+ * The keys an entry carries that the schema does not describe. They are kept as written: a person
+ * who added `description` to `automations.yaml` must not lose it the first time the editor saves.
+ *
+ * @param {{source?: Record<string, unknown>}} row a card's row
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @returns {string[]} the keys the editor has no field for
+ */
+export function unknownKeys(row, scope) {
+  const source = row?.source;
+  if (source === null || typeof source !== 'object') return [];
+  return Object.keys(source).filter((key) => {
+    if (ALL_KEYS[scope].includes(key)) return false;
+    // An action's payload has its own control; it is not an unknown key.
+    return !(scope === 'action' && (key === 'payload' || key === 'payload_off'));
+  });
+}
+
 // A comma in one of these fields is a list, not part of a name. `entity` belongs here because the
 // engine accepts `EntityId | EntityId[]`; without it a save joins the array into one bogus id.
 export const LIST_KEYS = new Set(['entity', 'state', 'action', 'weekday']);
@@ -225,7 +263,18 @@ export function parseScalar(text) {
 }
 
 /**
- * Turn a definition object into editable rows: every scalar becomes its text form.
+ * @param {unknown} value one definition value
+ * @returns {string} the text the editor shows for it
+ */
+function shownText(value) {
+  if (value === undefined || value === null) return '';
+  if (Array.isArray(value)) return value.map((item) => String(item)).join(', ');
+  return String(value);
+}
+
+/**
+ * Turn a definition object into editable rows: every scalar becomes its text form. A null shows as
+ * an empty field; `fromRow` restores it from the row's source, so an unchanged save keeps the null.
  *
  * @param {Record<string, unknown>} source one trigger, condition or action
  * @param {string[]} keys the fields the editor shows
@@ -234,14 +283,7 @@ export function parseScalar(text) {
 export function toRow(source, keys) {
   const row = {};
   for (const key of keys) {
-    const value = source?.[key];
-    if (value === undefined) {
-      row[key] = '';
-    } else if (Array.isArray(value)) {
-      row[key] = value.map((item) => String(item)).join(', ');
-    } else {
-      row[key] = String(value);
-    }
+    row[key] = shownText(source?.[key]);
   }
   return row;
 }
@@ -249,10 +291,12 @@ export function toRow(source, keys) {
 /**
  * @param {Record<string, string|number|null>} row editable row
  * @param {string[]} keys the fields the editor shows
+ * @param {Record<string, unknown>} [source] the entry the row was seeded from, if any
  * @returns {Record<string, unknown>} the definition entry, empty fields dropped
  */
-export function fromRow(row, keys) {
+export function fromRow(row, keys, source = undefined) {
   const result = {};
+  const fromSource = source !== null && typeof source === 'object';
   for (const key of keys) {
     const raw = row[key];
     // Vue's v-model casts an <input type="number"> value to a Number before it reaches the row, so
@@ -260,13 +304,32 @@ export function fromRow(row, keys) {
     // shape to work on whatever the input type was.
     if (raw === undefined || raw === null) continue;
     const text = String(raw);
-    if (text.trim() === '') continue;
+    // A value the person did not touch goes back exactly as it came in: `007` stays `007`, `1.50`
+    // stays `1.50`, `" on "` keeps its spaces, `null` stays null, and a boolean stays a boolean.
+    // This is what makes an unchanged open-and-save rewrite nothing.
+    if (fromSource && Object.prototype.hasOwnProperty.call(source, key) && shownText(source[key]) === text) {
+      result[key] = source[key];
+      continue;
+    }
     if (NUMBER_KEYS.has(key)) {
-      result[key] = Number(text);
+      if (typeof raw === 'number') {
+        result[key] = raw;
+      } else if (text.trim() !== '') {
+        result[key] = Number(text);
+      }
+      continue;
+    }
+    if (text === '') continue;
+    if (typeof raw === 'number' || typeof raw === 'boolean') {
+      result[key] = raw;
     } else if (LIST_KEYS.has(key) && text.includes(',')) {
-      result[key] = text.split(',').map((item) => parseScalar(item.trim()));
+      result[key] = text.split(',').map((item) => item.trim());
+    } else if (text === 'true' || text === 'false') {
+      result[key] = text === 'true';
     } else {
-      result[key] = parseScalar(text);
+      // Everything else is the text the person typed. No trimming and no numeric conversion: a
+      // value that looks like a number is still a value, and the engine matches on it byte for byte.
+      result[key] = text;
     }
   }
   return result;
@@ -303,6 +366,24 @@ function payloadText(entry) {
 }
 
 /**
+ * Copy the entry's unknown keys onto what the editor is about to write, so a hand-written
+ * `description` or a nested `foo` survives a save it was never shown in.
+ *
+ * @param {Record<string, unknown>} entry the entry the editor built
+ * @param {Record<string, unknown>|undefined} source the entry as it arrived
+ * @param {'trigger'|'condition'|'action'} scope which list it belongs to
+ * @returns {Record<string, unknown>} the entry, now carrying its unknown keys
+ */
+function carryUnknown(entry, source, scope) {
+  if (source === null || typeof source !== 'object') return entry;
+  for (const key of Object.keys(source)) {
+    if (ALL_KEYS[scope].includes(key)) continue;
+    entry[key] = source[key];
+  }
+  return entry;
+}
+
+/**
  * Rebuild the definition the editor would save from its editable rows.
  *
  * Each row writes only the fields its kind carries, plus the fields the entry already had on disk
@@ -315,19 +396,32 @@ function payloadText(entry) {
  */
 export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true }) {
   const next = {
-    trigger: triggers.map((trigger) => fromRow(trigger.fields, rowKeys(trigger, 'trigger'))),
+    trigger: triggers.map((trigger) => {
+      const entry = fromRow(trigger.fields, rowKeys(trigger, 'trigger'), trigger.source);
+      carryUnknown(entry, trigger.source, 'trigger');
+      if (typeof entry.time === 'string') entry.time = normaliseClockTime(entry.time);
+      return entry;
+    }),
     action: actions.map((action) => {
-      const entry = fromRow(action.fields, rowKeys(action, 'action'));
+      const entry = fromRow(action.fields, rowKeys(action, 'action'), action.source);
+      carryUnknown(entry, action.source, 'action');
       if (action.payload.preset === 'object') {
         if (action.payload.json.trim() !== '') entry.payload = JSON.parse(action.payload.json);
       } else if (action.payload.preset !== '') {
         entry.payload = action.payload.preset;
+      } else {
+        // The person chose "none": the payload goes, even when the entry arrived carrying one.
+        delete entry.payload;
       }
       if (action.payloadOff.trim() !== '') entry.payload_off = JSON.parse(action.payloadOff);
+      else delete entry.payload_off;
       return entry;
     }),
   };
-  const conditionList = conditions.map((condition) => fromRow(condition.fields, rowKeys(condition, 'condition')));
+  const conditionList = conditions.map((condition) => {
+    const entry = fromRow(condition.fields, rowKeys(condition, 'condition'), condition.source);
+    return carryUnknown(entry, condition.source, 'condition');
+  });
   if (conditionList.length > 0) next.condition = conditionList;
   if (executeOnce) next.execute_once = true;
   if (!active) next.active = false;
@@ -350,18 +444,21 @@ export function definitionRows(definition) {
       fields: toRow(trigger, TRIGGER_KEYS),
       kind: triggerKindOf(trigger),
       sourceKeys: Object.keys(trigger ?? {}),
+      source: trigger ?? {},
       showAll: false,
     })),
     conditions: toList(definition?.condition).map((condition) => ({
       fields: toRow(condition, CONDITION_KEYS),
       kind: conditionKindOf(condition),
       sourceKeys: Object.keys(condition ?? {}),
+      source: condition ?? {},
       showAll: false,
     })),
     actions: toList(definition?.action).map((action) => ({
       fields: toRow(action, ACTION_KEYS),
       kind: actionKindOf(action),
       sourceKeys: Object.keys(action ?? {}),
+      source: action ?? {},
       payload: toPayload(action),
       payloadOff: action?.payload_off === undefined ? '' : JSON.stringify(action.payload_off, null, 2),
       showAll: false,

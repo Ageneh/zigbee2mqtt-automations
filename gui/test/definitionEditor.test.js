@@ -147,6 +147,22 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     assert.doesNotMatch(triggerCard, /<span class="fd-label">Entity/);
   });
 
+  it('states the accepted clock format in the Time field (W3 defect 1)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ time: '07:30' }], action: LAMP },
+    });
+    assert.match(html, /placeholder="07:30 or 07:30:00"/);
+  });
+
+  it('says which keys the editor keeps without a field of their own (W3 defect 4)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp', description: 'kept', foo: { bar: 1 } }], action: LAMP },
+    });
+    assert.match(html, /Kept as written: description, foo/);
+  });
+
   it('gives a sun trigger a select of the sun values, not a text box', async () => {
     const html = await render(components.DefinitionEditor, {
       name: 'x',

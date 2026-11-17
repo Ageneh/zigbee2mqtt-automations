@@ -326,13 +326,14 @@ describe('what a save writes (WP-07)', () => {
     const row = { fields: { time: '07:30', entity: 'lamp' }, kind: 'time', sourceKeys: [] };
     assert.deepEqual(rowKeys(row, 'trigger'), ['time', 'latitude', 'longitude', 'elevation']);
     const saved = buildDefinition({ triggers: [row], actions: [{ fields: { entity: 'lamp' }, kind: 'entity', payload: { preset: '', json: '' }, payloadOff: '' }] });
-    assert.deepEqual(saved.trigger[0], { time: '07:30' });
+    // A clock time written as `HH:MM` leaves as the `HH:MM:SS` the engine requires.
+    assert.deepEqual(saved.trigger[0], { time: '07:30:00' });
   });
 
   it('keeps a field the entry already had on disk, because the engine registers both', () => {
     // src/automations.ts registers a trigger carrying a time and an entity as a time trigger *and*
     // an event trigger, so the editor must not drop the entity when it saves.
-    const definition = { trigger: [{ time: '07:30', entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    const definition = { trigger: [{ time: '07:30:00', entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
     assert.deepEqual(roundTrip(definition), definition);
   });
 
@@ -348,5 +349,89 @@ describe('what a save writes (WP-07)', () => {
       action: [{ scene: 'evening' }],
     };
     assert.deepEqual(roundTrip(definition), definition);
+  });
+});
+
+// An unchanged open-and-save must rewrite nothing: the value a person typed comes back exactly.
+// Each case below failed before the fix — `parseScalar` trimmed and coerced, `rowKeys` dropped
+// unknown keys, and `toRow`/`fromRow` turned a null into the string "null".
+describe('an unchanged save rewrites nothing (W3 values)', () => {
+  /**
+   * @param {Record<string, unknown>} trigger one trigger as it sits in the file
+   * @returns {Record<string, unknown>} the trigger as an unchanged editor save writes it
+   */
+  function saveTrigger(trigger) {
+    return roundTrip({ trigger: [trigger], action: [{ entity: 'lamp', payload: 'toggle' }] }).trigger[0];
+  }
+
+  it('keeps a numeric-looking value as the text it was', () => {
+    assert.equal(saveTrigger({ entity: 'lamp', state: '007' }).state, '007');
+    assert.equal(saveTrigger({ entity: 'lamp', state: '1.50' }).state, '1.50');
+    assert.equal(saveTrigger({ entity: 'lamp', attribute: '-5' }).attribute, '-5');
+  });
+
+  it('keeps the spaces a value was written with', () => {
+    assert.equal(saveTrigger({ entity: 'lamp', state: ' on ' }).state, ' on ');
+  });
+
+  it('keeps a null a null', () => {
+    const saved = saveTrigger({ entity: 'lamp', attribute: null });
+    assert.equal(Object.prototype.hasOwnProperty.call(saved, 'attribute'), true);
+    assert.equal(saved.attribute, null);
+  });
+
+  it('keeps the keys the editor has no field for, including a nested one', () => {
+    const saved = saveTrigger({ entity: 'lamp', description: 'notes the editor does not know', foo: { bar: 1 } });
+    assert.equal(saved.description, 'notes the editor does not know');
+    assert.deepEqual(saved.foo, { bar: 1 });
+  });
+
+  it('keeps a boolean a boolean', () => {
+    assert.equal(saveTrigger({ entity: 'lamp', state: true }).state, true);
+  });
+
+  it('round-trips the whole definition byte for byte', () => {
+    const definition = {
+      trigger: [{ entity: 'lamp', state: '007', attribute: null, description: 'kept', foo: { bar: 1 } }],
+      condition: [{ entity: 'sensor', state: '1.50' }],
+      action: [{ entity: 'lamp', payload: 'toggle' }],
+    };
+    assert.deepEqual(roundTrip(definition), definition);
+  });
+
+  it('still writes a value the person did change as text, not a number', () => {
+    const rows = definitionRows({ trigger: [{ entity: 'lamp', state: '007' }], action: [{ entity: 'lamp', payload: 'toggle' }] });
+    rows.triggers[0].fields.state = '008';
+    const saved = buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions });
+    assert.equal(saved.trigger[0].state, '008');
+  });
+});
+
+describe('clock times typed the natural way (W3 defect 1)', () => {
+  it('accepts HH:MM and writes HH:MM:SS', () => {
+    const definition = { trigger: [{ time: '07:30' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(roundTrip(definition).trigger[0].time, '07:30:00');
+  });
+
+  it('pads a single-digit hour', () => {
+    const definition = { trigger: [{ time: '7:05' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(roundTrip(definition).trigger[0].time, '07:05:00');
+  });
+
+  it('keeps HH:MM:SS as it is', () => {
+    const definition = { trigger: [{ time: '07:30:00' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(roundTrip(definition).trigger[0].time, '07:30:00');
+  });
+
+  it('leaves a sun event word alone', () => {
+    const definition = { trigger: [{ time: 'sunset', latitude: 52.5, longitude: 13.4 }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(roundTrip(definition).trigger[0].time, 'sunset');
+  });
+
+  it('normalises a typed value through the editor rows', () => {
+    const rows = definitionRows({ trigger: [{ time: '' }], action: [{ entity: 'lamp', payload: 'toggle' }] });
+    rows.triggers[0].fields.time = '07:30';
+    const saved = buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions });
+    assert.equal(saved.trigger[0].time, '07:30:00');
   });
 });
