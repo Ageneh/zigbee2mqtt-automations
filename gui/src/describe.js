@@ -117,6 +117,43 @@ function sunEventText(time) {
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
+// The four seasons, by the month that starts them. Only used to say which part of the year a sun
+// event is missing in, so the northern-hemisphere reading is the one worth having: the console
+// cannot know the hemisphere from a definition, and the two places that matter in practice are the
+// ordinary home and a holiday house, both north.
+const SEASON_BY_MONTH = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
+
+/**
+ * Where a sun trigger is pointed, as a person reads coordinates.
+ *
+ * @param {Record<string, any>} trigger a suncalc trigger
+ * @returns {string} `latitude, longitude`, or a phrase when the definition names none
+ */
+function placeText(trigger) {
+  const latitude = trigger.latitude;
+  const longitude = trigger.longitude;
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') return 'this place';
+  return `${latitude}, ${longitude}`;
+}
+
+/**
+ * Why a sun trigger has no next fire: the event does not happen at that place in that season.
+ *
+ * A sun event that does not occur — `night` in a Berlin summer, `sunset` in a polar summer —
+ * comes back from the extension as `Invalid Date`, the trigger never arms, and the console showed
+ * an active automation with a blank next fire and no reason. This names the event, the place and
+ * the season, so a person can tell a broken automation from one waiting for the sun to come back.
+ *
+ * @param {Record<string, any>|undefined} trigger the trigger as the definition has it
+ * @param {number} [now] the instant the season is read from, in epoch milliseconds
+ * @returns {string|undefined} the sentence, or undefined when the trigger is not a sun event
+ */
+export function sunEventUnavailable(trigger, now = Date.now()) {
+  if (!trigger || typeof trigger !== 'object' || triggerKind(trigger) !== 'suncalc') return undefined;
+  const season = SEASON_BY_MONTH[new Date(now).getMonth()];
+  return `The sun does not reach “${sunEventText(trigger.time)}” at ${placeText(trigger)} in ${season}, so this trigger cannot fire until it occurs again.`;
+}
+
 /**
  * Describe an automation's trigger.
  *

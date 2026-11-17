@@ -28,6 +28,14 @@ export function displayText(text) {
   return String(text).replace(UNSAFE_DISPLAY, DISPLAY_PLACEHOLDER);
 }
 
+// The shape a clock trigger is written in: `HH:MM`, with seconds when the engine's own key has
+// them (`07:30:00`).
+const CLOCK_TIME = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+
+// The zone a time is shown in, when the browser can name it. Read once: the zone does not change
+// while a page is open, and a render should not pay for the lookup.
+let cachedZone;
+
 /**
  * A timestamp the console shows: the clock time when it is today, otherwise the date and time.
  *
@@ -81,6 +89,73 @@ export function clock(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * The next moment a clock trigger fires, computed in the local calendar rather than by adding
+ * milliseconds to a stamp.
+ *
+ * A day is not always 24 hours: on the two days a year the clock moves it is 23 or 25. Adding
+ * `86_400_000` to today's 02:30 therefore lands at 03:30 or 01:30 tomorrow, and the console showed
+ * a time the engine would not honour. The engine re-derives the wall time every midnight, so the
+ * console has to do the same: set the clock on today's date, and when that has passed, advance the
+ * calendar date and set the clock again.
+ *
+ * Setting the clock on a date the hour is missing or repeated is also how the engine resolves it —
+ * `02:30` on the spring-forward day normalises to `03:30`, and on the autumn day it is the first
+ * `02:30` — so the two agree on the day the clock moves as well as on every other.
+ *
+ * @param {string|undefined} time the trigger's clock time, `HH:MM` or `HH:MM:SS`
+ * @param {number} [now] the instant to compute from, in epoch milliseconds
+ * @returns {Date|undefined} the next occurrence, or undefined when the text is not a clock time
+ */
+export function nextOccurrence(time, now = Date.now()) {
+  const match = CLOCK_TIME.exec(String(time ?? '').trim());
+  if (!match) return undefined;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] ?? 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) return undefined;
+  const today = new Date(now);
+  today.setHours(hours, minutes, seconds, 0);
+  if (today.getTime() > now) return today;
+  // Advance the date first, then set the clock: the offset of the target day is what the setter
+  // resolves against, so 02:30 tomorrow is 02:30 tomorrow whatever the offset.
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  next.setHours(hours, minutes, seconds, 0);
+  return next;
+}
+
+/**
+ * The next fire of a trigger the console holds the definition for, or undefined when it cannot
+ * say: a sun event's time comes from the extension, and an event trigger has none at all.
+ *
+ * @param {Record<string, any>|undefined} trigger the trigger as the definition has it
+ * @param {number} [now] the instant to compute from, in epoch milliseconds
+ * @returns {Date|undefined} the next occurrence, when the trigger is a clock time
+ */
+export function nextFireOf(trigger, now = Date.now()) {
+  if (!trigger || typeof trigger !== 'object') return undefined;
+  return nextOccurrence(trigger.time, now);
+}
+
+/**
+ * The name of the zone times are rendered in, so a screen can say which clock it is reading. The
+ * console renders in the browser's zone; the instant is the extension's, the words are the
+ * viewer's.
+ *
+ * @returns {string} an IANA zone name such as `Europe/Berlin`, or an empty string when unknown
+ */
+export function zoneLabel() {
+  if (cachedZone === undefined) {
+    try {
+      cachedZone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+    } catch {
+      cachedZone = '';
+    }
+  }
+  return cachedZone;
 }
 
 /**

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../src/describe.js';
+import {
+  describeAction,
+  describeCondition,
+  describeEvent,
+  describeTrigger,
+  eventTypeLabel,
+  sunEventUnavailable,
+} from '../src/describe.js';
 
 // Entries below are the shapes `src/automations.ts` writes into a definition and into an event
 // record. Each one becomes an identifier plus parts in words, never JSON.
@@ -257,6 +264,40 @@ describe('describeEvent', () => {
   it('says nothing for an unknown event type', () => {
     assert.equal(describeEvent({ type: 'something new' }), '');
     assert.equal(describeEvent(undefined), '');
+  });
+});
+
+describe('sunEventUnavailable', () => {
+  // The extension arms nothing when a sun event does not happen at that place that day, and the
+  // console used to show an active automation with a blank next fire and no reason. These are the
+  // sentences that replaced the blank.
+  const JUNE = Date.parse('2026-06-15T12:00:00Z');
+  const DECEMBER = Date.parse('2026-12-15T12:00:00Z');
+
+  it('names the event, the place and the season', () => {
+    const sentence = sunEventUnavailable({ time: 'night', latitude: 52.52, longitude: 13.405 }, JUNE);
+    assert.equal(
+      sentence,
+      'The sun does not reach “night” at 52.52, 13.405 in summer, so this trigger cannot fire until it occurs again.',
+    );
+  });
+
+  it('reads the season from the month it is asked about', () => {
+    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, DECEMBER), /in winter/);
+    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, Date.parse('2026-03-15T12:00:00Z')), /in spring/);
+    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, Date.parse('2026-10-15T12:00:00Z')), /in autumn/);
+  });
+
+  it('speaks of the place in words when the definition names no coordinates', () => {
+    const sentence = sunEventUnavailable({ time: 'nightEnd' }, JUNE);
+    assert.match(sentence, /“night end”/);
+    assert.match(sentence, /at this place/);
+  });
+
+  it('says nothing about a trigger that is not a sun event', () => {
+    assert.equal(sunEventUnavailable({ time: '07:30' }, JUNE), undefined);
+    assert.equal(sunEventUnavailable({ entity: 'Lamp', action: 'on' }, JUNE), undefined);
+    assert.equal(sunEventUnavailable(undefined, JUNE), undefined);
   });
 });
 

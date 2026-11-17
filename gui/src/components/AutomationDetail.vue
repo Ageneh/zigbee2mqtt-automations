@@ -60,11 +60,18 @@ export function actionTargetMissing(definition) {
 </script>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
-import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
+import {
+  describeAction,
+  describeCondition,
+  describeEvent,
+  describeTrigger,
+  eventTypeLabel,
+  sunEventUnavailable,
+} from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, formatTime, humanise, kindLabel } from '../format.js';
+import { displayText, formatTime, humanise, kindLabel, nextFireOf, relative, zoneLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -123,6 +130,47 @@ const conditions = computed(() => toList(definition.value?.condition));
 const actions = computed(() => toList(definition.value?.action));
 const active = computed(() => definition.value?.active !== false);
 const pendingFor = computed(() => props.summary?.pending_for);
+
+// The clock the page measures against. It ticks, so a page left open across midnight recomputes
+// the next fire instead of keeping the one it computed yesterday.
+const now = ref(Date.now());
+let clockTimer;
+
+/**
+ * The next moment this automation fires.
+ *
+ * A clock trigger is computed here, in the local calendar, rather than read from the extension:
+ * the extension's published stamp is derived by adding a day of milliseconds, which is an hour out
+ * on the two days a year the clock moves. A sun event's time is the extension's own calculation of
+ * where the sun is, so its published stamp is the only value the console has.
+ *
+ * @returns {Date|undefined} the next fire, or undefined when the automation has none
+ */
+const nextFire = computed(() => {
+  const occurrences = triggers.value
+    .filter((trigger) => triggerKindOf(trigger) === 'time')
+    .map((trigger) => nextFireOf(trigger, now.value))
+    .filter((occurrence) => occurrence !== undefined)
+    .sort((left, right) => left.getTime() - right.getTime());
+  if (occurrences.length > 0) return occurrences[0];
+  const published = props.summary?.next_fire;
+  if (!published) return undefined;
+  const date = new Date(published);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+});
+
+/**
+ * Why an active automation has no next fire, when the reason is a sun event that does not happen
+ * at that place in this season. Without this the page showed an active automation with a blank
+ * next fire and no explanation.
+ *
+ * @returns {string|undefined} the sentence, or undefined when there is nothing to explain
+ */
+const sunUnavailable = computed(() => {
+  if (!active.value || nextFire.value) return undefined;
+  const sunTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'suncalc');
+  return sunTrigger ? sunEventUnavailable(sunTrigger, now.value) : undefined;
+});
 
 // Every entry of the definition in the reader's words. The identifier stays separate so the
 // template can print it in the mono face while the payload reads as prose.
@@ -446,6 +494,21 @@ watch(
   },
 );
 
+// The page's clock: the next fire and the countdown both read it, and a page left open has to move
+// past midnight on its own rather than keep yesterday's answer.
+const CLOCK_TICK_MS = 30_000;
+
+onMounted(() => {
+  clockTimer = setInterval(() => {
+    now.value = Date.now();
+  }, CLOCK_TICK_MS);
+  clockTimer.unref?.();
+});
+
+onUnmounted(() => {
+  clearInterval(clockTimer);
+});
+
 onMounted(load);
 </script>
 
@@ -479,10 +542,28 @@ onMounted(load);
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
+    <!-- What the engine will do next, in the calendar rather than by arithmetic on a stamp: the
+         next fire is recomputed from the trigger as the clock ticks, so a page left open past
+         midnight does not keep yesterday's answer. -->
+    <div v-if="!creating" class="fd-card fd-row fd-row-wrap" data-testid="next-fire">
+      <span class="fd-label">next fire</span>
+      <template v-if="nextFire">
+        <span class="fd-mono">{{ formatTime(nextFire.toISOString()) }}</span>
+        <span class="fd-muted">· {{ relative(nextFire.toISOString(), now) }}</span>
+        <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+      </template>
+      <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
+      <span v-else-if="active" class="fd-muted">not scheduled</span>
+      <span v-else class="fd-muted">inactive, so nothing is scheduled</span>
+    </div>
+
     <div v-if="pendingFor" class="fd-card fd-row fd-row-wrap" data-testid="pending-for">
       <span class="fd-label">waiting to fire</span>
       <span class="fd-mono">runs at {{ formatTime(pendingFor.fires_at) }}</span>
       <span class="fd-muted">countdown started {{ formatTime(pendingFor.started) }}</span>
+      <span class="fd-muted">
+        · about {{ relative(pendingFor.fires_at, now) }}; the extension counts elapsed time, so a clock change does not move it
+      </span>
     </div>
 
     <div v-if="definition && !creating" class="fd-panel fd-stack">
