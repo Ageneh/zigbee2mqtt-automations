@@ -297,6 +297,9 @@ describe('FIX-15 a missing scene is skipped, not thrown', () => {
       assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/desk/set', payload: { state: 'ON' } }], 'the sibling action still ran');
       const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'bedtime');
       assert.match(summary.last_error.message, /evening/, JSON.stringify(summary));
+      // The positive control for the class: a genuine failure says it is one, so the console keeps
+      // rendering it as an error and never as a late or missed trigger.
+      assert.equal(summary.last_error.kind, 'error', JSON.stringify(summary));
     } finally {
       teardown(fixture);
     }
@@ -500,6 +503,47 @@ describe('FIX-22 a failing subscribe does not end the process', () => {
     } finally {
       clock.restore();
       removeConfigDir(dir);
+    }
+  });
+});
+
+describe('the summary names the definition its next fire was computed from', () => {
+  it('publishes the hash the read op returns, and a new one when the definition changes', async () => {
+    // A page that read the definition earlier compares its hash with this one, so it never pairs one
+    // version's trigger line with another version's next fire.
+    const fixture = setup({ automations: { morning: { trigger: { time: '07:00:00' }, action: LAMP_ON } } });
+    try {
+      await fixture.extension.start();
+      const read = request(fixture.host, 'read', { name: 'morning' });
+      assert.equal(read.status, 'ok', JSON.stringify(read));
+      const first = latestState(fixture.host).automations.find((automation) => automation.name === 'morning');
+      assert.equal(first.definition_hash, read.data.hash, 'the summary names the version it describes');
+
+      const saved = request(fixture.host, 'save', {
+        name: 'morning',
+        definition: { trigger: { time: '08:00:00' }, action: LAMP_ON },
+        expected_hash: read.data.hash,
+      });
+      assert.equal(saved.status, 'ok', JSON.stringify(saved));
+      const second = latestState(fixture.host).automations.find((automation) => automation.name === 'morning');
+      assert.notEqual(second.definition_hash, first.definition_hash, 'a changed definition is a different version');
+      assert.equal(second.definition_hash, request(fixture.host, 'read', { name: 'morning' }).data.hash);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('publishes the same hash while the definition is unchanged', async () => {
+    const fixture = setup({ automations: { morning: { trigger: { time: '07:00:00' }, action: LAMP_ON } } });
+    try {
+      await fixture.extension.start();
+      const before = latestState(fixture.host).automations[0].definition_hash;
+      // A state frame moves for reasons that are not a definition change: a run, an event, a reload.
+      request(fixture.host, 'run', { name: 'morning', honour_conditions: false });
+      const after = latestState(fixture.host).automations[0].definition_hash;
+      assert.equal(after, before, 'an unchanged definition keeps its version');
+    } finally {
+      teardown(fixture);
     }
   });
 });

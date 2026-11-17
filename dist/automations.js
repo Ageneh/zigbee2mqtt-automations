@@ -927,10 +927,21 @@ class AutomationsExtension {
             return;
         this.runtimeOf(name).last_run = { at: new Date().toISOString(), outcome };
     }
-    recordError(name, message) {
+    /**
+     * Record the latest thing that happened to an automation, with the class the console reads.
+     *
+     * @param name the automation's name
+     * @param message the log line, which is what a genuine error is shown as
+     * @param kind what this record is: a failure, a late fire, or a missed trigger
+     * @param trigger for a late or missed trigger, the trigger and its times
+     */
+    recordError(name, message, kind = 'error', trigger) {
         if (!name)
             return;
-        this.runtimeOf(name).last_error = { at: new Date().toISOString(), message };
+        const record = { at: new Date().toISOString(), message, kind };
+        if (trigger)
+            record.trigger = trigger;
+        this.runtimeOf(name).last_error = record;
     }
     /**
      * Run a callback and contain anything it throws. Replaces the module-level runSafely helper so a
@@ -1134,6 +1145,10 @@ class AutomationsExtension {
             summary.last_run = runtime.last_run;
         if (runtime?.last_error)
             summary.last_error = runtime.last_error;
+        // Published beside the next fire it was computed from, so a page can tell whether the trigger
+        // line it read earlier still describes the definition behind that fire.
+        if (this.definitions[name] !== undefined)
+            summary.definition_hash = this.hashOf(this.definitions[name]);
         const nextFire = this.nextFireDetail(name);
         if (nextFire) {
             summary.next_fire = nextFire.iso;
@@ -1801,18 +1816,22 @@ class AutomationsExtension {
     settleOccurrence(automation, key, dueAt, nowMs) {
         const overdueMs = nowMs - dueAt;
         const should = new Date(dueAt).toISOString();
+        // The log line names the due time on the engine's own clock. An ISO instant here would be read
+        // beside screens that render the host zone, and it is the one sentence a person would use to
+        // work out what went wrong.
+        const dueClock = formatClockSeconds(localClockSeconds(new Date(dueAt)));
         this.guard(`Overdue time trigger [${automation.name}]`, automation.name, () => {
             this.markSettled(automation, dueAt, key);
             if (overdueMs < LATE_FIRE_MS) {
-                const message = `time trigger ${key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 1000)} s; running it late`;
+                const message = `time trigger ${key} should have fired at ${dueClock}, the clock passed it by ${Math.round(overdueMs / 1000)} s; running it late`;
                 this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
-                this.recordError(automation.name, message);
+                this.recordError(automation.name, message, 'late', { time: key, due_at: should, late_ms: overdueMs });
                 this.fireTimeTrigger(automation, key, overdueMs);
             }
             else {
-                const message = `time trigger ${key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 60000)} min; skipped as missed`;
+                const message = `time trigger ${key} should have fired at ${dueClock}, the clock passed it by ${Math.round(overdueMs / 60000)} min; skipped as missed`;
                 this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
-                this.recordError(automation.name, message);
+                this.recordError(automation.name, message, 'missed', { time: key, due_at: should });
                 this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'missed', trigger: { kind: 'time', time: key, due_at: should }, error: message });
             }
         });

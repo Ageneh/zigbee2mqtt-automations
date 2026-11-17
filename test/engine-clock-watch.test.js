@@ -86,12 +86,23 @@ describe('a trigger the clock was carried past', () => {
       assert.equal(fixture.firedAt.length, 0, 'nothing ran during the suspend');
       fixture.clock.tick(WATCH_MS);
       assert.equal(fixture.firedAt.length, 1, 'the watch ran the skipped trigger');
-      const late = fixture.host.logLines.filter((line) => line.level === 'warning' && /should have fired at 2026-06-15T06:00:00.000Z/.test(line.message));
-      assert.equal(late.length, 1, `a warning names the due instant: ${JSON.stringify(fixture.host.logLines.map((l) => l.message).slice(-4))}`);
+      // The log line names the due time on the host clock, never a UTC instant: an ISO stamp beside
+      // screens that render the host zone is a claim about a time in another zone.
+      const late = fixture.host.logLines.filter((line) => line.level === 'warning' && /should have fired at 08:00:00/.test(line.message));
+      assert.equal(late.length, 1, `a warning names the due time: ${JSON.stringify(fixture.host.logLines.map((l) => l.message).slice(-4))}`);
+      assert.doesNotMatch(late[0].message, /\d{4}-\d{2}-\d{2}T/, 'no ISO instant in the sentence');
       const triggered = events(fixture.host).filter((event) => event.type === 'triggered');
       assert.equal(triggered.length, 1);
       assert.ok(triggered[0].trigger.late_ms >= 4 * MINUTE, 'the event says how late it ran');
-      assert.match(latestState(fixture.host).automations[0].last_error.message, /running it late/);
+      // A late fire is the engine following its rules, not a failure. It is still recorded — a
+      // trigger that fires late every night is a fault the owner must see — but with the class that
+      // says so, so the console states it as a late fire rather than as an error.
+      const summary = latestState(fixture.host).automations[0];
+      assert.equal(summary.last_error?.kind, 'late', JSON.stringify(summary));
+      assert.equal(summary.last_error.trigger.time, '08:00:00');
+      assert.equal(summary.last_error.trigger.due_at, '2026-06-15T06:00:00.000Z');
+      assert.ok(summary.last_error.trigger.late_ms >= 4 * MINUTE, 'the record says how late it ran');
+      assert.doesNotMatch(summary.last_error.message, /\d{4}-\d{2}-\d{2}T/, 'the message carries no ISO instant');
       // The same occurrence never runs again, and tomorrow's is armed.
       fixture.clock.tick(HOUR);
       assert.equal(fixture.firedAt.length, 1, 'still once');
@@ -113,9 +124,7 @@ describe('a trigger the clock was carried past', () => {
       const missed = events(fixture.host).filter((event) => event.type === 'missed');
       assert.equal(missed.length, 1);
       assert.equal(missed[0].trigger.due_at, '2026-06-15T06:00:00.000Z');
-      const warning = fixture.host.logLines.filter(
-        (line) => line.level === 'warning' && /should have fired at 2026-06-15T06:00:00.000Z/.test(line.message) && /missed/.test(line.message),
-      );
+      const warning = fixture.host.logLines.filter((line) => line.level === 'warning' && /should have fired at 08:00:00/.test(line.message) && /missed/.test(line.message));
       assert.equal(warning.length, 1, 'a visible log line names the time it should have fired');
       fixture.clock.tick(2 * HOUR);
       assert.equal(fixture.firedAt.length, 0, 'it is not run later either');
@@ -248,7 +257,9 @@ describe('a suspend that crosses midnight', () => {
       const triggered = events(fixture.host).filter((event) => event.type === 'triggered');
       assert.equal(triggered.length, 1);
       assert.ok(triggered[0].trigger.late_ms >= 5 * MINUTE, 'the event says how late it ran');
-      assert.match(latestState(fixture.host).automations[0].last_error.message, /running it late/);
+      const summary = latestState(fixture.host).automations[0];
+      assert.equal(summary.last_error?.kind, 'late', JSON.stringify(summary));
+      assert.equal(summary.last_error.trigger.due_at, '2026-06-16T06:00:00.000Z');
       fixture.clock.tick(HOUR);
       assert.equal(fixture.firedAt.length, 1, 'still once');
       fixture.clock.tick(24 * HOUR);
@@ -265,7 +276,11 @@ describe('a suspend that crosses midnight', () => {
       const missed = events(fixture.host).filter((event) => event.type === 'missed');
       assert.equal(missed.length, 1, 'one missed event');
       assert.equal(missed[0].trigger.due_at, '2026-06-16T06:00:00.000Z');
-      assert.match(latestState(fixture.host).automations[0].last_error.message, /skipped as missed/);
+      const summary = latestState(fixture.host).automations[0];
+      assert.equal(summary.last_error?.kind, 'missed', JSON.stringify(summary));
+      assert.equal(summary.last_error.trigger.time, '08:00:00');
+      assert.equal(summary.last_error.trigger.due_at, '2026-06-16T06:00:00.000Z');
+      assert.doesNotMatch(summary.last_error.message, /\d{4}-\d{2}-\d{2}T/, 'the message carries no ISO instant');
       fixture.clock.tick(2 * HOUR);
       assert.equal(fixture.firedAt.length, 0, 'it is not run later either');
       fixture.clock.tick(24 * HOUR);
