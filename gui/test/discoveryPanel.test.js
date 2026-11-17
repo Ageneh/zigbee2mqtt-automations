@@ -161,6 +161,32 @@ describe('DiscoveryPanel', () => {
     assert.doesNotMatch(html, /bridge\/devices/);
   });
 
+  // W2-14: after the window opens the person is holding the device and needs the procedure, not a
+  // second description of the button that started it.
+  it('tells the person what to do once the pairing window is open', async () => {
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ permit_join: { active: true, end: Date.now() + 240_000, stale: false } }),
+      }),
+    );
+    const guidance = html.slice(html.indexOf('data-testid="pairing-guidance"'));
+    assert.match(guidance, /hold the device's pairing button until it blinks/);
+    assert.match(guidance, /appear under Devices below/);
+    assert.match(guidance, /closes on its own when the countdown ends/);
+    assert.doesNotMatch(guidance, /Nothing happens until you press this/);
+  });
+
+  it('describes the button while the window is still closed', async () => {
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ permit_join: { active: false, end: null, stale: false } }),
+      }),
+    );
+    const guidance = html.slice(html.indexOf('data-testid="pairing-guidance"'));
+    assert.match(guidance, /Opens zigbee2mqtt's pairing window for four minutes/);
+    assert.doesNotMatch(guidance, /hold the device's pairing button/);
+  });
+
   // WP-11: the vocabulary is zigbee2mqtt in copy; `broker` stays in the connection indicator only.
   it('calls it zigbee2mqtt, not z2m', async () => {
     const html = await render(components.DiscoveryPanel, { discovery: model() });

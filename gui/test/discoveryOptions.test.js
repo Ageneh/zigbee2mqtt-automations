@@ -83,6 +83,59 @@ describe('entityGroups', () => {
   });
 });
 
+describe('entityGroups when the picker would be empty (M3)', () => {
+  /**
+   * @param {object} discovery discovery model
+   * @returns {{label: string, items: Array<unknown>, notice: boolean}} the single notice group
+   */
+  function noticeGroup(discovery) {
+    const groups = entityGroups(discovery);
+    assert.equal(groups.length, 1, 'one group, so the picker is never blank');
+    assert.equal(groups[0].notice, true);
+    assert.deepEqual(groups[0].items, [], 'a notice is not an option');
+    return groups[0];
+  }
+
+  it('says zigbee2mqtt has not reported anything yet', () => {
+    assert.match(noticeGroup(undefined).label, /^zigbee2mqtt has not reported anything yet\./);
+  });
+
+  it('says the bridge is not answering when it is not reachable', () => {
+    const label = noticeGroup({ reachable: false, devices: [], groups: [], config_entities: [] }).label;
+    assert.match(label, /^zigbee2mqtt isn't answering/);
+    assert.match(label, /Discovery page/);
+  });
+
+  it('says a fresh zigbee2mqtt is not reporting devices yet', () => {
+    const label = noticeGroup({ reachable: true, devices: [], groups: [], config_entities: [] }).label;
+    assert.match(label, /^zigbee2mqtt is not reporting devices yet\./);
+    assert.match(label, /pair the device on the Discovery page/);
+  });
+
+  it('counts the published devices that have no name yet', () => {
+    const one = noticeGroup({ reachable: true, devices: [{ model: 'M' }], groups: [], config_entities: [] }).label;
+    assert.match(one, /1 device without a name yet/);
+    const two = noticeGroup({
+      reachable: true,
+      devices: [{ model: 'M' }, { model: 'M' }],
+      groups: [],
+      config_entities: [],
+    }).label;
+    assert.match(two, /2 devices without a name yet/);
+  });
+
+  it('keeps the vocabulary zigbee2mqtt, never z2m', () => {
+    for (const discovery of [undefined, { reachable: false }, { reachable: true, devices: [] }]) {
+      assert.doesNotMatch(noticeGroup(discovery).label, /z2m/);
+    }
+  });
+
+  it('adds no notice when there is something to pick', () => {
+    const groups = entityGroups(withDevice('Lamp'));
+    assert.equal(groups.some((group) => group.notice === true), false);
+  });
+});
+
 describe('sceneGroups', () => {
   it('keeps one entry per scene name and labels its owner', () => {
     const groups = sceneGroups({

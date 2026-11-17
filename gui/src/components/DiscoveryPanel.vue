@@ -169,7 +169,14 @@ function capabilityList(device) {
       <div v-else-if="!reachable" class="fd-note" data-testid="pairing-disabled-reason">
         zigbee2mqtt isn't answering, so the pairing window is unknown and can't be changed.
       </div>
-      <div v-else class="fd-note">
+      <!-- W2-14: while the window is open the person is holding the device, so the note is the
+           procedure, not a description of the button that started it. -->
+      <div v-else-if="permitActive" class="fd-note" data-testid="pairing-guidance">
+        Now hold the device's pairing button until it blinks. New devices appear under Devices
+        below, usually within a minute. The window closes on its own when the countdown ends, or
+        now if you press Close now.
+      </div>
+      <div v-else class="fd-note" data-testid="pairing-guidance">
         Opens zigbee2mqtt's pairing window for four minutes. Nothing happens until you press this.
       </div>
     </div>

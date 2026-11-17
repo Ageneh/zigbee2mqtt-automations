@@ -16,12 +16,31 @@ function marker(hint) {
 }
 
 /**
+ * Why a picker has nothing to offer, in words a person reads. An empty list looks like the console
+ * is broken or like the house has no devices; it is neither, so it says which state it is in.
+ *
  * @param {any} discovery discovery model from the backend
- * @returns {Array<{label: string, items: Array<{value: string, label: string, disabled: boolean, hint?: string}>}>} option groups
+ * @returns {string} one sentence naming the reason and the escape hatch
+ */
+export function entityGroupsNotice(discovery) {
+  if (!discovery) return 'zigbee2mqtt has not reported anything yet. You can type a name.';
+  if (discovery.reachable !== true) {
+    return "zigbee2mqtt isn't answering, so there is no live list. You can type a name, or pair the device on the Discovery page.";
+  }
+  const unnamed = (discovery.devices ?? []).filter((device) => !device?.friendly_name).length;
+  if (unnamed > 0) {
+    return `zigbee2mqtt reports ${unnamed} device${unnamed === 1 ? '' : 's'} without a name yet, so nothing can be picked. You can type a name.`;
+  }
+  return 'zigbee2mqtt is not reporting devices yet. You can type a name, or pair the device on the Discovery page.';
+}
+
+/**
+ * @param {any} discovery discovery model from the backend
+ * @returns {Array<{label: string, items: Array<{value: string, label: string, disabled: boolean, hint?: string}>, notice?: boolean}>} option groups
  */
 export function entityGroups(discovery) {
-  if (!discovery) return [];
   const groups = [];
+  if (!discovery) return [{ label: entityGroupsNotice(discovery), items: [], notice: true }];
   const seen = new Set();
   const stale = discovery.reachable !== true;
 
@@ -73,6 +92,9 @@ export function entityGroups(discovery) {
     });
   }
 
+  // M3: an empty picker is a dead end unless it says why. The notice group is not an optgroup; the
+  // picker renders its label as a note above the select.
+  if (groups.length === 0) groups.push({ label: entityGroupsNotice(discovery), items: [], notice: true });
   return groups;
 }
 
