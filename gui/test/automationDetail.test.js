@@ -4,6 +4,8 @@ import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { CONFLICT_MESSAGE, duplicateMessage } from '../src/saveFlow.js';
+import { buildDefinition } from '../src/definitionModel.js';
+import { seedEditor } from '../src/editorState.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -11,6 +13,7 @@ import { CONFLICT_MESSAGE, duplicateMessage } from '../src/saveFlow.js';
 // definitionModel.js and is tested there.
 let server;
 let components;
+let firstSave;
 
 before(async () => {
   // api.js resolves its request base from the document at module load; a server render needs the
@@ -22,8 +25,11 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
   });
+  // The page's first-save decisions are exported from the component module, because a server
+  // render cannot press Save: the module object carries them beside the component.
+  firstSave = await server.ssrLoadModule('/src/components/AutomationDetail.vue');
   components = {
-    AutomationDetail: (await server.ssrLoadModule('/src/components/AutomationDetail.vue')).default,
+    AutomationDetail: firstSave.default,
     DefinitionEditor: (await server.ssrLoadModule('/src/components/DefinitionEditor.vue')).default,
   };
 });
@@ -232,5 +238,56 @@ describe('AutomationDetail', () => {
       error: duplicateMessage('Kitchen light'),
     });
     assert.doesNotMatch(duplicate, /Load the saved version/);
+  });
+
+  // W2-02, O1 and O3: the three things that decide whether a newcomer's first save lands. The page
+  // exports its two refusals because a server render cannot press Save, so the tests drive the
+  // decision the button calls and render the dialog for the seed.
+  describe('the first save', () => {
+    /**
+     * @returns {Record<string, unknown>} the definition the editor builds from the blank it is given
+     */
+    function blankAsSaved() {
+      const rows = seedEditor(firstSave.BLANK_DEFINITION);
+      return buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions });
+    }
+
+    // W2-02: the blank action carries the payload the engine accepts, so the payload field is not
+    // the second reason the untouched save is refused.
+    it('seeds a new action with a payload the engine accepts (W2-02)', async () => {
+      const html = await render(components.AutomationDetail, { name: '' });
+      assert.match(html, /<option value="turn_on" selected>/);
+      // The same seed survives the round trip the editor performs, so an untouched save sends it.
+      assert.deepEqual(blankAsSaved(), firstSave.BLANK_DEFINITION);
+    });
+
+    // O1: the trigger half of the refusal, caught before the request goes out, in the sentence the
+    // trigger card carries under it.
+    it('refuses a blank trigger locally, in the note’s own sentence (O1)', () => {
+      const next = blankAsSaved();
+      const index = firstSave.firstTriggerWithoutCriterion(next);
+      assert.equal(index, 0);
+      const refusal = firstSave.triggerCriterionMessage(index);
+      assert.equal(refusal, 'Trigger 1 needs something to watch: fill Action, Attribute or State.');
+      const sentence = 'needs something to watch: fill Action, Attribute or State.';
+      assert.ok(firstSave.TRIGGER_CRITERION_NOTE.endsWith(sentence));
+      assert.ok(refusal.endsWith(sentence));
+
+      // A trigger that does carry a criterion passes: the check refuses the blank one, not every one.
+      const filled = buildDefinition({
+        triggers: seedEditor({ trigger: [{ entity: 'lamp_hall', action: 'on' }] }).triggers,
+        actions: seedEditor({ action: [{ entity: 'lamp_hall', payload: 'turn_on' }] }).actions,
+      });
+      assert.equal(firstSave.firstTriggerWithoutCriterion(filled), -1);
+    });
+
+    // O3: the seeded payload must not let an action with nothing to switch through the local guard.
+    it('keeps the at-least-one-action guard effective (O3)', () => {
+      assert.equal(firstSave.actionTargetMissing(blankAsSaved()), true);
+      assert.equal(firstSave.ACTION_REQUIRED_MESSAGE, 'Add at least one action.');
+      assert.equal(firstSave.actionTargetMissing({ action: [] }), true);
+      assert.equal(firstSave.actionTargetMissing({ action: [{ entity: 'lamp_hall', payload: 'turn_on' }] }), false);
+      assert.equal(firstSave.actionTargetMissing({ action: [{ scene: 'Evening' }] }), false);
+    });
   });
 });

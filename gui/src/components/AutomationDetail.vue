@@ -1,3 +1,64 @@
+<script>
+// The two refusals the first save needs live here, next to the page rather than in the editor
+// dialog: the dialog decides whether a row is empty, and these decide whether the row the person
+// built can ever fire. Exported because a server render cannot press Save, so the tests call the
+// decision itself.
+
+// What the trigger card says under it, and what the page refuses with when the trigger is still
+// blank. One sentence, so the note and the refusal cannot drift apart.
+export const TRIGGER_CRITERION_NOTE = 'A trigger needs something to watch: fill Action, Attribute or State.';
+
+// The dialog's own wording for a missing action, kept identical so the person reads one sentence
+// whichever of the two places catches it.
+export const ACTION_REQUIRED_MESSAGE = 'Add at least one action.';
+
+// The definition a new automation starts from: one empty trigger and one action seeded with the
+// payload the scene editor already uses (`SceneList.vue`). A blank payload is a value the engine
+// refuses, so an untouched first save would fail on it as well as on the trigger.
+export const BLANK_DEFINITION = { trigger: [{}], action: [{ payload: 'turn_on' }] };
+
+/**
+ * The note's sentence, aimed at the trigger that is missing the criterion.
+ *
+ * @param {number} index the trigger's position in the definition
+ * @returns {string} the refusal the editor's error slot shows
+ */
+export function triggerCriterionMessage(index) {
+  return `Trigger ${index + 1} needs something to watch: fill Action, Attribute or State.`;
+}
+
+/**
+ * The first trigger the engine would refuse for having no criterion: a time trigger always has
+ * one, an event trigger needs one of `action`, `attribute` or `state` (`src/automations.ts:770`).
+ *
+ * @param {Record<string, unknown>|undefined} definition the definition the editor built
+ * @returns {number} its position, or -1 when every trigger has one
+ */
+export function firstTriggerWithoutCriterion(definition) {
+  const triggers = Array.isArray(definition?.trigger) ? definition.trigger : [];
+  return triggers.findIndex(
+    (trigger) =>
+      trigger?.time === undefined &&
+      trigger?.action === undefined &&
+      trigger?.attribute === undefined &&
+      trigger?.state === undefined,
+  );
+}
+
+/**
+ * Whether the definition holds no action that can run. A seeded payload is not an action: the
+ * engine refuses one without an `entity` or a `scene` (`src/automations.ts:804`), so the guard
+ * looks at the target rather than at how many keys the row has.
+ *
+ * @param {Record<string, unknown>|undefined} definition the definition the editor built
+ * @returns {boolean} whether the save must be refused
+ */
+export function actionTargetMissing(definition) {
+  const actions = Array.isArray(definition?.action) ? definition.action : [];
+  return actions.length === 0 || actions.every((action) => action?.entity === undefined && action?.scene === undefined);
+}
+</script>
+
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
@@ -33,11 +94,8 @@ const props = defineProps({
 
 const emit = defineEmits(['back', 'changed', 'created']);
 
-// The definition a new automation starts from: one empty trigger and one empty action.
-const BLANK = { trigger: [{}], action: [{}] };
-
 const creating = computed(() => props.name === '');
-const definition = ref(props.definition ?? (creating.value ? BLANK : undefined));
+const definition = ref(props.definition ?? (creating.value ? BLANK_DEFINITION : undefined));
 const hash = ref(undefined);
 const testResult = ref(props.testResult);
 const runResult = ref(props.runResult);
@@ -232,6 +290,31 @@ async function confirmRemove() {
 }
 
 /**
+ * Put a refusal in the editor's error slot and bring it into view.
+ *
+ * The slot sits at the top of the dialog and Save at the bottom of a body that scrolls, so a person
+ * who scrolled down to review their action presses a button that re-enables and nothing else. The
+ * scroll is a DOM step rather than a component one because the slot belongs to the dialog: the page
+ * only knows the message it hands over.
+ *
+ * @param {string|undefined} message the sentence to show, or `undefined` to clear the slot
+ * @param {{conflict?: boolean}} [options] whether the slot also offers the reload
+ */
+function setEditorError(message, { conflict = false } = {}) {
+  editorError.value = message;
+  editorConflict.value = conflict;
+  if (!message) return;
+  revealEditorError();
+}
+
+async function revealEditorError() {
+  if (typeof document === 'undefined') return;
+  await nextTick();
+  const alert = document.querySelector('.fd-scrim .fd-error');
+  if (typeof alert?.scrollIntoView === 'function') alert.scrollIntoView({ block: 'nearest' });
+}
+
+/**
  * Save the definition the editor built. Every refusal lands in the editor's own error slot: the
  * page banner is behind the dialog scrim, where the person cannot read it. The decision itself
  * lives in saveFlow.js, which refuses a duplicate name before writing anything.
@@ -241,8 +324,19 @@ async function confirmRemove() {
  * @param {string|undefined} seededHash the hash the editor's rows were built from
  */
 async function save(next, target, seededHash) {
-  editorError.value = undefined;
-  editorConflict.value = false;
+  setEditorError(undefined);
+  // Both of these are refused before the request, because the request would refuse them too and
+  // the person would pay a round-trip to read the same sentence. A trigger with no criterion never
+  // fires; an action with a payload but no entity or scene has nothing to switch.
+  const withoutCriterion = firstTriggerWithoutCriterion(next);
+  if (withoutCriterion !== -1) {
+    setEditorError(triggerCriterionMessage(withoutCriterion));
+    return;
+  }
+  if (actionTargetMissing(next)) {
+    setEditorError(ACTION_REQUIRED_MESSAGE);
+    return;
+  }
   savingEditor.value = true;
   try {
     const result = await saveDefinition({
@@ -262,15 +356,16 @@ async function save(next, target, seededHash) {
         try {
           const disk = await resolveConflict('keep', { api, target });
           hash.value = disk.hash;
-          editorConflict.value = true;
         } catch (failure) {
           // The hash could not be adopted, so a second save would be refused again. Say why rather
           // than leave the person pressing a button whose refusal they cannot act on.
-          editorError.value = failure.message;
+          setEditorError(failure.message);
           return;
         }
+        setEditorError(result.error, { conflict: true });
+        return;
       }
-      editorError.value = result.error;
+      setEditorError(result.error);
       return;
     }
     editing.value = false;
@@ -292,11 +387,10 @@ async function save(next, target, seededHash) {
  * it is the only place the reseed token is bumped.
  */
 async function reloadSaved() {
-  editorError.value = undefined;
-  editorConflict.value = false;
+  setEditorError(undefined);
   await load();
   if (error.value) {
-    editorError.value = error.value;
+    setEditorError(error.value);
     return;
   }
   reseedToken.value += 1;
@@ -340,8 +434,7 @@ watch(
     const before = hash.value;
     await load();
     if (!editing.value || creating.value || hash.value === before) return;
-    editorConflict.value = true;
-    editorError.value = CONFLICT_MESSAGE;
+    setEditorError(CONFLICT_MESSAGE, { conflict: true });
   },
 );
 
