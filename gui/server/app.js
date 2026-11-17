@@ -21,6 +21,12 @@ const CONTENT_SECURITY_POLICY =
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
+// The built bundle lives under /assets/ with its content hash in the file name, so a given name
+// never means different bytes. Everything else, the app shell included, keeps the no-store set in
+// setCommonHeaders.
+const IMMUTABLE_ASSET_PREFIX = '/assets/';
+const IMMUTABLE_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
 // A request the client got wrong. Distinct from a bridge failure so the status code is honest.
 class BadRequestError extends Error {
   constructor(message) {
@@ -102,7 +108,28 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       if (segments[0] === 'health' && method === 'GET') {
-        sendJson(response, 200, { ok: true, mqtt: { connected: bridge.connected }, state_loaded: bridge.state !== undefined });
+        // Liveness only: the process is up and serving. The Supervisor watchdog points here, and it
+        // restarts the add-on whenever this stops answering 2xx, so it must stay 200 while the
+        // process is alive even if the broker is down. A dead broker is not fixed by a restart, so
+        // gating this route on the connection would only become a restart loop. The body still
+        // reports the connection so an operator can see it.
+        sendJson(response, 200, {
+          ok: true,
+          mqtt: { connected: bridge.connected === true },
+          state_loaded: bridge.state !== undefined,
+        });
+        return;
+      }
+      if (segments[0] === 'ready' && method === 'GET') {
+        // Readiness: can the console do its job. Answers 503 while the broker is unreachable, for
+        // operators and reverse proxies that want to know whether to route traffic here. It is not
+        // the watchdog target: a restart cannot bring the broker back.
+        const ready = bridge.connected === true;
+        sendJson(response, ready ? 200 : 503, {
+          ok: ready,
+          mqtt: { connected: bridge.connected === true },
+          state_loaded: bridge.state !== undefined,
+        });
         return;
       }
       if (segments[0] === 'state' && method === 'GET') {
@@ -302,7 +329,7 @@ export function createApp({ config, bridge, distDir }) {
     const candidate = path.normalize(path.join(distDir, requested));
     const inside = candidate === distDir || candidate.startsWith(`${distDir}${path.sep}`);
     if (inside && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      sendFile(response, candidate);
+      sendFile(response, candidate, requested.startsWith(IMMUTABLE_ASSET_PREFIX));
       return;
     }
     if (path.extname(requested) !== '') {
@@ -353,11 +380,14 @@ function sendText(response, status, text) {
 /**
  * @param {http.ServerResponse} response outgoing response
  * @param {string} file absolute path inside the build directory
+ * @param {boolean} [immutable] whether the file is a content-hashed asset
  */
-function sendFile(response, file) {
+function sendFile(response, file, immutable = false) {
   const type = CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream';
   const body = fs.readFileSync(file);
-  response.writeHead(200, { 'content-type': type, 'content-length': body.length });
+  const headers = { 'content-type': type, 'content-length': body.length };
+  if (immutable) headers['cache-control'] = IMMUTABLE_ASSET_CACHE_CONTROL;
+  response.writeHead(200, headers);
   response.end(body);
 }
 

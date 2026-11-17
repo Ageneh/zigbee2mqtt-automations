@@ -11,6 +11,8 @@ Automations and scenes extension for zigbee2mqtt (www.zigbee2mqtt.io)
 
 z2auto is a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations), distributed under the Apache-2.0 license. All credit for the original extension goes to its author.
 
+Running the web console as a Home Assistant add-on: see [ADDON.md](ADDON.md) for the install steps, the options table and what `/data` holds.
+
 # Features
 
 ## Automations

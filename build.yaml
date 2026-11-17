@@ -1,8 +1,0 @@
-# The image builds from the literal node:22-alpine stages in Dockerfile, so no per-architecture
-# base image is substituted here. Only labels are declared: they keep the licence and the upstream
-# attribution in the image metadata.
-labels:
-  org.opencontainers.image.title: z2auto console
-  org.opencontainers.image.description: Web console for the z2auto automations and scenes extension
-  org.opencontainers.image.licenses: Apache-2.0
-  org.opencontainers.image.source: https://github.com/Luligu/zigbee2mqtt-automations

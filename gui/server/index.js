@@ -3,15 +3,16 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { AutomationsBridge } from './bridge.js';
 import { loadConfig } from './config.js';
+import { describeMqttError } from './mqttLog.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '..', 'dist');
 
 const config = loadConfig();
 const bridge = new AutomationsBridge(config).start();
-bridge.on('error', (error) => console.error(`[gui] mqtt: ${error.message}`));
+bridge.on('error', (error) => console.error(`[gui] mqtt: ${describeMqttError(error)}`));
 // One line when the broker becomes unreachable, one when it comes back, instead of one per retry.
-bridge.on('connection-error', (error) => console.error(`[gui] mqtt: ${error.message}`));
+bridge.on('connection-error', (error) => console.error(`[gui] mqtt: ${describeMqttError(error)}`));
 bridge.on('recovered', () => console.log('[gui] mqtt: reconnected'));
 
 const server = createApp({ config, bridge, distDir });

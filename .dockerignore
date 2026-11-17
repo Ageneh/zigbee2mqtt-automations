@@ -8,3 +8,6 @@ gui/dist
 .vscode
 .claude
 data
+# Scratch directories hold one-off probes and captured logs; none of it belongs in the image.
+.scratch
+debug
