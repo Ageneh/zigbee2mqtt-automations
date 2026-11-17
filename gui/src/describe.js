@@ -7,15 +7,59 @@
 import { humanise } from './format.js';
 
 /**
- * The entity or scene an entry is about.
+ * The ids a device list knows, and the names it knows them by.
+ *
+ * The same lookup `humanise` does: a discovery device answers to its friendly name and to its IEEE
+ * address, both case-insensitively, so an entry that names `0x00158d0002f19c44` and an entry that
+ * names the lamp agree. An id no device claims is absent from the map rather than mapped to a
+ * guess.
+ *
+ * @param {Array<{friendly_name?: string, ieee_address?: string}>} devices discovery devices
+ * @returns {Map<string, string>} lower-cased id to friendly name
+ */
+function namesByDevice(devices) {
+  const names = new Map();
+  for (const device of devices ?? []) {
+    if (!device || typeof device.friendly_name !== 'string') continue;
+    names.set(device.friendly_name.toLowerCase(), device.friendly_name);
+    if (typeof device.ieee_address === 'string') {
+      names.set(device.ieee_address.toLowerCase(), device.friendly_name);
+    }
+  }
+  return names;
+}
+
+/**
+ * The entity or scene an entry is about, named where a device is known.
  *
  * @param {unknown} entity one id or a list of ids
+ * @param {Map<string, string>} [names] lower-cased id to friendly name; absent means no names known
  * @returns {string} the identifier, or an empty string when the entry names none
  */
-function identifierOf(entity) {
-  if (Array.isArray(entity)) return entity.map(String).join(', ');
+function identifierOf(entity, names = new Map()) {
+  const one = (id) => {
+    const raw = String(id);
+    return names.get(raw.trim().toLowerCase()) ?? raw;
+  };
+  if (Array.isArray(entity)) return entity.map(one).join(', ');
   if (entity === undefined || entity === null) return '';
-  return String(entity);
+  return one(entity);
+}
+
+/**
+ * The words for a trigger's action.
+ *
+ * `on`, `off` and `turn_on`/`turn_off` are turn actions and read as such; `toggle` is its own
+ * verb; anything else — a motion sensor reporting `occupancy` — is a value, not a turn, and is
+ * printed as it is rather than forced into a sentence that does not fit it.
+ *
+ * @param {string} action the action as the definition has it
+ * @returns {string} the phrase a person reads
+ */
+function actionPhrase(action) {
+  if (action === 'on' || action === 'off') return `turn ${action}`;
+  if (action.startsWith('turn_')) return `turn ${action.slice('turn_'.length)}`;
+  return action;
 }
 
 /**
@@ -45,17 +89,17 @@ function payloadParts(payload, prefix = '') {
  * fields) and the summary the extension records on a `triggered` event (`{kind, time}`).
  *
  * @param {Record<string, any>|undefined} trigger trigger as the extension or a definition has it
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described trigger
  */
-export function describeTrigger(trigger) {
+export function describeTrigger(trigger, { devices = [] } = {}) {
   if (!trigger || typeof trigger !== 'object') return { identifier: '', parts: [] };
   if (trigger.kind === 'time' || trigger.kind === 'suncalc') {
     return { identifier: '', parts: [{ key: 'at', value: valueText(trigger.time) }] };
   }
   const parts = [];
   if (trigger.action !== undefined) {
-    const action = valueText(trigger.action);
-    parts.push({ key: 'action', value: action === 'toggle' ? 'toggle' : `turn ${action}` });
+    parts.push({ key: 'action', value: actionPhrase(valueText(trigger.action)) });
   }
   if (trigger.state !== undefined) parts.push({ key: 'state', value: `“${valueText(trigger.state)}”` });
   if (trigger.attribute !== undefined) parts.push({ key: 'attribute', value: valueText(trigger.attribute) });
@@ -64,16 +108,17 @@ export function describeTrigger(trigger) {
   if (trigger.above !== undefined) parts.push({ key: 'above', value: valueText(trigger.above) });
   if (trigger.below !== undefined) parts.push({ key: 'below', value: valueText(trigger.below) });
   if (trigger.for !== undefined) parts.push({ key: 'for', value: `at least ${valueText(trigger.for)} s` });
-  return { identifier: identifierOf(trigger.entity), parts };
+  return { identifier: identifierOf(trigger.entity, namesByDevice(devices)), parts };
 }
 
 /**
  * Describe an automation's condition.
  *
  * @param {Record<string, any>|undefined} condition condition as the definition has it
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described condition
  */
-export function describeCondition(condition) {
+export function describeCondition(condition, { devices = [] } = {}) {
   if (!condition || typeof condition !== 'object') return { identifier: '', parts: [] };
   const parts = [];
   if (condition.attribute !== undefined) parts.push({ key: 'attribute', value: valueText(condition.attribute) });
@@ -88,7 +133,7 @@ export function describeCondition(condition) {
   if (Array.isArray(condition.weekday) && condition.weekday.length > 0) {
     parts.push({ key: 'on', value: condition.weekday.map(String).join(', ') });
   }
-  return { identifier: identifierOf(condition.entity), parts };
+  return { identifier: identifierOf(condition.entity, namesByDevice(devices)), parts };
 }
 
 /**
@@ -149,7 +194,7 @@ export function describeEvent(event, { devices = [] } = {}) {
       try {
         const parsed = JSON.parse(detail);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return line(describeCondition(parsed));
+          return line(describeCondition(parsed, { devices }));
         }
       } catch {
         // Not JSON: the detail is prose, so normalise it like any other engine text.
@@ -158,7 +203,7 @@ export function describeEvent(event, { devices = [] } = {}) {
     }
     return '';
   }
-  if (event.type === 'triggered') return line(describeTrigger(event.trigger));
+  if (event.type === 'triggered') return line(describeTrigger(event.trigger, { devices }));
   return '';
 }
 

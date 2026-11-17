@@ -61,7 +61,8 @@ function pill(type) {
         <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
         <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
         <span class="fd-value"
-          ><strong>{{ row.event.name }}</strong> {{ row.line }}</span
+          ><strong>{{ row.event.name }}</strong
+          ><span class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
         >
       </div>
     </div>

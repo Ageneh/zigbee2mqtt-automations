@@ -517,11 +517,23 @@ a {
 }
 
 /* The table loses two columns before it loses its readability: the sub-line carries what the
-   hidden column said, at the width where the column no longer fits. */
+   hidden column said, at the width where the column no longer fits. The line is a row of spans,
+   so the gap is what keeps a value off the next label; without it the spans run together as
+   "Next firein 5 h". */
 .fd-row-sub {
   display: none;
   color: var(--fd-text-2);
   font-size: var(--fd-size-sm);
+}
+
+/* A separator between two runs of text in one line. Its own margins hold it off the text on
+   either side, so the glyph can never touch a word the way a bare space would. It carries the
+   sub-line's colour rather than the dimmer --fd-text-3, which measures below AA on the surfaces
+   and would leave the two runs looking glued again. */
+.fd-feed-sep {
+  display: inline-block;
+  margin: 0 var(--fd-2);
+  color: var(--fd-text-2);
 }
 
 /* --- tables ------------------------------------------------------------------------------ */
@@ -718,7 +730,10 @@ a {
   }
 
   .fd-row-sub {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--fd-2);
   }
 }
 

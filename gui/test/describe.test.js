@@ -26,6 +26,29 @@ describe('describeTrigger', () => {
     assert.deepEqual(described.parts, [{ key: 'action', value: 'toggle' }]);
   });
 
+  it('turns a turn action into words', () => {
+    assert.deepEqual(describeTrigger({ entity: 'Lamp', action: 'on' }).parts, [{ key: 'action', value: 'turn on' }]);
+    assert.deepEqual(describeTrigger({ entity: 'Lamp', action: 'off' }).parts, [{ key: 'action', value: 'turn off' }]);
+    assert.deepEqual(describeTrigger({ entity: 'Lamp', action: 'turn_on' }).parts, [{ key: 'action', value: 'turn on' }]);
+    assert.deepEqual(describeTrigger({ entity: 'Lamp', action: 'turn_off' }).parts, [{ key: 'action', value: 'turn off' }]);
+  });
+
+  it('prints a value that is not a turn action as it is', () => {
+    const described = describeTrigger({ entity: '0x00158d0001a2b3c4', action: 'occupancy' });
+    assert.deepEqual(described.parts, [{ key: 'action', value: 'occupancy' }]);
+    assert.doesNotMatch(described.parts[0].value, /^turn /);
+  });
+
+  it('names the device the trigger points at', () => {
+    assert.equal(describeTrigger({ entity: '0x00158d0001a2b3c4' }, { devices }).identifier, 'Lamp');
+    assert.equal(describeTrigger({ entity: ['0x00158d0001a2b3c4', '0x00158d0001a2b3c5'] }, { devices }).identifier, 'Lamp, Kitchen Plug');
+  });
+
+  it('keeps an identifier no device claims', () => {
+    assert.equal(describeTrigger({ entity: '0xffffffffffffffff' }, { devices }).identifier, '0xffffffffffffffff');
+    assert.equal(describeTrigger({ entity: '0xffffffffffffffff' }).identifier, '0xffffffffffffffff');
+  });
+
   it('describes the state and the comparison', () => {
     const described = describeTrigger({ entity: 'Lamp', attribute: 'brightness', above: 100 });
     assert.deepEqual(described.parts, [
@@ -66,6 +89,11 @@ describe('describeCondition', () => {
       { key: 'attribute', value: 'state' },
       { key: 'is not', value: '“OFF”' },
     ]);
+  });
+
+  it('names the device the condition points at', () => {
+    assert.equal(describeCondition({ entity: '0x00158d0001a2b3c5', state: 'ON' }, { devices }).identifier, 'Kitchen Plug');
+    assert.equal(describeCondition({ entity: '0xffffffffffffffff' }, { devices }).identifier, '0xffffffffffffffff');
   });
 
   it('describes a time condition', () => {
@@ -165,6 +193,23 @@ describe('describeEvent', () => {
 
   it('describes a trigger', () => {
     assert.equal(describeEvent({ type: 'triggered', trigger: { kind: 'suncalc', time: 'sunset' } }), 'at sunset');
+  });
+
+  it('names the device a trigger event points at', () => {
+    assert.equal(
+      describeEvent(
+        { type: 'triggered', trigger: { entity: '0x00158d0001a2b3c4', action: 'occupancy' } },
+        { devices },
+      ),
+      'Lamp — action occupancy',
+    );
+    assert.equal(
+      describeEvent(
+        { type: 'triggered', trigger: { entity: '0xffffffffffffffff', action: 'occupancy' } },
+        { devices },
+      ),
+      '0xffffffffffffffff — action occupancy',
+    );
   });
 
   it('says nothing for an unknown event type', () => {

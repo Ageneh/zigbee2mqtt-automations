@@ -216,7 +216,22 @@ describe('narrow screens (FIX-33)', () => {
     assert.match(wide, /\.fd-table td:nth-child\(4\),/);
     assert.match(wide, /\.fd-table th:nth-child\(6\),/);
     assert.match(wide, /\.fd-table td:nth-child\(6\)\s*\{[^}]*display: none/);
-    assert.match(wide, /\.fd-row-sub\s*\{[^}]*display: block/);
+    assert.match(wide, /\.fd-row-sub\s*\{[^}]*display: flex/);
+  });
+
+  it('separates the parts of the sub-line so no two spans touch', () => {
+    const wide = mediaBlock(900);
+    const sub = wide.slice(wide.indexOf('.fd-row-sub {'));
+    assert.match(sub, /display: flex/);
+    assert.match(sub, /gap:\s*0 var\(--fd-2\)/);
+    assert.match(sub, /flex-wrap: wrap/);
+    assert.doesNotMatch(sub, /display: block/);
+  });
+
+  it('holds a separator glyph off the text on both sides', () => {
+    const sep = rule('.fd-feed-sep');
+    assert.match(sep, /margin:\s*0 var\(--fd-2\)/);
+    assert.match(sep, /display: inline-block/);
   });
 
   it('turns a table row into a card below 720 px', () => {

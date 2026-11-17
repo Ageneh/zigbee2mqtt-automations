@@ -77,6 +77,22 @@ describe('EventFeed', () => {
     assert.match(html, /conditions not met/);
   });
 
+  it('holds the automation name off what it did with a separator, not a bare space', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [
+        {
+          type: 'ran',
+          name: 'Hall light on motion',
+          at: AT,
+          actions: [{ entity: 'Living room lamp', payload: { state: 'ON' } }],
+        },
+      ],
+    });
+    assert.match(html, /<strong>Hall light on motion<\/strong><span class="fd-feed-sep" aria-hidden="true">·<\/span>/);
+    assert.doesNotMatch(html, /<\/strong> Living room lamp/);
+  });
+
   it('resolves a device to its friendly name, and leaves one it does not know as written', async () => {
     const html = await render({
       now: Date.parse(AT),
