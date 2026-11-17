@@ -7,6 +7,9 @@ The branding comes from `branding/m1-hex-bulb/export/` at the repository root an
 `gui/public/branding/`, because the built app cannot reach outside its own root. Every reference to
 it is relative, so the console keeps its logo, wordmark and favicon when served under a prefix.
 
+Versions: the extension carries upstream's version line (`3.0.1`); the console and the add-on carry
+their own (`0.1.0`). They are released independently.
+
 ## How it fits together
 
 ```
@@ -27,6 +30,10 @@ The extension exposes everything under `<base_topic>/automations/`:
 Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `test`, `run`,
 `history`, `scenes`, `scene_save`, `scene_remove`, `scene_run`, `reload`.
 
+The service also reads zigbee2mqtt's own retained bridge topics, `<base_topic>/bridge/devices`,
+`/groups`, `/info` and `/state`, to build the device and group pickers, and it makes exactly one write
+to zigbee2mqtt: `<base_topic>/bridge/request/permit_join`, sent only from the pairing button.
+
 ## Running it
 
 ```sh
@@ -36,7 +43,9 @@ npm run build      # builds the frontend into gui/dist
 npm start          # serves API + frontend on the configured port
 ```
 
-`npm run dev` does the same without a build step, serving whatever is in `gui/dist`.
+`npm run dev` starts the same service as `npm start` without rebuilding the frontend. It serves
+whatever is in `gui/dist`, so run `npm run build` first on a fresh checkout; without it the service
+answers 503 "The frontend is not built".
 
 ## Configuration
 
@@ -69,15 +78,18 @@ default and offers no login: it is meant to be reached through a reverse proxy, 
 Assistant ingress. Exposing it to a network you do not trust is the host's decision, and the host's
 job to put authentication in front of it.
 
-## Home Assistant add-on readiness
+## Home Assistant add-on
 
-Nothing here packages the add-on; the service is simply built so that packaging it later needs no
-rewrite.
+The add-on is packaged at the repository root (`config.yaml`, `repository.yaml`, `run.sh`,
+`Dockerfile`); `ADDON.md` covers installing it. The service was built so that packaging it needed no
+rewrite:
 
 - The port is configuration, default `8099`, never `80`.
 - Every asset reference is relative (`vite base: './'`), so the app can be mounted at any path.
-- A path prefix is tolerated: either the configured `basePath`, or the `X-Forwarded-Prefix` header
-  a proxy or ingress sends. Both a proxy that strips the prefix and one that does not are handled.
+- A path prefix is tolerated from the configured `basePath`, or from the `X-Forwarded-Prefix` header a
+  reverse proxy sends. Both a proxy that strips the prefix and one that does not are handled. Home
+  Assistant ingress is different: it announces its prefix in `X-Ingress-Path`, which this service does
+  not read yet, so ingress depends on the Supervisor stripping the prefix before forwarding.
 - The configuration directory comes from `Z2M_GUI_CONFIG_DIR`, so an add-on can mount it.
 - No absolute host path is baked in and nothing depends on the working directory beyond the
   documented default.
@@ -91,6 +103,8 @@ rewrite.
   nothing), a run panel, the history for that automation, and enable, disable, edit and remove.
   Editing is structured and goes through `validate` then `save`; removal asks first.
 - **Scenes** — list, run, create, edit, remove.
+- **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, and a
+  pairing panel that opens and closes zigbee2mqtt's permit-join window.
 - **Event feed** — the live stream of triggers, failed conditions, runs and errors.
 
 ## Tests

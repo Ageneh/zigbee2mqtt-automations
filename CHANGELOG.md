@@ -2,12 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+This file carries two independent version lines: the extension, which follows upstream's numbering
+(`3.0.1`), and the console and add-on, which carry their own (`0.1.0`). Each section names the
+component it belongs to.
+
+## [0.1.0] - 2026-11-16
+
+### Added
+
+- [console]: First release of the web console. It runs as a separate service, holds one MQTT
+  connection and mirrors the extension's retained state, and offers automation and scene management,
+  a live event feed, and a discovery and pairing view.
+- [add-on]: First release of the Home Assistant add-on packaging (`config.yaml`, `repository.yaml`,
+  `run.sh`, `Dockerfile`), ingress-only and built from the repository root.
+
 ## [3.0.1] - 2026-11-15
 
 ### Changed
 
 - The project is renamed to **z2auto**. It remains a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations) under the Apache-2.0 license.
-- The npm package name is `z2auto` and the extension logs under the `[z2auto]` prefix. Filter the frontend event list by `[z2auto]`.
+- The npm package name is `z2auto` and the extension logs under the `[z2auto]` prefix, except scene loading and scene execution, which log under `[Scenes]`. Filter the frontend event list by `[z2auto]` for automations and by `[Scenes]` for scenes.
 - README and install instructions name the extension file `automations.js` consistently.
 
 ### Unchanged, on purpose

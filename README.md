@@ -58,26 +58,25 @@ A scene consists of one or more actions (scenes can be nested).
 
 ### Method 1
 
-Download the file dist/automations.js and place it in the zigbee2mqtt/data/external_extensions directory (create the directory if it doesn't exist).
-Stop zigbee2mqtt, ensure it has completely stoppped, and then start it again. This method ensures all extensions are loaded.
+Download `dist/automations.js` from this repository (open the file and save it raw) and place it in the `data/external_extensions` directory of your zigbee2mqtt installation (create the directory if it does not exist). Stop zigbee2mqtt, make sure it has completely stopped, then start it again. On restart the log shows `[z2auto] Loading automations.js` followed by `[z2auto] Automations.js loaded`. If zigbee2mqtt runs as a Home Assistant add-on you have no shell in its container: use Method 2, or place the file through the add-on's file editor.
 
 ### Method 2
 
-In frontend go to Extensions add an extension. Name it automations.js and confirm. In the editor delete the default extension content and copy paste the entire content of automations.js. Save it.
+In the frontend open **Settings → Extensions**, add an extension named `automations.js`, paste the entire content of `dist/automations.js` into the editor and save it.
 
 # How to set the automations
 
-Create an automations.yaml file in the zigbee2mqtt\data directory (alongside configuration.yaml) and write your first automation (copy from the examples).
+Create an automations.yaml file in the zigbee2mqtt/data directory (alongside configuration.yaml) and write your first automation (copy from the examples).
 Don't modify configuration.yaml.
 
 # How to set the scenes
 
-Create a scenes.yaml file in the zigbee2mqtt\data directory (alongside configuration.yaml) and write your first scene (copy from the examples).
+Create a scenes.yaml file in the zigbee2mqtt/data directory (alongside configuration.yaml) and write your first scene (copy from the examples).
 Don't modify configuration.yaml.
 
 # How to reload the automations when the file automations.yaml has been modified
 
-In the frontend go to Extensions. Select automations.js and save. The extension is reloaded and the automations.yaml ans scenes.yaml are reloaded too.
+In the frontend go to Extensions. Select automations.js and save. The extension is reloaded and the automations.yaml and scenes.yaml are reloaded too.
 
 # How to execute an automations publishing a command to mqtt
 
@@ -85,7 +84,7 @@ Publish topic: **"zigbee2mqtt-automations/Name"** and a raw message: **"execute"
 
 # How to execute a scene publishing a command to mqtt
 
-Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** where "Name" is the name of your scene in scenes.yaml..
+Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** where "Name" is the name of your scene in scenes.yaml.
 
 ## MQTT topic names are historical and do not change
 
@@ -134,6 +133,7 @@ Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `
     state?:               ## Values: ON OFF
     attribute?:           ## Name of the attribute (example: state, brightness, illuminance_lux, occupancy)
     equal?:               ## Value of the attribute to evaluate with =
+    not_equal?:           ## Value of the attribute to evaluate with !=
     above?:               ## Numeric value of attribute to evaluate with >
     below?:               ## Numeric value of attribute to evaluate with <
     ---------------------- time condition ------------------------------
@@ -457,7 +457,7 @@ If you like the extension and want to sponsor it:
 
 # Bug report and feature request
 
-https://github.com/Luligu/zigbee2mqtt-automations/issues
+Open an issue in this repository's issue tracker. Bugs that also affect the original extension belong upstream at https://github.com/Luligu/zigbee2mqtt-automations/issues.
 
 # Credits
 

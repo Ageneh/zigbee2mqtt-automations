@@ -10,8 +10,10 @@ image with the repository root as its Docker context.
    **Repositories**, and add the URL of this repository.
 2. Install **z2auto console** and open it from the sidebar.
 
-The add-on is ingress-only. It publishes no host port and sets `panel_admin: false`, so Home
-Assistant's own authentication guards a console that can create, edit, and delete automations.
+The add-on is ingress-only. It publishes no host port, and `panel_admin: false` means every Home
+Assistant user, not only administrators, can reach a console that can create, edit and delete
+automations and open the pairing window. Home Assistant's login is the only guard; keep the console
+for trusted users or raise `panel_admin` to `true`.
 
 ## Options
 
@@ -34,8 +36,8 @@ docker run --rm -p 8099:8099 -v "$PWD/data:/data" z2auto-console
 ```
 
 With no `/data/options.json` the console falls back to its development defaults, including
-`mqtt://127.0.0.1:1883`. To point a plain container at a broker, write the same JSON the Supervisor
-writes:
+`mqtt://127.0.0.1:1883`. To point a plain container at a broker, write `/data/options.json` containing
+the same JSON the Supervisor writes:
 
 ```json
 {"mqtt_url": "mqtt://broker.local:1883", "mqtt_base_topic": "zigbee2mqtt"}
