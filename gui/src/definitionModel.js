@@ -6,13 +6,19 @@
 // stores, and printing it in the form made the editor read as documentation. The engine's own
 // `#entity#` / `not_equal` / `for (s)` never reach the screen.
 
-/** Fields an automation trigger can carry. `for` and the suncalc coordinates are numbers. */
+/**
+ * Fields an automation trigger can carry. `for` and the suncalc coordinates are numbers.
+ *
+ * The three coordinates carry `step: 'any'`. A number input's implicit step is 1, so Chrome reads a
+ * perfectly good coordinate as invalid — "the two nearest valid values are 52 and 53" — and paints
+ * it with the field's own validity state. `step: 'any'` accepts every value the engine accepts.
+ */
 export const TRIGGER_FIELDS = [
   { key: 'entity', label: 'Entity', type: 'entity' },
   { key: 'time', label: 'Time', type: 'text' },
-  { key: 'latitude', label: 'Latitude', type: 'number' },
-  { key: 'longitude', label: 'Longitude', type: 'number' },
-  { key: 'elevation', label: 'Elevation', type: 'number' },
+  { key: 'latitude', label: 'Latitude', type: 'number', step: 'any' },
+  { key: 'longitude', label: 'Longitude', type: 'number', step: 'any' },
+  { key: 'elevation', label: 'Elevation', type: 'number', step: 'any' },
   { key: 'attribute', label: 'Attribute', type: 'text' },
   { key: 'action', label: 'Action', type: 'text' },
   { key: 'state', label: 'State', type: 'text' },
@@ -194,6 +200,13 @@ export function rowKeys(row, scope) {
 }
 
 export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
+
+/**
+ * The number keys a decimal comma may spell. A person on a German keyboard writes `52,52`, and the
+ * field paints that comma back at them, so the value that is saved has to be the number the field
+ * shows. Only these three: a comma in `above` or `for` is a typo, not a decimal separator.
+ */
+export const DECIMAL_COMMA_KEYS = new Set(['latitude', 'longitude', 'elevation']);
 
 // A comparison value is matched by identity against what the device publishes (`src/automations.ts`
 // compares with `===`), and zigbee2mqtt publishes a numeric attribute as a JSON number. So a value
@@ -378,7 +391,9 @@ export function fromRow(row, keys, source = undefined) {
       if (typeof raw === 'number') {
         result[key] = raw;
       } else if (text.trim() !== '') {
-        result[key] = Number(text);
+        // A decimal comma is the same number as the dot the engine stores, so `52,52` saves as
+        // 52.52 rather than as NaN.
+        result[key] = Number(DECIMAL_COMMA_KEYS.has(key) ? text.trim().replace(',', '.') : text);
       }
       continue;
     }

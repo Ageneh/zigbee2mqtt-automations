@@ -420,6 +420,7 @@ function save() {
                 v-model="trigger.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
+                :step="field.step"
                 :placeholder="clockHint(field.key)"
                 :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
               />
@@ -478,6 +479,7 @@ function save() {
                 v-model="condition.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
+                :step="field.step"
                 :placeholder="clockHint(field.key)"
                 :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
               />
@@ -532,6 +534,7 @@ function save() {
                 v-model="action.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
+                :step="field.step"
                 :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
               />
             </label>
