@@ -132,8 +132,11 @@ describe('the console owns its reconnect (a restart under an open tab)', () => {
       reconnectMaxMs: 20,
     });
     await shell.ready;
+    // The stream dies while the page is still open, so a reconnect is pending when it unmounts.
+    streams[0].handlers.onError();
     shell.dispose();
     await wait(40);
+    assert.equal(streams[0].closed, true, 'the unmounted page closes the stream it held');
     assert.equal(streams.length, 1, 'an unmounted page does not keep reconnecting');
   });
 

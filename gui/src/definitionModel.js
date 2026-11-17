@@ -201,13 +201,6 @@ export function rowKeys(row, scope) {
 
 export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
 
-/**
- * The number keys a decimal comma may spell. A person on a German keyboard writes `52,52`, and the
- * field paints that comma back at them, so the value that is saved has to be the number the field
- * shows. Only these three: a comma in `above` or `for` is a typo, not a decimal separator.
- */
-export const DECIMAL_COMMA_KEYS = new Set(['latitude', 'longitude', 'elevation']);
-
 // A comparison value is matched by identity against what the device publishes (`src/automations.ts`
 // compares with `===`), and zigbee2mqtt publishes a numeric attribute as a JSON number. So a value
 // the person typed that reads as a number has to be stored as one: `state: 100` written as the
@@ -391,9 +384,7 @@ export function fromRow(row, keys, source = undefined) {
       if (typeof raw === 'number') {
         result[key] = raw;
       } else if (text.trim() !== '') {
-        // A decimal comma is the same number as the dot the engine stores, so `52,52` saves as
-        // 52.52 rather than as NaN.
-        result[key] = Number(DECIMAL_COMMA_KEYS.has(key) ? text.trim().replace(',', '.') : text);
+        result[key] = Number(text);
       }
       continue;
     }

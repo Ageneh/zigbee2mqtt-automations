@@ -10,8 +10,8 @@ import { fromRow, toRow } from '../src/definitionModel.js';
 // would refuse to save a perfectly good automation. The report found both coordinate fields and
 // elevation in that state, and the field painting `52,52` while the DOM held `52.52`.
 //
-// Two facts are checked here: the rendered inputs carry `step="any"`, and a decimal comma typed
-// into one is saved as the number the field shows.
+// The fact checked here is that the rendered inputs carry `step="any"`, so a coordinate the engine
+// accepts is accepted by the field, and an unchanged coordinate round-trips as the number stored.
 
 let server;
 let DefinitionEditor;
@@ -69,26 +69,11 @@ describe('the coordinate fields accept the values the engine accepts', () => {
   });
 });
 
-describe('a decimal comma is the same number', () => {
-  it('saves a comma-separated latitude as its decimal value', () => {
-    assert.deepEqual(fromRow({ latitude: '52,52', longitude: '13,405' }, ['latitude', 'longitude']), {
-      latitude: 52.52,
-      longitude: 13.405,
-    });
-  });
-
-  it('saves a comma-separated elevation as its decimal value', () => {
-    assert.deepEqual(fromRow({ elevation: '34,5' }, ['elevation']), { elevation: 34.5 });
-  });
-
-  it('round-trips an unchanged coordinate untouched', () => {
+describe('an unchanged coordinate round-trips', () => {
+  it('keeps the number the field shows as the number it stores', () => {
     const source = { latitude: 52.52 };
     const row = toRow(source, ['latitude']);
     assert.equal(row.latitude, '52.52');
     assert.deepEqual(fromRow(row, ['latitude'], source), { latitude: 52.52 });
-  });
-
-  it('leaves a comma in a count alone, where it is a typo and not a decimal separator', () => {
-    assert.deepEqual(fromRow({ for: '3,0' }, ['for']), { for: Number.NaN });
   });
 });
