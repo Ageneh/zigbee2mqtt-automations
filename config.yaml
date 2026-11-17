@@ -9,10 +9,13 @@ arch:
   - amd64
   - aarch64
 init: false
-# The Supervisor restarts the add-on when this route stops answering 2xx, so the watchdog points at
-# the liveness route: it stays 200 while the process serves even if the broker is down. Readiness,
-# which does answer 503 behind a dead broker, is /api/ready and is deliberately not the watchdog.
-watchdog: GET /api/health
+# The Supervisor polls this URL and the add-on has to answer it with 2xx. The field takes a URL, not
+# a method and a path: `[HOST]` and `[PORT]` are placeholders the Supervisor fills in, and a value it
+# cannot parse makes the Supervisor skip the add-on, which then never appears in the store.
+# It points at the liveness route, which stays 200 while the process serves even if the broker is
+# down. Readiness, which does answer 503 behind a dead broker, is /api/ready and is deliberately not
+# the watchdog: a restart cannot bring the broker or the extension back.
+watchdog: http://[HOST]:[PORT:8099]/api/health
 ingress: true
 ingress_port: 8099
 panel_title: z2auto

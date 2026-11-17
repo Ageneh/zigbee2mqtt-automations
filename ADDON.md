@@ -1,8 +1,8 @@
 # z2auto console as a Home Assistant add-on
 
 This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
-`build.yaml`, `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console
-image with the repository root as its Docker context.
+`run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console image with the
+repository root as its Docker context.
 
 ## Install
 
@@ -28,6 +28,20 @@ for trusted users or raise `panel_admin` to `true`.
 container defaults: `Z2M_GUI_BIND=0.0.0.0`, `Z2M_GUI_PORT=8099`, `Z2M_GUI_CONFIG_DIR=/data`. An
 empty optional value leaves the service's own default in place.
 
+## Health and readiness
+
+The console answers two status routes, and they mean different things.
+
+| Route | Answers 200 when | Used by |
+|---|---|---|
+| `/api/health` | The process is running and serving. It stays 200 with the broker down and with no extension connected. | The Supervisor watchdog, through `watchdog: http://[HOST]:[PORT:8099]/api/health` in `config.yaml`. |
+| `/api/ready` | The console can do its job: the broker is connected **and** the extension has published its state. Answers 503 otherwise. | You, and a reverse proxy that decides whether to send traffic here. |
+
+The watchdog uses `/api/health`, not `/api/ready`, on purpose. A dead broker or a missing extension
+does not come back from a restart, so pointing the watchdog at readiness would only restart the
+add-on in a loop. Both routes report the broker connection and whether state has loaded in their
+bodies, so either one tells you what is wrong.
+
 ## Build and run without Home Assistant
 
 ```sh
@@ -47,5 +61,5 @@ the same JSON the Supervisor writes:
 
 The image carries `LICENSE` (Apache-2.0) and `README.md`, which records that z2auto is a fork of
 [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations) and that all
-credit for the original extension goes to its author. `build.yaml` repeats the licence and the
-source URL as image labels.
+credit for the original extension goes to its author. The `Dockerfile` sets the image labels that
+repeat the licence and the source URL.

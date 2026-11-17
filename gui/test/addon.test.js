@@ -19,12 +19,13 @@ const repoRoot = path.resolve(here, '..', '..');
  * A bridge stand-in: only the members the static surface and `/api/health` read.
  *
  * @param {boolean} connected whether the broker connection is up
+ * @param {object} [state] the state the extension has published, or undefined before it has
  * @returns {object} bridge stub
  */
-function stubBridge(connected) {
+function stubBridge(connected, state) {
   return {
     connected,
-    state: undefined,
+    state,
     on() {},
     off() {},
     request() {
@@ -100,11 +101,12 @@ describe('add-on health signal', () => {
    * Serve the API against a bridge in a fixed connection state.
    *
    * @param {boolean} connected whether the broker connection is up
+   * @param {object} [state] the state the extension has published, or undefined before it has
    * @returns {Promise<{origin: string, close: () => Promise<void>}>} harness
    */
-  async function serveApi(connected) {
+  async function serveApi(connected, state) {
     const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'z2auto-health-'));
-    const server = createApp({ config: { basePath: '', requestTimeoutMs: 500 }, bridge: stubBridge(connected), distDir });
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 500 }, bridge: stubBridge(connected, state), distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     return {
       origin: `http://127.0.0.1:${server.address().port}`,
@@ -143,7 +145,7 @@ describe('add-on health signal', () => {
   });
 
   it('answers 503 from /api/ready while the broker is unreachable', async () => {
-    const service = await serveApi(false);
+    const service = await serveApi(false, { automations: [] });
     try {
       const response = await fetch(`${service.origin}/api/ready`);
       assert.equal(response.status, 503);
@@ -155,22 +157,48 @@ describe('add-on health signal', () => {
     }
   });
 
-  it('answers 200 from /api/ready only when the broker connection is up', async () => {
-    const service = await serveApi(true);
+  it('answers 503 from /api/ready when the broker is up but the extension has not published state', async () => {
+    // A broker connection alone is not a working console: with no extension on the other end there
+    // are no automations to list, no scenes to run and nothing to save. Readiness means the console
+    // can serve its job, so the missing extension has to show up as not ready.
+    const service = await serveApi(true, undefined);
+    try {
+      const response = await fetch(`${service.origin}/api/ready`);
+      assert.equal(response.status, 503);
+      const body = await response.json();
+      assert.equal(body.ok, false);
+      assert.equal(body.mqtt.connected, true);
+      assert.equal(body.state_loaded, false);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('answers 200 from /api/ready only when the broker is up and the extension has published state', async () => {
+    const service = await serveApi(true, { automations: [] });
     try {
       const response = await fetch(`${service.origin}/api/ready`);
       assert.equal(response.status, 200);
       const body = await response.json();
       assert.equal(body.ok, true);
       assert.equal(body.mqtt.connected, true);
+      assert.equal(body.state_loaded, true);
     } finally {
       await service.close();
     }
   });
 
-  it('points the Supervisor watchdog at /api/health, not the readiness route', async () => {
+  it('points the Supervisor watchdog at an accepted URL for /api/health', async () => {
+    // The Supervisor validates `watchdog` against this expression and skips an add-on whose config
+    // does not match, so a mismatch removes the add-on from the store entirely.
+    const supervisorWatchdog = /^(?:https?|\[PROTO:\w+\]|tcp):\/\/\[HOST\]:(\[PORT:\d+\]|\d+).*$/;
     const config = await fs.readFile(path.join(repoRoot, 'config.yaml'), 'utf8');
-    assert.match(config, /^watchdog:\s*GET \/api\/health$/m);
+    const line = config.match(/^watchdog:\s*(.+)$/m);
+    assert.ok(line, 'config.yaml has no watchdog line');
+    const value = line[1].trim();
+    assert.match(value, supervisorWatchdog);
+    assert.match(value, /\/api\/health$/);
+    assert.doesNotMatch(value, /^GET\s/);
   });
 });
 

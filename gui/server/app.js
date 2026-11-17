@@ -115,11 +115,11 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       if (segments[0] === 'health' && method === 'GET') {
-        // Liveness only: the process is up and serving. The Supervisor watchdog points here, and it
-        // restarts the add-on whenever this stops answering 2xx, so it must stay 200 while the
-        // process is alive even if the broker is down. A dead broker is not fixed by a restart, so
-        // gating this route on the connection would only become a restart loop. The body still
-        // reports the connection so an operator can see it.
+        // Liveness only: the process is up and serving. The Supervisor polls this route through the
+        // `watchdog` URL in config.yaml, so it must stay 200 while the process is alive even if the
+        // broker or the extension is down. Neither comes back from a restart, so gating this route
+        // on either would only become a restart loop. The body still reports both so an operator can
+        // see them. Readiness, the route that does answer 503, is /api/ready.
         sendJson(response, 200, {
           ok: true,
           mqtt: { connected: bridge.connected === true },
@@ -128,10 +128,13 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       if (segments[0] === 'ready' && method === 'GET') {
-        // Readiness: can the console do its job. Answers 503 while the broker is unreachable, for
-        // operators and reverse proxies that want to know whether to route traffic here. It is not
-        // the watchdog target: a restart cannot bring the broker back.
-        const ready = bridge.connected === true;
+        // Readiness: can the console do its job. That needs both halves of the link: a broker
+        // connection, and an extension on the other end that has published its state. With the
+        // broker up but no extension the console lists nothing, saves nothing and runs nothing, so
+        // it is not ready and answers 503. Operators and reverse proxies use this route to decide
+        // whether to send traffic here. It is not the watchdog target: a restart cannot bring the
+        // broker or the extension back.
+        const ready = bridge.connected === true && bridge.state !== undefined;
         sendJson(response, ready ? 200 : 503, {
           ok: ready,
           mqtt: { connected: bridge.connected === true },
