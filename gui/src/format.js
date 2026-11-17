@@ -157,6 +157,67 @@ export function errorIsCurrent(automation) {
 }
 
 /**
+ * A span of time as a reader says it: `330 s` under a minute, `5 min` from there on.
+ *
+ * @param {number} ms the span in milliseconds
+ * @returns {string} the span in words
+ */
+export function durationText(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < MINUTE) return `${Math.round(ms / 1000)} s`;
+  return `${Math.round(ms / MINUTE)} min`;
+}
+
+/**
+ * What class a `last_error` record belongs to: a failure, a late fire, or a missed trigger.
+ *
+ * The engine publishes the class, so the console never has to match the engine's English. An older
+ * extension sends the record without one, and that is a failure, exactly as it always was.
+ *
+ * @param {{kind?: string}|undefined} lastError one automation's `last_error` record
+ * @returns {'error'|'late'|'missed'} the class the record is shown as
+ */
+export function errorKind(lastError) {
+  const kind = lastError?.kind;
+  return kind === 'late' || kind === 'missed' ? kind : 'error';
+}
+
+/**
+ * The label a record is shown under. A late or missed trigger says what happened; a failure keeps
+ * the wording it always had, including the distinction between the current error and one an older
+ * run has since superseded.
+ *
+ * @param {{last_run?: {at?: string}, last_error?: {at?: string, kind?: string}}} automation one automation summary
+ * @returns {string} the label
+ */
+export function errorLabel(automation) {
+  const kind = errorKind(automation?.last_error);
+  if (kind === 'late') return 'Ran late';
+  if (kind === 'missed') return 'Missed';
+  return errorIsCurrent(automation) ? 'Last error' : 'Error before the last run';
+}
+
+/**
+ * What happened to a trigger the clock carried past, in the reader's words.
+ *
+ * The console writes this from the published class and its structured times rather than reprinting
+ * the engine's log line, which carries a due instant for a log reader. The lateness stays stated:
+ * a trigger that fires late or is skipped every night is a real fault, not a neutral note.
+ *
+ * @param {{kind?: string, trigger?: {time?: string, late_ms?: number}}|undefined} lastError the record
+ * @returns {string} the sentence, or an empty string for a record that is not a late or missed fire
+ */
+export function settleText(lastError) {
+  const kind = errorKind(lastError);
+  if (kind === 'error') return '';
+  const time = lastError?.trigger?.time;
+  const what = typeof time === 'string' && time !== '' ? `The ${displayText(time)} trigger` : 'The trigger';
+  if (kind === 'missed') return `${what} did not run: it was skipped as missed.`;
+  const late = durationText(Number(lastError?.trigger?.late_ms));
+  return `${what} fired${late ? ` ${late} late` : ' late'}.`;
+}
+
+/**
  * The clause a last-known next fire owes the reader about why the console stopped refreshing it.
  *
  * A console that never established a connection did not lose one: claiming its connection dropped

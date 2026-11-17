@@ -4,6 +4,10 @@ import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
+// The clock times a rendered stamp shows are the browser's zone, so the suite pins it: the settle
+// lines state the time a trigger was due, and an assertion on them must not depend on the machine.
+process.env.TZ = 'Europe/Berlin';
+
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
 // markup. What a server render cannot show is a click; the behaviour behind the clicks lives in
@@ -252,5 +256,72 @@ describe('AutomationList', () => {
     });
     assert.match(html, /<th scope="col">Type<\/th>/);
     assert.doesNotMatch(html, /<th[^>]*>Trigger<\/th>/);
+  });
+});
+
+describe('a trigger the clock carried past is not an error', () => {
+  // The engine publishes the class beside the record: a late fire and a missed one are its rules
+  // working. Both must stay visible — a trigger that misses every night is a real fault — so the
+  // row states what happened in the warning voice, and only a failure wears the critical pill.
+  const MISSED = {
+    ...ROW,
+    last_run: { at: '2026-11-16T20:00:00.000Z', outcome: 'ran' },
+    last_error: {
+      at: '2026-11-17T11:30:00.000Z',
+      kind: 'missed',
+      message: 'time trigger 13:00:00 should have fired at 13:00:00, the clock passed it by 30 min; skipped as missed',
+      trigger: { time: '13:00:00', due_at: '2026-11-17T11:00:00.000Z' },
+    },
+  };
+  const LATE = {
+    ...ROW,
+    last_error: {
+      at: '2026-11-17T11:35:00.000Z',
+      kind: 'late',
+      message: 'time trigger 13:30:00 should have fired at 13:30:00, the clock passed it by 300 s; running it late',
+      trigger: { time: '13:30:00', due_at: '2026-11-17T11:30:00.000Z', late_ms: 300_000 },
+    },
+  };
+
+  /**
+   * @param {string} html rendered markup
+   * @returns {string} the markup with tags stripped, whitespace collapsed
+   */
+  function text(html) {
+    return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  }
+
+  it('says a missed trigger did not run, and warns rather than fails', async () => {
+    const html = await render(components.AutomationList, { automations: [MISSED], loaded: true, listState: 'ready', now: NOW });
+    assert.match(text(html), /Missed 30 min ago The 13:00:00 trigger did not run: it was skipped as missed\./);
+    assert.doesNotMatch(text(html), /should have fired|Last error 30 min ago/);
+    assert.doesNotMatch(html, /data-testid="last-error"/, 'it is not filed as an error');
+    assert.match(html, /fd-pill--warn/, 'the lateness stays visible');
+    assert.doesNotMatch(html, /fd-pill--crit/, 'a missed trigger must not wear the critical pill');
+  });
+
+  it('says a late trigger fired late and how late, and warns rather than fails', async () => {
+    const html = await render(components.AutomationList, { automations: [LATE], loaded: true, listState: 'ready', now: NOW });
+    assert.match(text(html), /Ran late 25 min ago The 13:30:00 trigger fired 5 min late\./);
+    assert.doesNotMatch(text(html), /should have fired|Last error 25 min ago/);
+    assert.doesNotMatch(html, /data-testid="last-error"/, 'it is not filed as an error');
+    assert.match(html, /fd-pill--warn/);
+    assert.doesNotMatch(html, /fd-pill--crit/);
+  });
+
+  it('still renders a genuine error as an error, in the critical pill', async () => {
+    // The positive control: the class decides the rendering, so a save refusal reads exactly as it
+    // did before the change.
+    const html = await render(components.AutomationList, { automations: [ROW], loaded: true, listState: 'ready', devices: DEVICES, now: NOW });
+    assert.match(text(html), /Last error 11 min ago Action 1 payload off is not a valid payload/);
+    assert.match(html, /fd-pill--crit/);
+    assert.match(html, /data-testid="last-error"/);
+  });
+
+  it('treats a record with no class as a failure, as an older extension publishes it', async () => {
+    const legacy = { ...ROW, last_error: { at: ROW.last_error.at, message: LONG_ERROR } };
+    const html = await render(components.AutomationList, { automations: [legacy], loaded: true, listState: 'ready', devices: DEVICES, now: NOW });
+    assert.match(text(html), /Last error 11 min ago Action 1 payload off/);
+    assert.match(html, /fd-pill--crit/);
   });
 });

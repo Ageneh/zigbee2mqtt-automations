@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, errorIsCurrent, errorKind, errorLabel, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -63,6 +63,30 @@ function displayName(name) {
  */
 function errorText(automation) {
   return humanise(automation.last_error?.message, { devices: props.devices });
+}
+
+/**
+ * What the record says, by class: a failure in the engine's own words, a late or missed trigger in
+ * the console's. The class comes from the engine, so no sentence is recognised by its wording.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the sentence the row shows
+ */
+function errorSentence(automation) {
+  return errorKind(automation.last_error) === 'error' ? errorText(automation) : settleText(automation.last_error);
+}
+
+/**
+ * The pill's colour. A late or missed trigger is a warning the owner should see, never the critical
+ * pill a failure wears; a failure keeps the distinction between a current one and one a later run
+ * has superseded.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the pill modifier
+ */
+function errorPill(automation) {
+  if (errorKind(automation.last_error) !== 'error') return 'fd-pill--warn';
+  return errorIsCurrent(automation) ? 'fd-pill--crit' : '';
 }
 
 /**
@@ -195,8 +219,11 @@ function nextFireTitle(automation) {
                 <span>{{ relative(automation.last_run?.at, now) }}</span>
                 <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
               </div>
-              <div v-if="automation.last_error" class="fd-row-sub" data-testid="last-error">
-                <span>{{ errorIsCurrent(automation) ? 'Last error' : 'Error before the last run' }} {{ relative(automation.last_error.at, now) }} {{ errorText(automation) }}</span>
+              <!-- The record's class decides its wording: a failure reads as an error, a late or
+                   missed trigger reads as what happened. Below 900 px this line is the only place
+                   either of them stays readable. -->
+              <div v-if="automation.last_error" class="fd-row-sub" :data-testid="errorKind(automation.last_error) === 'error' ? 'last-error' : 'last-settle'">
+                <span>{{ errorLabel(automation) }} {{ relative(automation.last_error.at, now) }} {{ errorSentence(automation) }}</span>
               </div>
             </td>
             <td>
@@ -217,7 +244,7 @@ function nextFireTitle(automation) {
               <span
                 v-if="automation.last_error"
                 class="fd-pill"
-                :class="errorIsCurrent(automation) ? 'fd-pill--crit' : ''"
+                :class="errorPill(automation)"
                 :title="formatTime(automation.last_error.at)"
               >
                 {{ relative(automation.last_error.at, now) }}
@@ -226,11 +253,11 @@ function nextFireTitle(automation) {
               <div
                 v-if="automation.last_error?.message"
                 class="fd-muted fd-truncate"
-                :title="errorText(automation)"
+                :title="errorSentence(automation)"
               >
                 <!-- The leading space keeps the pill's time and the message apart in the cell's
                      text, which is what a screen reader and a copy-paste read. -->
-                {{ ' ' + errorText(automation) }}
+                {{ ' ' + errorSentence(automation) }}
               </div>
             </td>
           </tr>

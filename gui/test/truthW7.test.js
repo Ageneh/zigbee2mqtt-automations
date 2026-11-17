@@ -137,10 +137,11 @@ describe('objection 5: the one-shot sentence says what the console knows, not wh
   });
 });
 
-describe('objection 9: an error older than a clean run is not shown as current', () => {
-  // The critic's S6: a late run recorded an error although the action ran, and three clean runs
-  // later `last_error` is still published. The message is the engine's own, byte for byte.
-  const CLEAN_SINCE_ERROR = {
+describe('objection 9: the record’s class decides how it reads, its age only whether it is current', () => {
+  // The critic's S6: a late run recorded a record although the action ran, and three clean runs
+  // later `last_error` is still published. The engine now says which class it is, so a late fire is
+  // stated as a late fire whatever its age; the age decides only which of two failures is current.
+  const LATE_THREE_RUNS_AGO = {
     name: 'morning',
     active: true,
     kind: 'time',
@@ -149,22 +150,36 @@ describe('objection 9: an error older than a clean run is not shown as current',
     last_run: { at: '2026-11-17T06:00:00.000Z', outcome: 'ran' },
     last_error: {
       at: '2026-11-14T06:04:30.000Z',
-      message: 'time trigger 08:00:00 should have fired at 2026-11-14T06:00:00.000Z, the clock passed it by 270 s; running it late',
+      kind: 'late',
+      message: 'time trigger 08:00:00 should have fired at 08:00:00, the clock passed it by 270 s; running it late',
+      trigger: { time: '08:00:00', due_at: '2026-11-14T06:00:00.000Z', late_ms: 270_000 },
     },
   };
 
-  it('labels it as before the last run and keeps it out of the critical pill', async () => {
-    const html = await render(components.AutomationList, { automations: [CLEAN_SINCE_ERROR], loaded: true, connected: true, listState: 'live', now: NOW });
+  it('states a late fire as a late fire, and keeps it out of the critical pill', async () => {
+    const html = await render(components.AutomationList, { automations: [LATE_THREE_RUNS_AGO], loaded: true, connected: true, listState: 'live', now: NOW });
     assert.doesNotMatch(html, /fd-pill--crit/);
-    assert.match(text(html), /Error before the last run 11\/14\/2026 time trigger 08:00:00 should have fired/);
+    assert.match(text(html), /Ran late 11\/14\/2026 The 08:00:00 trigger fired 5 min late\./);
+    assert.doesNotMatch(text(html), /Last error 11\/14\/2026|Error before the last run/);
+  });
+
+  const FAILED = {
+    ...LATE_THREE_RUNS_AGO,
+    last_error: { at: '2026-11-14T06:04:30.000Z', kind: 'error', message: 'Action 1 payload off is not a valid payload for #0x00158d0000000003#' },
+  };
+
+  it('labels a failure older than the last run as before it, and keeps it out of the critical pill', async () => {
+    const html = await render(components.AutomationList, { automations: [FAILED], loaded: true, connected: true, listState: 'live', now: NOW });
+    assert.doesNotMatch(html, /fd-pill--crit/);
+    assert.match(text(html), /Error before the last run 11\/14\/2026 Action 1 payload off/);
     assert.doesNotMatch(text(html), /Last error 11\/14\/2026/);
   });
 
-  it('still shows an error newer than the last run as the last error, in the critical pill', async () => {
-    const failing = { ...CLEAN_SINCE_ERROR, last_error: { ...CLEAN_SINCE_ERROR.last_error, at: '2026-11-17T09:00:00.000Z' } };
+  it('still shows a failure newer than the last run as the last error, in the critical pill', async () => {
+    const failing = { ...FAILED, last_error: { ...FAILED.last_error, at: '2026-11-17T09:00:00.000Z' } };
     const html = await render(components.AutomationList, { automations: [failing], loaded: true, connected: true, listState: 'live', now: NOW });
     assert.match(html, /<span class="fd-pill--crit fd-pill" title="10:00:00 AM">2 h ago<\/span>/);
-    assert.match(text(html), /Last error 2 h ago time trigger 08:00:00 should have fired/);
+    assert.match(text(html), /Last error 2 h ago Action 1 payload off/);
   });
 });
 

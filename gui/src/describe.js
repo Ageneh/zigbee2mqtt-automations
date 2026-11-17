@@ -5,7 +5,7 @@
 // The caller decides how to lay the parts out; this module decides what they say.
 
 import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
-import { displayText, formatTime, humanise } from './format.js';
+import { displayText, durationText, formatTime, humanise } from './format.js';
 
 /**
  * The ids a device list knows, and the names it knows them by.
@@ -165,7 +165,13 @@ export function describeTrigger(trigger, { devices = [] } = {}) {
     return { identifier: '', parts: [{ key: 'at', value: sunEventText(trigger.time) }] };
   }
   if (kind === 'time') {
-    return { identifier: '', parts: [{ key: 'at', value: valueText(trigger.time) }] };
+    const parts = [{ key: 'at', value: valueText(trigger.time) }];
+    // The engine says how late a trigger the clock carried past actually ran. Without this the
+    // event feed renders a late fire as an ordinary one, and the only place the lateness showed was
+    // the error column, which reads as a failure.
+    const late = durationText(Number(trigger.late_ms));
+    if (late !== '') parts.push({ key: '', value: `${late} late` });
+    return { identifier: '', parts };
   }
   const parts = [];
   if (trigger.action !== undefined) {
