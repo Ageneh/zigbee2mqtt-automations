@@ -44,8 +44,8 @@ describe('entityGroups', () => {
     const groups = entityGroups(withDevice('Mystery', { supported: false }));
     const option = byValue(groups[0].items).Mystery;
     assert.equal(option.disabled, true);
-    assert.equal(option.hint, 'unsupported');
-    assert.match(option.label, /\(unsupported\)$/);
+    assert.equal(option.hint, 'not supported by zigbee2mqtt');
+    assert.match(option.label, /\(not supported by zigbee2mqtt\)$/);
   });
 
   it('marks a disabled device and makes it unselectable', () => {
@@ -61,11 +61,11 @@ describe('entityGroups', () => {
     const model = withDevice('Lamp');
     model.reachable = false;
     const groups = entityGroups(model);
-    assert.equal(groups[0].label, 'Devices (last known — stale)');
+    assert.equal(groups[0].label, 'Devices (last known, not current)');
     const option = byValue(groups[0].items).Lamp;
     assert.equal(option.disabled, true);
-    assert.equal(option.hint, 'stale');
-    assert.match(option.label, /\(stale\)$/);
+    assert.equal(option.hint, 'not current');
+    assert.match(option.label, /\(not current\)$/);
   });
 
   it('marks groups stale too, and leaves the config-file names selectable', () => {
@@ -75,7 +75,7 @@ describe('entityGroups', () => {
     model.config_entities = ['FromYaml'];
     const groups = entityGroups(model);
     const groupOptions = groups.find((group) => group.label.startsWith('Groups'));
-    assert.equal(groupOptions.label, 'Groups (last known — stale)');
+    assert.equal(groupOptions.label, 'Groups (last known, not current)');
     assert.equal(byValue(groupOptions.items).Downstairs.disabled, true);
 
     const fallback = groups.find((group) => group.label.startsWith('From config file'));

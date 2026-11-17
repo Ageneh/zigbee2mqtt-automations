@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { formatTime } from '../src/format.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -39,6 +40,41 @@ function render(component, props) {
   return renderToString(createSSRApp({ render: () => h(component, props) }));
 }
 
+/**
+ * The rendered markup with the entities Vue escapes turned back into the characters a person sees,
+ * so an assertion can quote the copy as it is written in the component.
+ *
+ * @param {string} html rendered markup
+ * @returns {string} the same markup with text entities decoded
+ */
+function text(html) {
+  return html.replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+}
+
+/**
+ * A discovery model shaped like the backend's, with every field the panel reads.
+ *
+ * @param {object} [overrides] model fields to override
+ * @returns {object} a reachable discovery model
+ */
+function model(overrides = {}) {
+  return {
+    reachable: true,
+    connected: true,
+    bridge_state: 'online',
+    last_read: '2026-11-17T22:41:03.000Z',
+    stale: false,
+    stale_reason: null,
+    rejections: [],
+    devices: [],
+    groups: [],
+    scenes: [],
+    config_devices: [],
+    permit_join: { active: false, end: null, stale: false },
+    ...overrides,
+  };
+}
+
 describe('DiscoveryPanel', () => {
   // FIX-33: the inline style carried a literal fallback (#b26b00) that is not the token value, so a
   // missing custom property drew the wrong colour. The border belongs to a class now.
@@ -49,5 +85,87 @@ describe('DiscoveryPanel', () => {
     const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
     assert.match(tag, /class="[^"]*\bfd-panel--warn\b/);
     assert.doesNotMatch(tag, /style=|#b26b00|var\(--fd-warn,/);
+  });
+
+  // M3: the panel's scene list is zigbee2mqtt's own, not the scenes.yaml list the Scenes page
+  // shows. A title that just says "Scenes 0" reads as "your scenes are gone".
+  it('names the scene block as zigbee2mqtt\'s own, not the automation scenes', async () => {
+    const html = await render(components.DiscoveryPanel, { discovery: model() });
+    assert.match(html, /Scenes in zigbee2mqtt \(not usable in automations\)/);
+    assert.match(html, /No scenes reported by zigbee2mqtt\./);
+  });
+
+  // WP-11: `1 members` is what a template, not a person, writes.
+  it('pluralises the group member count at 0, 1 and 2', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({
+        groups: [
+          { id: 1, friendly_name: 'Empty', members: [] },
+          { id: 2, friendly_name: 'Solo', members: ['0x1'] },
+          { id: 3, friendly_name: 'Pair', members: ['0x1', '0x2'] },
+        ],
+      }),
+    });
+    assert.match(html, /0 members/);
+    assert.match(html, /1 member<|1 member\s/);
+    assert.match(html, /2 members/);
+    assert.doesNotMatch(html, /1 members/);
+  });
+
+  // WP-11: a device z2m recognises but cannot drive must not look like a working one.
+  it('marks an unsupported device and a disabled one', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({
+        devices: [
+          { friendly_name: 'Mystery', ieee_address: '0x1', model: 'M', supported: false, disabled: false, capabilities: {} },
+          { friendly_name: 'Old lamp', ieee_address: '0x2', model: 'M', supported: true, disabled: true, capabilities: {} },
+          { friendly_name: 'Lamp', ieee_address: '0x3', model: 'M', supported: true, disabled: false, capabilities: {} },
+        ],
+      }),
+    });
+    assert.match(html, /data-testid="device-unsupported"[^>]*>[\s\S]*?not supported by zigbee2mqtt/);
+    assert.match(html, /data-testid="device-disabled"/);
+    const lamp = html.slice(html.indexOf('Lamp</strong>'));
+    assert.doesNotMatch(lamp.slice(0, lamp.indexOf('</div>')), /not supported by zigbee2mqtt|device-disabled/);
+  });
+
+  // WP-11: the panel held a raw ISO stamp and printed it. The formatter owns the shape.
+  it('renders the last successful read through the time formatter', async () => {
+    const read = '2026-11-17T22:41:03.000Z';
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ reachable: false, stale: true, stale_reason: 'bridge-offline', last_read: read }),
+      }),
+    );
+    assert.doesNotMatch(html, /2026-11-17T22:41:03\.000Z/);
+    assert.ok(html.includes(formatTime(read)), 'the banner shows the formatted read time');
+    assert.match(html, /zigbee2mqtt isn't answering/);
+  });
+
+  // WP-11: the rejection banner names the payload and the time, not the parser exception and the
+  // topic twice.
+  it('says what could not be read, in the product\'s words', async () => {
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({
+          reachable: false,
+          stale: true,
+          stale_reason: 'rejected-payload',
+          rejections: [{ topic: 'bridge/devices', at: '2026-11-17T22:41:03.000Z', message: 'Unexpected token < in JSON' }],
+        }),
+      }),
+    );
+    assert.match(html, /zigbee2mqtt sent data the console couldn't read/);
+    assert.match(html, /\(devices, \d{1,2}:\d{2}\)/);
+    assert.doesNotMatch(html, /Unexpected token/);
+    assert.doesNotMatch(html, /bridge\/devices/);
+  });
+
+  // WP-11: the vocabulary is zigbee2mqtt in copy; `broker` stays in the connection indicator only.
+  it('calls it zigbee2mqtt, not z2m', async () => {
+    const html = await render(components.DiscoveryPanel, { discovery: model() });
+    assert.match(html, /zigbee2mqtt answering/);
+    assert.match(html, /zigbee2mqtt: online/);
+    assert.doesNotMatch(html, /z2m/);
   });
 });

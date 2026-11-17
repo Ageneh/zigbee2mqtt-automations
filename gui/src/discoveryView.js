@@ -11,7 +11,7 @@
 export function permitStatus(discovery, now = Date.now()) {
   const permit = discovery?.permit_join;
   if (!permit || permit.stale === true) {
-    return { known: false, active: false, end: null, label: 'unknown — z2m offline' };
+    return { known: false, active: false, end: null, label: 'unknown' };
   }
   if (permit.active !== true) {
     return { known: true, active: false, end: null, label: 'closed' };
@@ -60,4 +60,31 @@ export function reconcilePermit(optimistic, permit) {
  */
 export function namedScenes(discovery) {
   return (discovery?.scenes ?? []).filter((scene) => typeof scene?.name === 'string' && scene.name.trim() !== '');
+}
+
+/**
+ * How many members a group has, said in words a person reads: one lamp is `1 member`, none is
+ * `0 members`. A raw count followed by a fixed plural reads like a machine wrote it.
+ *
+ * @param {number} count number of members
+ * @returns {string} the count with its unit
+ */
+export function memberCount(count) {
+  const total = Number.isFinite(count) ? count : 0;
+  return `${total} member${total === 1 ? '' : 's'}`;
+}
+
+/**
+ * The bridge topic a rejection came from, in words: `bridge/devices` is the devices payload. The
+ * banner names what could not be read, never the raw MQTT topic twice.
+ *
+ * @param {string|undefined} topic the MQTT topic the payload arrived on
+ * @returns {string} the payload name, or `data` when the topic says nothing
+ */
+export function rejectionSubject(topic) {
+  const segment = String(topic ?? '')
+    .split('/')
+    .filter(Boolean)
+    .pop();
+  return segment || 'data';
 }
