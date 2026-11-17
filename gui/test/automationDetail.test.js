@@ -97,6 +97,25 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /suncalc/);
   });
 
+  // WP-14.3: the history panel on this page already said "Hall motion" while the definition rows
+  // above it printed the IEEE address, because the page never handed the describer the device
+  // list it holds. A device discovery knows now reads as its name; an id no device claims stays
+  // exactly as the engine wrote it, so nothing is invented.
+  it('names a known device on the definition rows and keeps an unknown id raw (WP-14.3)', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      discovery: { devices: [{ friendly_name: 'Hall motion', ieee_address: '0x00158d0002f19c44' }] },
+      definition: {
+        trigger: [{ entity: '0x00158d0002f19c44', action: 'occupancy' }],
+        condition: [{ entity: '0xffffffffffffffff', state: 'ON' }],
+        action: [{ scene: 'Evening' }],
+      },
+    });
+    assert.match(html, /Hall motion/);
+    assert.doesNotMatch(html, /0x00158d0002f19c44/);
+    assert.match(html, /0xffffffffffffffff/);
+  });
+
   it('still exposes the raw definition behind Show JSON', async () => {    const html = await render(components.AutomationDetail, {
       name: 'Morning',
       showJson: true,

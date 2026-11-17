@@ -67,8 +67,12 @@ const pendingFor = computed(() => props.summary?.pending_for);
 
 // Every entry of the definition in the reader's words. The identifier stays separate so the
 // template can print it in the mono face while the payload reads as prose.
-const describedTriggers = computed(() => triggers.value.map((trigger) => describeTrigger(trigger)));
-const describedConditions = computed(() => conditions.value.map((condition) => describeCondition(condition)));
+const describedTriggers = computed(() =>
+  triggers.value.map((trigger) => describeTrigger(trigger, { devices: props.discovery?.devices })),
+);
+const describedConditions = computed(() =>
+  conditions.value.map((condition) => describeCondition(condition, { devices: props.discovery?.devices })),
+);
 const describedActions = computed(() => actions.value.map((action) => describeAction(action)));
 const describedRun = computed(() => toList(runResult.value?.actions).map((action) => describeAction(action)));
 
