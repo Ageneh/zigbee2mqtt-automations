@@ -6,6 +6,10 @@ import { describe, it } from 'node:test';
 // directly: the token set has no loose literals, the contrast claims hold, the shared control
 // vocabulary exists, and the narrow-screen layout actually collapses the table.
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+// The table's accessible name and its column scopes are markup, not styles, but this file is the
+// one place the console's presentation is asserted directly, and the two lines live beside the
+// table class the stylesheet owns.
+const listComponent = readFileSync(new URL('../src/components/AutomationList.vue', import.meta.url), 'utf8');
 
 /**
  * @param {string} selector a selector to find
@@ -24,6 +28,17 @@ function rule(selector) {
 function mediaBlock(width) {
   const start = css.indexOf(`@media (max-width: ${width}px) {`);
   assert.notEqual(start, -1, `there is no ${width} px media query`);
+  const next = css.indexOf('@media (', start + 1);
+  return css.slice(start, next === -1 ? css.length : next);
+}
+
+/**
+ * @param {number} width the min-width of a media query in px
+ * @returns {string} the media query body
+ */
+function minMediaBlock(width) {
+  const start = css.indexOf(`@media (min-width: ${width}px) {`);
+  assert.notEqual(start, -1, `there is no min-width ${width} px media query`);
   const next = css.indexOf('@media (', start + 1);
   return css.slice(start, next === -1 ? css.length : next);
 }
@@ -96,6 +111,26 @@ describe('contrast (WP-05)', () => {
     // Measured: 4.85:1 for --fd-text-on-accent on --fd-accent.
     assert.ok(contrast(token('fd-text-on-accent'), token('fd-accent')) >= 4.5);
   });
+
+  it('keeps the primary hover above AA for its white label', () => {
+    // Measured: 4.80:1, against 4.13:1 for the #3878ee it replaces.
+    assert.ok(contrast(token('fd-text-on-accent'), token('fd-accent-hover')) >= 4.5);
+  });
+
+  it('draws a focus ring that clears 3:1 on the darkest surface', () => {
+    // 1.4.11 asks 3:1 of non-text information. The ring sits on whichever surface holds the
+    // focused control, so --fd-surface-4 is the worst case.
+    assert.ok(contrast(token('fd-accent-line'), token('fd-surface-4')) >= 3);
+    assert.ok(contrast(token('fd-accent-line'), token('fd-surface-3')) >= 3);
+  });
+
+  it('draws a control edge that clears 3:1 on every surface a control sits on', () => {
+    // Inputs sit on surface-2 over surface-1; buttons are surface-3. The old 14 % white measured
+    // 1.50:1 on surface-1 and 1.55:1 on surface-2.
+    assert.ok(contrast(token('fd-control-line'), token('fd-surface-1')) >= 3);
+    assert.ok(contrast(token('fd-control-line'), token('fd-surface-2')) >= 3);
+    assert.ok(contrast(token('fd-control-line'), token('fd-surface-3')) >= 3);
+  });
 });
 
 describe('pairing panel (FIX-33)', () => {
@@ -122,7 +157,7 @@ describe('control vocabulary (WP-05)', () => {
     assert.match(check, /height: 16px/);
     assert.match(check, /border-radius: var\(--fd-r-seg\)/);
     assert.match(check, /background: var\(--fd-surface-3\)/);
-    assert.match(check, /border: var\(--fd-bw\) solid var\(--fd-line-strong\)/);
+    assert.match(check, /border: var\(--fd-bw\) solid var\(--fd-control-line\)/);
     assert.match(rule('.fd-check:checked'), /background: var\(--fd-accent\)/);
     assert.match(rule('.fd-check::after'), /mask-image: url\("data:image\/svg\+xml/);
     assert.match(rule('.fd-check::after'), /background-color: var\(--fd-text-on-accent\)/);
@@ -252,5 +287,65 @@ describe('narrow screens (FIX-33)', () => {
     assert.match(narrow, /\.fd-toast\s*\{[^}]*left: var\(--fd-4\)[^}]*right: var\(--fd-4\)/);
     assert.match(narrow, /\.fd-dialog-actions\s*\{[^}]*padding: var\(--fd-3\) var\(--fd-4\)/);
     assert.match(narrow, /\.fd-feed-item > \.fd-pill,[\s\S]*justify-self: start/);
+  });
+});
+
+describe('reflow at 320 px (W2-13)', () => {
+  it('lets the main grid cell shrink below its content', () => {
+    // Without this the cell's automatic minimum is the table's min-content, which set the whole
+    // document's width and scrolled the page sideways.
+    assert.match(rule('.fd-main'), /min-width: 0/);
+  });
+
+  it('lets the topbar take a second line instead of setting a width floor', () => {
+    assert.match(rule('.fd-topbar'), /flex-wrap: wrap/);
+  });
+
+  it('lets the shell rows grow with a wrapped topbar', () => {
+    const shell = rule('.fd-shell');
+    assert.match(shell, /grid-template-rows: auto 1fr/);
+    assert.match(rule('.fd-topbar'), /min-height: var\(--fd-topbar-h\)/);
+    assert.match(mediaBlock(720), /\.fd-shell\s*\{[^}]*grid-template-rows: auto auto 1fr/);
+  });
+});
+
+describe('wrapping unclamp above 900 px (W2-13, O2)', () => {
+  it('keeps the single line below 900 px, where the column is hidden', () => {
+    const base = rule('.fd-truncate');
+    assert.match(base, /white-space: nowrap/);
+    assert.match(base, /max-width: 220px/);
+  });
+
+  it('wraps the cell above 900 px instead of only losing the cap', () => {
+    // Dropping the cap alone left `nowrap`, which sized the column to one unbreakable line and made
+    // the table 84 % wider than its panel.
+    const wide = minMediaBlock(900);
+    const truncate = wide.slice(wide.indexOf('.fd-truncate {'));
+    assert.match(truncate, /white-space: normal/);
+    assert.match(truncate, /overflow-wrap: anywhere/);
+    assert.match(truncate, /max-width: 40ch/);
+    assert.doesNotMatch(truncate, /white-space: nowrap/);
+  });
+});
+
+describe('row link target (W2-13)', () => {
+  it('gives the row name at least 24 px of height', () => {
+    assert.match(rule('.fd-linkish'), /min-height: 24px/);
+  });
+});
+
+describe('table semantics (W2-13, O7)', () => {
+  it('names the table with a caption that is hidden on screen', () => {
+    assert.match(listComponent, /<caption class="fd-sr-only">Automations<\/caption>/);
+    const hidden = rule('.fd-sr-only');
+    assert.match(hidden, /position: absolute/);
+    assert.match(hidden, /clip-path: inset\(50%\)/);
+    assert.match(hidden, /width: 1px/);
+  });
+
+  it('scopes every column header to its column', () => {
+    const headers = listComponent.match(/<th\b[^>]*>/g) ?? [];
+    assert.equal(headers.length, 6);
+    for (const header of headers) assert.match(header, /scope="col"/);
   });
 });

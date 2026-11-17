@@ -224,7 +224,7 @@ describe('AutomationList', () => {
       devices: DEVICES,
       now: NOW,
     });
-    assert.match(html, /<th>Type<\/th>/);
-    assert.doesNotMatch(html, /<th>Trigger<\/th>/);
+    assert.match(html, /<th scope="col">Type<\/th>/);
+    assert.doesNotMatch(html, /<th[^>]*>Trigger<\/th>/);
   });
 });

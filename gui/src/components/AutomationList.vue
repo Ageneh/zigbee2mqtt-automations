@@ -78,14 +78,17 @@ function errorText(automation) {
 
     <div v-else-if="automations.length > 0" class="fd-panel fd-table-scroll">
       <table class="fd-table" data-testid="automations">
+        <!-- The heading above says "Automations" on screen, but a table announced on its own has
+             no name without this: a screen reader reads "table, 6 columns" otherwise. -->
+        <caption class="fd-sr-only">Automations</caption>
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Active</th>
-            <th>Type</th>
-            <th>Next fire</th>
-            <th>Last run</th>
-            <th>Last error</th>
+            <th scope="col">Name</th>
+            <th scope="col">Active</th>
+            <th scope="col">Type</th>
+            <th scope="col">Next fire</th>
+            <th scope="col">Last run</th>
+            <th scope="col">Last error</th>
           </tr>
         </thead>
         <tbody>
