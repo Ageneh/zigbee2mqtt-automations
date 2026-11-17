@@ -197,7 +197,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     if (context.definitionActive === true) {
       return {
         reason:
-          'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so the extension most likely refused it when it loaded it. That is the last known definition, so reload the page or open Edit to check.',
+          'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so it is not the definition the extension holds, and the extension has not armed it. That is the last known definition, so reload the page or open Edit to check.',
         short: 'not armed',
       };
     }

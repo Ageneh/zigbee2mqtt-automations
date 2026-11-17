@@ -109,7 +109,7 @@ describe('disabled and failed come from the published state, and a guess says so
     assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.equal(
       text(html).match(/next fire (.*?) Definition/)?.[1],
-      'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so the extension most likely refused it when it loaded it. That is the last known definition, so reload the page or open Edit to check.',
+      'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so it is not the definition the extension holds, and the extension has not armed it. That is the last known definition, so reload the page or open Edit to check.',
     );
   });
 
