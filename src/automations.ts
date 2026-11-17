@@ -71,7 +71,8 @@ function isDurationInSeconds(value: unknown): boolean {
 }
 
 // How late the nightly reload may find a time trigger and still run it, in milliseconds. The reload
-// is scheduled at 23:59:59 plus this window, so 00:00:00 and 00:00:01 are already past (FIX-16).
+// is scheduled at 23:59:59 of the local day plus this window, so 00:00:00 and 00:00:01 are already
+// past (FIX-16).
 const MIDNIGHT_GRACE_MS = 2000;
 
 // How often the engine checks whether the host's timezone or wall clock moved under the armed
@@ -1800,18 +1801,17 @@ class AutomationsExtension {
     // One clock only: reload re-arms it, and a second timer would double every daily reload.
     if (this.midnightTimeout) clearTimeout(this.midnightTimeout);
     const now = new Date();
-    const timeEvent = new Date();
-    timeEvent.setHours(23);
-    timeEvent.setMinutes(59);
-    timeEvent.setSeconds(59);
+    // The end of this local calendar day, built from the date and not from the current clock time:
+    // when the clock goes back at midnight 23:00 happens twice, a `setHours(23, 59, 59)` on the
+    // second pass resolves to the first and lies an hour in the past, and the timer re-armed
+    // itself into that hour without ever waiting (objection 3). Local midnight of the next date
+    // is one instant in every zone, so the reload runs once per calendar day.
+    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - 1000;
     this.logger.debug(`[z2auto] Set timeout to reload for time automations`);
     this.midnightTimeout = setTimeout(
-      () => {
-        // A throw here used to end the z2m process at midnight (T-40).
-        this.guard('Reload of time automations', '', () => this.reloadTimeAutomations());
-        this.startMidnightTimeout();
-      },
-      timeEvent.getTime() - now.getTime() + MIDNIGHT_GRACE_MS,
+      // A throw in the reload used to end the z2m process at midnight (T-40); the guard is inside.
+      () => this.nightlyReload(),
+      endOfDay - now.getTime() + MIDNIGHT_GRACE_MS,
     );
     this.midnightTimeout.unref();
   }
@@ -1954,6 +1954,17 @@ class AutomationsExtension {
       });
     });
     this.timeAutomations = newTimeAutomations;
+  }
+
+  /**
+   * The nightly reload: re-arm every time trigger for the new day, re-arm the clock itself, then
+   * publish the retained state once. The sun keys move a little every day, and the state carries
+   * the next fire worked out from them, so a state published before the re-arm shows yesterday's.
+   */
+  private nightlyReload(): void {
+    this.guard('Reload of time automations', '', () => this.reloadTimeAutomations());
+    this.startMidnightTimeout();
+    this.guard('State publication after the reload', '', () => this.publishState());
   }
 
   private occurrenceOf(at: Date, key: TimeId): string {
