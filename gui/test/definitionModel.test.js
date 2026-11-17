@@ -229,6 +229,20 @@ describe('dirty comparison (FIX-32)', () => {
   it('reports an edit as a difference', () => {
     assert.equal(definitionsEqual({ trigger: [{ entity: 'lamp' }] }, { trigger: [{ entity: 'strip' }] }), false);
   });
+
+  it('treats the engine\'s active: true as absent on both sides (W2-06)', () => {
+    const bare = { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    const withActiveTrue = { ...bare, active: true };
+    assert.equal(definitionsEqual(bare, withActiveTrue), true);
+    assert.equal(definitionsEqual(withActiveTrue, bare), true);
+    assert.equal(definitionsEqual(withActiveTrue, { ...withActiveTrue }), true);
+  });
+
+  it('still reports a disabled automation as a difference (W2-06)', () => {
+    const bare = { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(definitionsEqual(bare, { ...bare, active: false }), false);
+    assert.equal(definitionsEqual({ ...bare, active: true }, { ...bare, active: false }), false);
+  });
 });
 
 describe('scene rows (FIX-11)', () => {

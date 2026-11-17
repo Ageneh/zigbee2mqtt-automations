@@ -385,12 +385,31 @@ export function canonical(value) {
 }
 
 /**
+ * Drop an `active: true` marker from a definition.
+ *
+ * The engine writes `active: true` when an automation is enabled, but the editor never edits
+ * `active` — the detail page's Enable/Disable button owns it, and `buildDefinition` only ever
+ * writes `active: false`. Comparing the rebuilt definition against the stored one without this
+ * step reports a change the person never made, so an untouched editor opens claiming unsaved work.
+ * `active: false` is kept: a disabled automation differs from an enabled one.
+ *
+ * @param {unknown} definition a definition
+ * @returns {unknown} the definition without an `active: true` marker
+ */
+function withoutActiveTrue(definition) {
+  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) return definition;
+  if (definition.active !== true) return definition;
+  const { active, ...rest } = definition;
+  return rest;
+}
+
+/**
  * @param {unknown} left one definition
  * @param {unknown} right another definition
  * @returns {boolean} whether they are the same definition
  */
 export function definitionsEqual(left, right) {
-  return canonical(left) === canonical(right);
+  return canonical(withoutActiveTrue(left)) === canonical(withoutActiveTrue(right));
 }
 
 /**
