@@ -393,14 +393,17 @@ export function reloadFailureText(count) {
  * arrived since, newest first, without the overlap counted twice.
  *
  * A replay of the history is folded into the feed that is already showing: an event the live feed
- * already holds is dropped, so a reconnect never lists it twice. Two live arrivals are never
- * deduplicated against each other, because two events identical in every field can be two things
- * that really happened — a retry storm, or the same error fired twice inside one millisecond.
+ * already holds is dropped, so a reconnect never lists it twice. Nothing else is deduplicated. Two
+ * live arrivals are never matched against each other, and two history entries are never matched
+ * against each other either, because two events identical in every field can be two things that
+ * really happened — a retry storm, or the same error fired twice inside one millisecond.
  *
  * The live feed is the newer one, so it goes first; a stable sort by `at` alone then keeps the
  * newer arrival above the older one inside the same millisecond, where `at` cannot tell them apart.
+ * The service serves the history oldest-first, so it is walked backwards to put the newer history
+ * arrival above the older one inside a millisecond as well.
  *
- * @param {Array<Record<string, unknown>>} history events read back from the service
+ * @param {Array<Record<string, unknown>>} history events read back from the service, oldest first
  * @param {Array<Record<string, unknown>>} live events that arrived over the stream, newest first
  * @param {number} [limit] how many to keep
  * @returns {Array<Record<string, unknown>>} merged, newest first
@@ -408,11 +411,11 @@ export function reloadFailureText(count) {
 export function mergeHistory(history, live, limit = FEED_LIMIT) {
   const merged = (live ?? []).filter(isEvent);
   const seen = new Set(merged.map(eventKey));
-  for (const event of history ?? []) {
+  const replayed = history ?? [];
+  for (let index = replayed.length - 1; index >= 0; index -= 1) {
+    const event = replayed[index];
     if (!isEvent(event)) continue;
-    const key = eventKey(event);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seen.has(eventKey(event))) continue;
     merged.push(event);
   }
   merged.sort((left, right) => stamp(right) - stamp(left));
@@ -464,8 +467,11 @@ export function anchorScrollTop({ scrollTop, addedAbove }) {
  * One event's identity: its full content with the keys in a fixed order, so two records that differ
  * only in field order are still the same event.
  *
+ * It identifies an event for deduplication only. It is not a `v-for` key: two genuine rows can
+ * share it, so the feed keys rows with `eventRowKey`.
+ *
  * @param {Record<string, unknown>} event one event record
- * @returns {string} the content key, also usable as a `v-for` key
+ * @returns {string} the content key
  */
 export function eventKey(event) {
   return canonicalJson(event);

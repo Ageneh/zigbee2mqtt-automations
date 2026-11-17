@@ -194,12 +194,13 @@ describe('mergeHistory', () => {
   const third = { at: '2026-01-01T10:10:00.000Z', name: 'b', type: 'error' };
 
   it('orders the merged list newest first', () => {
-    const merged = mergeHistory([second, first], [third], 200);
+    // The service serves the history oldest-first.
+    const merged = mergeHistory([first, second], [third], 200);
     assert.deepEqual(merged, [third, second, first]);
   });
 
   it('counts an event once when the history and the stream both carry it', () => {
-    const merged = mergeHistory([second, first], [third, second], 200);
+    const merged = mergeHistory([first, second], [third, second], 200);
     assert.deepEqual(merged, [third, second, first]);
   });
 
@@ -210,7 +211,7 @@ describe('mergeHistory', () => {
   });
 
   it('caps the result at the limit', () => {
-    assert.deepEqual(mergeHistory([second, first], [third], 2), [third, second]);
+    assert.deepEqual(mergeHistory([first, second], [third], 2), [third, second]);
   });
 
   it('survives an absent history and an absent stream', () => {
@@ -237,10 +238,10 @@ describe('mergeHistory on event content (O4)', () => {
     assert.equal(mergeHistory([], burst).length, 5);
   });
 
-  it('still collapses a replayed history, because the key is content, not arrival', () => {
+  it('drops a history replay the live feed already holds', () => {
     const replayed = mergeHistory(burst, burst);
     assert.equal(replayed.length, 5);
-    // And again, a pass later: an arrival sequence would have doubled it here.
+    // And again, a pass later: a reconnect must not double every row.
     assert.equal(mergeHistory(replayed, burst).length, 5);
   });
 
@@ -276,8 +277,11 @@ describe('mergeHistory never deduplicates live against live (W10b)', () => {
     assert.equal(mergeHistory([event], second).length, 2);
   });
 
-  it('still collapses a history that repeats its own record (positive control)', () => {
-    assert.equal(mergeHistory([event, { ...event }], []).length, 1);
+  it('keeps two history entries that repeat one record, on load and after a reconnect (positive control)', () => {
+    // Deduplication is a history-against-live relation, never history against history.
+    assert.equal(mergeHistory([event, { ...event }], []).length, 2);
+    // A reconnect still drops a history entry the live feed already holds, so it never doubles.
+    assert.equal(mergeHistory([event, { ...event }], [{ ...event }]).length, 1);
   });
 });
 
@@ -293,6 +297,12 @@ describe('the feed lists the newer arrival first within one millisecond (W10b)',
 
   it('puts the live feed above a history replay of the same instant', () => {
     const merged = mergeHistory([older], [newer]);
+    assert.deepEqual(merged.map((event) => event.error), ['arrival-B', 'arrival-A']);
+  });
+
+  it('puts a newer history arrival above an older one that shares its stamp', () => {
+    // The service serves the history oldest-first: A arrived before B.
+    const merged = mergeHistory([older, newer], []);
     assert.deepEqual(merged.map((event) => event.error), ['arrival-B', 'arrival-A']);
   });
 

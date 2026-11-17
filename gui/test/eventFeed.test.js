@@ -153,6 +153,12 @@ describe('EventFeed', () => {
     assert.equal(html.match(/device did not answer/g)?.length, 3);
   });
 
+  it('renders two identical history entries as two rows on load (W10b)', async () => {
+    const event = { type: 'error', name: 'evening lights', at: AT, error: 'device did not answer' };
+    const html = await render({ now: Date.parse(AT), events: mergeHistory([event, { ...event }], []) });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
+  });
+
   it('renders two distinct events as two rows (positive control)', async () => {
     const html = await render({
       now: Date.parse(AT),
