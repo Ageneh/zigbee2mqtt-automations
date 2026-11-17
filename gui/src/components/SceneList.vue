@@ -41,7 +41,7 @@ import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
 import { parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
-import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
+import { enterDialog, trapTab as trapTabIn } from '../dialogFocus.js';
 import { listStateText, plural } from '../shellState.js';
 
 const props = defineProps({
@@ -119,9 +119,25 @@ const confirming = ref(props.confirmName === '' ? undefined : { name: props.conf
 const editor = ref(props.draft);
 const runResult = ref(undefined);
 const editorRef = ref(undefined);
+const editorErrorRef = ref(undefined);
 const confirmRef = ref(undefined);
 let editorFocus;
 let confirmFocus;
+
+// An entry repeats its controls ("entity", "payload", "Remove"), so the visible label alone does not
+// say which entry a control belongs to. The suffix is read out, never shown.
+const CARD_SUFFIX_STYLE = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+  border: 0,
+};
 
 async function load() {
   try {
@@ -250,11 +266,20 @@ function trapConfirmTab(event) {
   trapTabIn(event, confirmRef.value);
 }
 
+// A refusal is rendered at the top of a dialog that can be scrolled far down, so without this the
+// person presses Save and sees nothing. Bring the alert into view when it appears.
+watch(editorError, async (message) => {
+  if (!message || typeof document === 'undefined') return;
+  await nextTick();
+  editorErrorRef.value?.scrollIntoView?.({ block: 'nearest' });
+});
+
 watch(editor, async (value) => {
   if (typeof document === 'undefined') return;
   if (value) {
     await nextTick();
-    editorFocus = takeFocus(editorRef.value);
+    // The page behind the scrim leaves the accessibility tree, and focus moves in.
+    editorFocus = enterDialog(editorRef.value);
   } else {
     editorFocus?.restore();
     editorFocus = undefined;
@@ -266,7 +291,7 @@ watch(confirming, async (value) => {
   if (typeof document === 'undefined') return;
   if (value) {
     await nextTick();
-    confirmFocus = takeFocus(confirmRef.value);
+    confirmFocus = enterDialog(confirmRef.value);
   } else {
     confirmFocus?.restore();
     confirmFocus = undefined;
@@ -298,9 +323,9 @@ onMounted(load);
           <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
                name, three buttons and nothing inside is a scene the person cannot recognise. -->
           <template v-if="loaded">
-            <button class="fd-btn fd-btn--sm" :disabled="busy" @click="run(name)">Run</button>
-            <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEdit(name)">Edit</button>
-            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove(name)">Remove</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Run ${name}`" @click="run(name)">Run</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Edit ${name}`" @click="startEdit(name)">Edit</button>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="`Remove ${name}`" @click="askRemove(name)">Remove</button>
           </template>
         </div>
         <div v-if="!loaded" class="fd-empty" data-testid="scene-entries-loading">Loading entries…</div>
@@ -350,7 +375,7 @@ onMounted(load);
         <h2 id="fd-scene-editor-title" class="fd-subtitle">
           {{ editor.original === '' ? 'New scene' : `Edit “${editor.original}”` }}
         </h2>
-        <div v-if="editorError" class="fd-error" role="alert">{{ editorError }}</div>
+        <div v-if="editorError" ref="editorErrorRef" class="fd-error" role="alert">{{ editorError }}</div>
         <label class="fd-field">
           <span class="fd-label">name</span>
           <input v-model="editor.name" class="fd-input" :disabled="editor.original !== ''" />
@@ -362,11 +387,11 @@ onMounted(load);
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-stack">
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">entity</span>
+              <span class="fd-label">entity<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
               <EntityPicker v-model="row.entity" :options="entityOptions" />
             </label>
             <label class="fd-field" style="flex: 1">
-              <span class="fd-label">payload</span>
+              <span class="fd-label">payload<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
               <select v-model="row.payload.preset" class="fd-select">
                 <option value="turn_on">turn_on</option>
                 <option value="turn_off">turn_off</option>
@@ -374,10 +399,10 @@ onMounted(load);
                 <option value="object">object</option>
               </select>
             </label>
-            <button class="fd-btn fd-btn--sm fd-btn--danger" @click="editor.rows.splice(index, 1)">Remove</button>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" :aria-label="`Remove entry ${index + 1}`" @click="editor.rows.splice(index, 1)">Remove</button>
           </div>
           <label v-if="row.payload.preset === 'object'" class="fd-field">
-            <span class="fd-label">payload JSON</span>
+            <span class="fd-label">payload JSON<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
             <textarea v-model="row.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
         </div>

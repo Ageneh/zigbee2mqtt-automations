@@ -177,3 +177,29 @@ describe('SceneList', () => {
     assert.doesNotMatch(html, /Validate and save/);
   });
 });
+
+describe('SceneList — a control says which card it belongs to (W2-05)', () => {
+  const TWO_ENTRIES = {
+    name: 'evening',
+    original: 'evening',
+    rows: [
+      { entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } },
+      { entity: 'lamp_kitchen', payload: { preset: 'object', json: '{"brightness":40}' } },
+    ],
+  };
+
+  it('names each editor control after its entry', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], draft: TWO_ENTRIES });
+    assert.match(html, /<span class="fd-label">entity<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /<span class="fd-label">payload<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /<span class="fd-label">payload JSON<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /aria-label="Remove entry 2"/);
+  });
+
+  it('is a modal dialog whose title it is labelled by', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /aria-modal="true"/);
+    assert.match(html, /aria-labelledby="fd-scene-remove-title"/);
+  });
+});
