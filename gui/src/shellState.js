@@ -7,6 +7,13 @@
 const DEFAULT_BASE_TOPIC = 'zigbee2mqtt';
 
 /**
+ * How many events the console keeps, and therefore how many it asks the extension for. The
+ * extension holds up to 200 and serves any positive limit; asking for fewer than it keeps left a
+ * whole error burst unreachable behind a fifty-row window.
+ */
+export const FEED_LIMIT = 200;
+
+/**
  * Which of the six honest things the console can say about the automation list.
  *
  * The order is the order of certainty: a cached copy that has gone stale is the most specific
@@ -31,20 +38,29 @@ export function listState({ connected, loaded, stateLoaded, stateStale, count } 
  * The sentence for a list state the screen has to say out loud, or undefined when the screen's own
  * content already says it.
  *
- * The waiting copy names the extension and the topic it publishes on. It deliberately says nothing
- * about brokers, connections or plumbing: the person reading it installed an extension and needs to
- * know whether that extension is talking.
+ * One component per sentence. The extension is the actor of the first sentence and zigbee2mqtt is
+ * the actor of the second, so a person never reads the same word as both the software that is
+ * missing and the software that is answering. The topic is the extension's own, not the z2m root:
+ * `zigbee2mqtt/automations`, which is where the bridge publishes and subscribes.
  *
  * @param {string} state one of the values `listState` returns
- * @param {{baseTopic?: string}} [options] the topic the extension publishes on
+ * @param {{baseTopic?: string, reachable?: boolean, deviceCount?: number}} [options]
+ *   `baseTopic` is z2m's root topic, `reachable` whether z2m itself answered, `deviceCount` how many
+ *   devices discovery holds
  * @returns {string|undefined} display text
  */
-export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC } = {}) {
+export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable, deviceCount } = {}) {
   if (state === 'waiting') {
-    return (
-      `${baseTopic} has not published the automations yet. It publishes on start and when its files change. ` +
-      `Check that the extension is installed and that it publishes on ${baseTopic}.`
-    );
+    const topic = `${baseTopic}/automations`;
+    const first = `The automations extension has not published on ${topic} yet.`;
+    if (reachable === true) {
+      const devices = plural(deviceCount ?? 0, 'device', 'devices');
+      return `${first} zigbee2mqtt is answering (${devices}), so check that the extension is installed.`;
+    }
+    if (reachable === false) {
+      return `${first} zigbee2mqtt is not answering either, so check that it is running and that the extension is installed.`;
+    }
+    return `${first} It publishes on start and when its files change. Check that the extension is installed.`;
   }
   if (state === 'stale') return `${baseTopic} has not republished since the connection dropped. Last known.`;
   return undefined;
@@ -85,6 +101,25 @@ export function reloadSummary(automations, scenes) {
 }
 
 /**
+ * What a view change ends, so a stale banner does not follow a person to the next screen.
+ *
+ * A request failure belongs to the view that asked for it. A reload result belongs there too,
+ * unless it dropped definitions: its error list is the only record of the loss, so it waits for a
+ * person to dismiss it. A stopped live stream is a condition of the page, not of a view, so it
+ * stays until the stream comes back.
+ *
+ * @param {{reloadErrors?: Array<unknown>}} [state] the shell's reload error list
+ * @returns {{dismissReload: boolean, clearRequestError: boolean, clearLiveError: boolean}} what ends
+ */
+export function viewChangeClears({ reloadErrors } = {}) {
+  return {
+    dismissReload: autoDismisses(reloadErrors),
+    clearRequestError: true,
+    clearLiveError: false,
+  };
+}
+
+/**
  * How many definitions the reload dropped because they did not validate.
  *
  * @param {number} count how many failed
@@ -98,23 +133,73 @@ export function reloadFailureText(count) {
  * The console's event list: what the extension kept from before this page loaded, plus what has
  * arrived since, newest first, without the overlap counted twice.
  *
+ * Two events are the same event when their content is the same, not when they arrived in the same
+ * pass. An arrival sequence would keep a re-read of the history and lose nothing else; keying on
+ * `at|name|type` loses an error burst, where several failures share one millisecond and differ only
+ * in their message. The content key keeps both guarantees: five distinct errors stay five, and a
+ * replayed history still collapses to one copy of each.
+ *
  * @param {Array<Record<string, unknown>>} history events read back from the service
  * @param {Array<Record<string, unknown>>} live events that arrived over the stream
  * @param {number} [limit] how many to keep
  * @returns {Array<Record<string, unknown>>} merged, newest first
  */
-export function mergeHistory(history, live, limit = 200) {
+export function mergeHistory(history, live, limit = FEED_LIMIT) {
   const seen = new Set();
   const merged = [];
   for (const event of [...(history ?? []), ...(live ?? [])]) {
     if (!event || typeof event !== 'object') continue;
-    const key = `${event.at}|${event.name}|${event.type}`;
+    const key = eventKey(event);
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push(event);
   }
   merged.sort((left, right) => stamp(right) - stamp(left));
   return merged.slice(0, Math.max(0, limit));
+}
+
+/**
+ * Where the feed's scroll position belongs after rows were added above the reader (M4).
+ *
+ * The feed renders newest first in a scroll box, so every arrival inserts a row at the top and
+ * pushes whatever the person is reading further down. Growing the offset by exactly the height that
+ * was added above holds the first visible row where it was. A reader already at the top wants the
+ * newest event, which is where they already are, so their position does not move.
+ *
+ * @param {{scrollTop: number, addedAbove: number}} input the offset before the update and how much
+ *   the content grew above it
+ * @returns {number} the offset to set
+ */
+export function anchorScrollTop({ scrollTop, addedAbove }) {
+  if (scrollTop <= 0) return 0;
+  return scrollTop + Math.max(0, addedAbove);
+}
+
+/**
+ * One event's identity: its full content with the keys in a fixed order, so two records that differ
+ * only in field order are still the same event.
+ *
+ * @param {Record<string, unknown>} event one event record
+ * @returns {string} the content key, also usable as a `v-for` key
+ */
+export function eventKey(event) {
+  return canonicalJson(event);
+}
+
+/**
+ * JSON with object keys sorted, so equal content produces an equal string.
+ *
+ * @param {unknown} value anything an event record can hold
+ * @returns {string} canonical JSON
+ */
+function canonicalJson(value) {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const keys = Object.keys(value)
+    .filter((key) => value[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
 }
 
 /**

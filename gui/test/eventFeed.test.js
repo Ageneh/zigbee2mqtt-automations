@@ -123,6 +123,40 @@ describe('EventFeed', () => {
     assert.doesNotMatch(html, /Nothing yet\./);
   });
 
+  it('renders two errors that share a millisecond as two rows (W2-12)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: mergeHistory(
+        [],
+        [
+          { type: 'error', name: 'evening lights', at: AT, error: 'device 1 did not answer' },
+          { type: 'error', name: 'evening lights', at: AT, error: 'device 2 did not answer' },
+        ],
+      ),
+    });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
+    assert.match(html, /device 1 did not answer/);
+    assert.match(html, /device 2 did not answer/);
+  });
+
+  it('announces the newest event in one narrow live region (W2-08)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: mergeHistory(
+        [],
+        [
+          { type: 'ran', name: 'evening lights', at: '2026-11-16T10:10:00.000Z', actions: [] },
+          { type: 'error', name: 'evening lights', at: AT, error: 'device did not answer' },
+        ],
+      ),
+    });
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the feed has its own live region');
+    assert.match(region[1], /device did not answer/);
+    // The whole section is no longer the live region.
+    assert.doesNotMatch(html, /aria-live/);
+  });
+
   it('does not duplicate a live event that is already in the history it merged', () => {
     const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
     const merged = mergeHistory([event], [event]);

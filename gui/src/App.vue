@@ -7,7 +7,14 @@ import DiscoveryPanel from './components/DiscoveryPanel.vue';
 import EventFeed from './components/EventFeed.vue';
 import ReloadResult from './components/ReloadResult.vue';
 import SceneList from './components/SceneList.vue';
-import { listState as computeListState, listStateText, mergeHistory, reloadSummary } from './shellState.js';
+import {
+  FEED_LIMIT,
+  listState as computeListState,
+  listStateText,
+  mergeHistory,
+  reloadSummary,
+  viewChangeClears,
+} from './shellState.js';
 
 // Bound rather than written into the template: a literal `src="./..."` is treated by the Vue
 // compiler as an asset import, while a runtime string stays a plain relative URL, which is what
@@ -21,8 +28,6 @@ const logoDarkSrc = './branding/logo-z2auto-dark@2x.png';
 // How often the shell refreshes the clock the screens read relative times from. A page left open
 // overnight would otherwise keep saying "12 min ago" about a run from yesterday.
 const CLOCK_TICK_MS = 30_000;
-const FEED_LIMIT = 200;
-const HISTORY_LIMIT = 50;
 
 const view = ref('automations');
 const selected = ref(undefined);
@@ -32,7 +37,11 @@ const state = ref(undefined);
 const discovery = ref(undefined);
 const events = ref([]);
 const connected = ref(false);
+// Two kinds of bad news, kept apart because they end differently. A request failure belongs to the
+// view that asked for it and must not follow the person to the next one; a stopped live stream is a
+// condition of the page and stays until it clears.
 const error = ref(undefined);
+const liveError = ref(undefined);
 const busy = ref(false);
 const reloadNote = ref(undefined);
 const reloadErrors = ref([]);
@@ -58,7 +67,13 @@ const listState = computed(() =>
     count: automations.value.length,
   }),
 );
-const listStateMessage = computed(() => listStateText(listState.value, { baseTopic: discovery.value?.base_topic }));
+const listStateMessage = computed(() =>
+  listStateText(listState.value, {
+    baseTopic: discovery.value?.base_topic,
+    reachable: discovery.value?.reachable,
+    deviceCount: devices.value.length,
+  }),
+);
 
 function onEvent(event) {
   events.value = mergeHistory(events.value, [event], FEED_LIMIT);
@@ -88,7 +103,9 @@ async function loadHistory() {
   try {
     // The extension keeps a history; the console used to start empty on every load and lose it.
     // An extension that has none is not an error, so a failure here is deliberately silent.
-    events.value = mergeHistory(await api.history(undefined, HISTORY_LIMIT), events.value, FEED_LIMIT);
+    // The feed keeps what the extension keeps: asking for fifty of the two hundred it holds left a
+    // whole error burst unreachable. `mergeHistory` caps at the same number.
+    events.value = mergeHistory(await api.history(undefined, FEED_LIMIT), events.value, FEED_LIMIT);
   } catch {
     // nothing to show, nothing to report
   }
@@ -117,10 +134,13 @@ function dismissReload() {
   reloadErrors.value = [];
 }
 
-// A reload result belongs to the view it was asked for. A result that dropped definitions does not:
-// its error list is the only record of the loss, so it stays until someone dismisses it.
-function clearReloadOnViewChange() {
-  if (reloadErrors.value.length === 0) dismissReload();
+// A reload result and a request failure belong to the view they were asked for; the live-stream
+// notice does not. The rule itself lives in shellState.js so it can be tested without a browser.
+function clearTransientOnViewChange() {
+  const clears = viewChangeClears({ reloadErrors: reloadErrors.value });
+  if (clears.dismissReload) dismissReload();
+  if (clears.clearRequestError) error.value = undefined;
+  if (clears.clearLiveError) liveError.value = undefined;
 }
 
 function open(name) {
@@ -151,7 +171,7 @@ function refreshClockWhenVisible() {
   if (typeof document !== 'undefined' && document.visibilityState === 'visible') refreshClock();
 }
 
-watch(view, clearReloadOnViewChange);
+watch(view, clearTransientOnViewChange);
 
 onMounted(async () => {
   clockTimer = setInterval(refreshClock, CLOCK_TICK_MS);
@@ -167,12 +187,15 @@ onMounted(async () => {
     onEvent,
     onConnection: (status) => {
       connected.value = status.connected;
-      // The banner states a condition, so it goes away when the condition does.
-      if (status.connected) error.value = undefined;
+      // The banners state a condition, so they go away when the condition does.
+      if (status.connected) {
+        error.value = undefined;
+        liveError.value = undefined;
+      }
     },
     onError: () => {
       // EventSource retries on its own; only surface a first failure.
-      if (!connected.value) error.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
+      if (!connected.value) liveError.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
     },
   });
 });
@@ -192,7 +215,12 @@ onBeforeUnmount(() => {
         <span>console</span>
       </div>
       <div class="fd-topbar-spacer" />
-      <span class="fd-pill" :class="connected ? 'fd-pill--ok' : 'fd-pill--warn'" data-testid="connection">
+      <span
+        class="fd-pill"
+        :class="connected ? 'fd-pill--ok' : 'fd-pill--warn'"
+        data-testid="connection"
+        role="status"
+      >
         {{ connected ? 'broker connected' : 'broker offline' }}
       </span>
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="reload">Reload from disk</button>
@@ -209,17 +237,19 @@ onBeforeUnmount(() => {
 
     <main class="fd-main">
       <div v-if="error" class="fd-error" role="alert" style="margin-bottom: var(--fd-4)">{{ error }}</div>
+      <div v-if="liveError" class="fd-error" role="alert" style="margin-bottom: var(--fd-4)">{{ liveError }}</div>
 
       <ReloadResult
         v-if="reloadNote"
         :note="reloadNote"
         :errors="reloadErrors"
         :token="reloadToken"
+        :devices="devices"
         @dismiss="dismissReload"
       />
 
       <template v-if="view === 'automations'">
-        <div v-if="listStateMessage" class="fd-empty" data-testid="list-state">{{ listStateMessage }}</div>
+        <div v-if="listStateMessage" id="list-state" class="fd-empty" data-testid="list-state">{{ listStateMessage }}</div>
         <AutomationDetail
           v-if="selected !== undefined"
           :key="creating ? 'new' : selected"
@@ -253,7 +283,7 @@ onBeforeUnmount(() => {
         @changed="loadState"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />
-      <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" aria-live="polite" />
+      <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
     </main>
   </div>
 </template>

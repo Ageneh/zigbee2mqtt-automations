@@ -64,6 +64,50 @@ describe('AutomationList', () => {
     assert.match(html, />New automation</);
   });
 
+  it('does not offer to create one before there is anything to automate (W2-09, O8)', async () => {
+    // Disabled, and pointing at the shell's sentence rather than repeating it.
+    const waiting = await render(components.AutomationList, { automations: [], listState: 'waiting' });
+    assert.match(waiting, /<button[^>]*disabled[^>]*>New automation/);
+    assert.match(waiting, /aria-describedby="list-state"/);
+    assert.doesNotMatch(waiting, /Check that the extension is installed/);
+
+    for (const listState of ['ready', 'empty']) {
+      const html = await render(components.AutomationList, {
+        automations: listState === 'ready' ? [{ name: 'evening lights', kind: 'event' }] : [],
+        listState,
+      });
+      assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>New automation/);
+      assert.doesNotMatch(html, /aria-describedby/);
+    }
+
+    // The other states where the console cannot save either.
+    for (const listState of ['offline', 'loading']) {
+      const html = await render(components.AutomationList, { automations: [], listState });
+      assert.match(html, /<button[^>]*disabled[^>]*>New automation/);
+    }
+  });
+
+  it('shows no count until there is a number worth showing (W2-04)', async () => {
+    const waiting = await render(components.AutomationList, { automations: [], listState: 'waiting' });
+    assert.doesNotMatch(waiting, /class="fd-pill">0</);
+
+    const empty = await render(components.AutomationList, { automations: [], listState: 'empty' });
+    assert.match(empty, /class="fd-pill">0</);
+
+    const ready = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', kind: 'event' }],
+      listState: 'ready',
+    });
+    assert.match(ready, /class="fd-pill">1</);
+  });
+
+  it('announces the list state in narrow live regions (W2-08)', async () => {
+    const offline = await render(components.AutomationList, { automations: [], listState: 'offline' });
+    assert.match(offline, /class="fd-empty" role="status"/);
+    const loading = await render(components.AutomationList, { automations: [], listState: 'loading' });
+    assert.match(loading, /class="fd-empty" role="status"/);
+  });
+
   it('opens an automation from a real button (FIX-30)', async () => {
     const html = await render(components.AutomationList, {
       automations: [{ name: 'evening lights', active: true, kind: 'event' }],
