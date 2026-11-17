@@ -71,7 +71,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, formatTime, humanise, kindLabel, nextFireOf, relative, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, zoneLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -98,6 +98,10 @@ const props = defineProps({
   testResult: { type: Object, default: undefined },
   runResult: { type: Object, default: undefined },
   history: { type: Array, default: undefined },
+  // The instant relative times and "has this fire passed" are measured against. The page keeps its
+  // own ticking clock; this is the seam a server render and a test use to pin it, the same way
+  // `definition` and `summary` are.
+  now: { type: Number, default: undefined },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
@@ -128,36 +132,33 @@ let confirmFocus;
 const triggers = computed(() => toList(definition.value?.trigger));
 const conditions = computed(() => toList(definition.value?.condition));
 const actions = computed(() => toList(definition.value?.action));
-const active = computed(() => definition.value?.active !== false);
+// Whether the extension arms this automation. The definition on disk is the current answer; a page
+// whose definition has not loaded yet falls back to what the extension last published, so an
+// inactive automation never shows a next fire while the read is in flight.
+const active = computed(() => {
+  const fromDefinition = definition.value?.active;
+  if (fromDefinition !== undefined) return fromDefinition !== false;
+  return props.summary?.active !== false;
+});
 const pendingFor = computed(() => props.summary?.pending_for);
 
 // The clock the page measures against. It ticks, so a page left open across midnight recomputes
 // the next fire instead of keeping the one it computed yesterday.
-const now = ref(Date.now());
+const now = ref(props.now ?? Date.now());
 let clockTimer;
 
 /**
- * The next moment this automation fires.
+ * The next moment this automation fires, exactly as the extension published it.
  *
- * A clock trigger is computed here, in the local calendar, rather than read from the extension:
- * the extension's published stamp is derived by adding a day of milliseconds, which is an hour out
- * on the two days a year the clock moves. A sun event's time is the extension's own calculation of
- * where the sun is, so its published stamp is the only value the console has.
+ * The console used to derive this instant from the trigger's clock text in the browser's calendar,
+ * while the extension schedules in the host's: a viewer in another zone read a different moment, and
+ * on the two days a year the clock moves it read a time the engine would not honour. The engine now
+ * publishes the instant it will fire, so the page renders that and never recomputes one. An inactive
+ * automation publishes none, and the page shows none for it.
  *
- * @returns {Date|undefined} the next fire, or undefined when the automation has none
+ * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
-const nextFire = computed(() => {
-  const occurrences = triggers.value
-    .filter((trigger) => triggerKindOf(trigger) === 'time')
-    .map((trigger) => nextFireOf(trigger, now.value))
-    .filter((occurrence) => occurrence !== undefined)
-    .sort((left, right) => left.getTime() - right.getTime());
-  if (occurrences.length > 0) return occurrences[0];
-  const published = props.summary?.next_fire;
-  if (!published) return undefined;
-  const date = new Date(published);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-});
+const nextFire = computed(() => nextFireView({ ...(props.summary ?? {}), active: active.value }, now.value));
 
 /**
  * Why an active automation has no next fire, when the reason is a sun event that does not happen
@@ -167,9 +168,23 @@ const nextFire = computed(() => {
  * @returns {string|undefined} the sentence, or undefined when there is nothing to explain
  */
 const sunUnavailable = computed(() => {
-  if (!active.value || nextFire.value) return undefined;
+  if (!active.value || nextFire.value.at) return undefined;
   const sunTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'suncalc');
   return sunTrigger ? sunEventUnavailable(sunTrigger, now.value) : undefined;
+});
+
+/**
+ * Why an active clock automation has no next fire, when the definition holds a time the engine
+ * refuses. `matchTimeString` accepts only `HH:MM:SS`, so a trigger written `07:30` fails validation
+ * and is never armed; the page says that rather than showing a fire that cannot happen.
+ *
+ * @returns {string|undefined} the sentence, or undefined when no clock time is at fault
+ */
+const timeRefused = computed(() => {
+  if (!active.value || nextFire.value.at) return undefined;
+  const timeTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'time');
+  if (!timeTrigger || engineAcceptsTime(timeTrigger.time)) return undefined;
+  return `The extension refuses the time “${displayText(String(timeTrigger.time))}”: a clock time must be written HH:MM:SS, so this automation never fires.`;
 });
 
 // Every entry of the definition in the reader's words. The identifier stays separate so the
@@ -542,19 +557,20 @@ onMounted(load);
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
-    <!-- What the engine will do next, in the calendar rather than by arithmetic on a stamp: the
-         next fire is recomputed from the trigger as the clock ticks, so a page left open past
-         midnight does not keep yesterday's answer. -->
+    <!-- What the engine will do next, as the extension published it. The console never derives the
+         instant itself: the engine schedules in its own zone, so a fire computed in the viewer's
+         would be a different moment. When there is no published instant the page says why. -->
     <div v-if="!creating" class="fd-card fd-row fd-row-wrap" data-testid="next-fire">
       <span class="fd-label">next fire</span>
-      <template v-if="nextFire">
-        <span class="fd-mono">{{ formatTime(nextFire.toISOString()) }}</span>
-        <span class="fd-muted">· {{ relative(nextFire.toISOString(), now) }}</span>
+      <template v-if="nextFire.at">
+        <span class="fd-mono">{{ formatTime(nextFire.at) }}</span>
+        <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+        <span v-if="nextFire.past" class="fd-muted">· this fire has already passed; the extension has not published a newer one</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
-      <span v-else-if="active" class="fd-muted">not scheduled</span>
-      <span v-else class="fd-muted">inactive, so nothing is scheduled</span>
+      <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>
+      <span v-else class="fd-muted">{{ nextFire.reason }}</span>
     </div>
 
     <div v-if="pendingFor" class="fd-card fd-row fd-row-wrap" data-testid="pending-for">

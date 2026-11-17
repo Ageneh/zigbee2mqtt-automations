@@ -1,8 +1,6 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
-import { api } from '../api.js';
-import { triggerKindOf } from '../definitionModel.js';
-import { displayText, formatTime, humanise, kindLabel, nextFireOf, relative, zoneLabel } from '../format.js';
+import { computed } from 'vue';
+import { displayText, formatTime, humanise, kindLabel, nextFireView, relative, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -18,11 +16,6 @@ const props = defineProps({
   // The clock relative times are measured against. The shell refreshes it; reading `Date.now()`
   // here would let a page left open keep saying "in 47 min" an hour after it was true.
   now: { type: Number, default: () => Date.now() },
-  // Definitions the caller already holds, by name. A clock trigger's next fire is computed from
-  // its own time rather than read from the published stamp, which is an hour out on the two days
-  // the clock moves. The list fetches what it is missing itself; this is the seam a render without
-  // a network uses.
-  definitions: { type: Object, default: () => ({}) },
 });
 
 const emit = defineEmits(['open', 'create']);
@@ -69,98 +62,44 @@ function errorText(automation) {
   return humanise(automation.last_error?.message, { devices: props.devices });
 }
 
-// The definitions the list fetched for itself, and the summary each one was fetched for. A summary
-// that changes means the definition may have changed too, so it is fetched again.
-const fetched = ref({});
-const fetchedFor = new Map();
-
 /**
- * The facts of a summary that a definition fetch depends on. A republish that changes none of them
- * — the common case, since the state topic is republished on every event — does not refetch.
+ * The row's next fire as the extension published it. The list never derives one: the engine
+ * schedules in its own zone, so an instant computed in the viewer's would be a different moment.
  *
  * @param {Record<string, any>} automation one automation summary
- * @returns {string} the summary's key facts
+ * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
-function summaryKey(automation) {
-  return `${automation.kind ?? ''}|${automation.active ?? ''}|${automation.next_fire ?? ''}`;
+function nextFireOf(automation) {
+  return nextFireView(automation, props.now);
 }
 
 /**
- * Whether a row's next fire is computed rather than published: a clock trigger from its own time, a
- * sun event from the extension's calculation. An event trigger has no next fire at all.
+ * What the next-fire cell says: the published instant when there is one, otherwise the short reason
+ * a row can carry in a table cell — `inactive`, `when triggered`, `not published`.
  *
  * @param {Record<string, any>} automation one automation summary
- * @returns {boolean} whether the list needs the definition
+ * @returns {string} the cell's text
  */
-function needsDefinition(automation) {
-  return automation.kind === 'time' || automation.kind === 'suncalc';
+function nextFireText(automation) {
+  const view = nextFireOf(automation);
+  return view.at ? relative(view.at, props.now) : view.short;
 }
 
 /**
- * Read the definitions the rows need, for the rows whose summary changed since the last read.
- *
- * A failed read leaves the published stamp in place: an automation the extension refuses to serve
- * still has a row, and a blank next fire would be a worse answer than the extension's own.
- */
-async function refreshDefinitions() {
-  const next = { ...fetched.value };
-  let changed = false;
-  for (const automation of props.automations ?? []) {
-    if (!needsDefinition(automation)) continue;
-    const name = automation.name;
-    const key = summaryKey(automation);
-    if (fetchedFor.get(name) === key) continue;
-    fetchedFor.set(name, key);
-    try {
-      const read = await api.read(name);
-      if (read?.definition) {
-        next[name] = read.definition;
-        changed = true;
-      }
-    } catch {
-      // Keep whatever was known before; the published stamp is the fallback.
-    }
-  }
-  if (changed) fetched.value = next;
-}
-
-/**
- * The next fire of a row, as a stamp the time formatters accept.
- *
- * A clock trigger is computed in the local calendar as the shell's clock ticks, so a page left open
- * past midnight recomputes it. A sun event's time comes from the extension, and its published stamp
- * is the only value the console has.
+ * The cell's tooltip: the absolute published stamp in the viewer's zone, or the full sentence saying
+ * why there is none. The instant is the extension's; the words are the viewer's clock, so the
+ * tooltip says which clock that is.
  *
  * @param {Record<string, any>} automation one automation summary
- * @returns {string|undefined} ISO timestamp, or undefined when the row has no next fire
- */
-function nextFireAt(automation) {
-  const definition = props.definitions[automation.name] ?? fetched.value[automation.name];
-  const triggers = Array.isArray(definition?.trigger) ? definition.trigger : [definition?.trigger];
-  const occurrences = triggers
-    .filter((trigger) => trigger && triggerKindOf(trigger) === 'time')
-    .map((trigger) => nextFireOf(trigger, props.now))
-    .filter((occurrence) => occurrence !== undefined)
-    .sort((left, right) => left.getTime() - right.getTime());
-  if (occurrences.length > 0) return occurrences[0].toISOString();
-  return automation.next_fire;
-}
-
-/**
- * A next fire with the zone it is rendered in, for a tooltip. The instant is the extension's; the
- * words are the viewer's clock, so the tooltip says which clock that is.
- *
- * @param {Record<string, any>} automation one automation summary
- * @returns {string} the absolute stamp, and the zone when the browser names one
+ * @returns {string} the stamp and its zone, or the reason
  */
 function nextFireTitle(automation) {
+  const view = nextFireOf(automation);
+  if (!view.at) return view.reason;
   const zone = zoneLabel();
-  const stamp = formatTime(nextFireAt(automation));
+  const stamp = formatTime(view.at);
   return zone ? `${stamp} (${zone})` : stamp;
 }
-
-onMounted(refreshDefinitions);
-watch(() => props.automations, refreshDefinitions);
 </script>
 
 <template>
@@ -219,7 +158,7 @@ watch(() => props.automations, refreshDefinitions);
                    holds while standing in front of the light that did not come on. -->
               <div class="fd-row-sub">
                 <span>Next fire</span>
-                <span>{{ relative(nextFireAt(automation), now) }}</span>
+                <span>{{ nextFireText(automation) }}</span>
                 <span v-if="zoneLabel()" class="fd-muted">{{ zoneLabel() }}</span>
                 <span>· Last run</span>
                 <span>{{ relative(automation.last_run?.at, now) }}</span>
@@ -236,7 +175,8 @@ watch(() => props.automations, refreshDefinitions);
             </td>
             <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
             <td class="fd-value" :title="nextFireTitle(automation)">
-              {{ relative(nextFireAt(automation), now) }}
+              <span v-if="nextFireOf(automation).at">{{ nextFireText(automation) }}</span>
+              <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
             </td>
             <td class="fd-value" :title="formatTime(automation.last_run?.at)">
               {{ relative(automation.last_run?.at, now) }}

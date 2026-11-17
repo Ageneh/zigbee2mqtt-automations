@@ -1,9 +1,13 @@
-// The two days a year the clock moves, and the one day it does not.
+// The next fire the console shows is the one the extension published.
 //
-// A day is 23 or 25 hours long on those days, so a next fire computed by adding 24 hours of
-// milliseconds lands an hour out — and the console showed a time the engine would not honour. Every
-// case below pins the moment the engine actually fires, with the process zone fixed to Europe/Berlin
-// so the local calendar the console reads is the one the extension schedules in.
+// The console used to compute the instant itself, in the browser's calendar, while the extension
+// schedules in the host's. A viewer in another zone therefore read a different moment, and on the
+// two days a year the clock moves it read a time the engine would not honour. These cases pin the
+// rule that replaced it: render the published stamp, show none for an automation the engine does not
+// arm, and say why when there is none.
+//
+// The process zone is fixed to Europe/Berlin so a reader can tell the published instant (UTC) from
+// the words the viewer reads (local).
 process.env.TZ = 'Europe/Berlin';
 
 import assert from 'node:assert/strict';
@@ -12,7 +16,7 @@ import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
-import { nextFireOf, nextOccurrence, zoneLabel } from '../src/format.js';
+import { engineAcceptsTime, nextFireView, zoneLabel } from '../src/format.js';
 
 let server;
 let components;
@@ -46,134 +50,117 @@ function render(component, props) {
   return renderToString(createSSRApp({ render: () => h(component, props) }));
 }
 
-/**
- * The local wall clock of a stamp, as the person reads it: `YYYY-MM-DD HH:MM`.
- *
- * @param {Date|undefined} date the instant
- * @returns {string} the local calendar reading
- */
-function wall(date) {
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-describe('nextOccurrence', () => {
-  // 2026-03-29: 02:00 jumps to 03:00, so local 02:30 does not exist and JavaScript normalises it to
-  // 03:30 — which is exactly when the engine fires.
-  it('shows 02:30 firing at 03:30 on the spring-forward day', () => {
-    const now = Date.parse('2026-03-29T00:00:00+01:00');
-    assert.equal(wall(nextOccurrence('02:30', now)), '2026-03-29 03:30');
-  });
-
-  it('shows the next day at 02:30 once the spring-forward fire has passed', () => {
-    const now = Date.parse('2026-03-29T03:31:00+02:00');
-    assert.equal(wall(nextOccurrence('02:30', now)), '2026-03-30 02:30');
-  });
-
-  // 2026-10-25: 03:00 falls back to 02:00, so local 02:30 happens twice. The engine fires at the
-  // first one, and the next fire after it is tomorrow's 02:30, not today's 01:30.
-  it('shows the first 02:30 on the autumn day', () => {
-    const now = Date.parse('2026-10-25T00:00:00+02:00');
-    const next = nextOccurrence('02:30', now);
-    assert.equal(wall(next), '2026-10-25 02:30');
-    assert.equal(next.toISOString(), '2026-10-25T00:30:00.000Z', 'the first 02:30 is the summer-time one');
-  });
-
-  it('shows tomorrow at 02:30 once the first autumn fire has passed', () => {
-    const now = Date.parse('2026-10-25T02:31:00+02:00');
-    assert.equal(wall(nextOccurrence('02:30', now)), '2026-10-26 02:30');
-    assert.equal(nextOccurrence('02:30', now).toISOString(), '2026-10-26T01:30:00.000Z');
-  });
-
-  it('keeps the same answer once the repeated hour has run out', () => {
-    const now = Date.parse('2026-10-25T02:31:00+01:00');
-    assert.equal(wall(nextOccurrence('02:30', now)), '2026-10-26 02:30');
-  });
-
-  it('fires later today when the time is still ahead', () => {
-    const now = Date.parse('2026-11-17T12:00:00+01:00');
-    assert.equal(wall(nextOccurrence('18:30', now)), '2026-11-17 18:30');
-  });
-
-  it('fires tomorrow when the time has passed', () => {
-    const now = Date.parse('2026-11-17T12:00:00+01:00');
-    assert.equal(wall(nextOccurrence('07:00', now)), '2026-11-18 07:00');
-  });
-
-  it('crosses a month end and a leap day like any other day', () => {
-    assert.equal(wall(nextOccurrence('02:30', Date.parse('2026-01-31T23:00:00+01:00'))), '2026-02-01 02:30');
-    assert.equal(wall(nextOccurrence('02:30', Date.parse('2028-02-28T23:00:00+01:00'))), '2028-02-29 02:30');
-  });
-
-  it('reads the engine key that carries seconds', () => {
-    const now = Date.parse('2026-11-17T12:00:00+01:00');
-    assert.equal(wall(nextOccurrence('18:30:15', now)), '2026-11-17 18:30');
-    assert.equal(nextOccurrence('18:30:15', now).getSeconds(), 15);
-  });
-
-  it('says nothing for text that is not a clock time', () => {
-    assert.equal(nextOccurrence('sunset'), undefined);
-    assert.equal(nextOccurrence('25:00'), undefined);
-    assert.equal(nextOccurrence('07:60'), undefined);
-    assert.equal(nextOccurrence(undefined), undefined);
-  });
-});
-
-describe('nextFireOf', () => {
-  it('computes a clock trigger and declines a sun event', () => {
-    const now = Date.parse('2026-03-29T03:31:00+02:00');
-    assert.equal(wall(nextFireOf({ time: '02:30' }, now)), '2026-03-30 02:30');
-    assert.equal(nextFireOf({ time: 'sunset', latitude: 52.52, longitude: 13.405 }, now), undefined);
-    assert.equal(nextFireOf(undefined, now), undefined);
-  });
-});
-
 describe('zoneLabel', () => {
   it('names the zone the console renders times in', () => {
     assert.equal(zoneLabel(), 'Europe/Berlin');
   });
 });
 
-describe('the list shows the next fire the engine will honour', () => {
+describe('engineAcceptsTime', () => {
+  // What `matchTimeString` accepts: exactly HH:MM:SS, each field two digits and in range.
+  it('accepts the one shape the engine arms', () => {
+    assert.equal(engineAcceptsTime('00:00:00'), true);
+    assert.equal(engineAcceptsTime('23:59:59'), true);
+    assert.equal(engineAcceptsTime('07:30:00'), true);
+  });
+
+  it('refuses every shape the engine refuses', () => {
+    assert.equal(engineAcceptsTime('07:30'), false, 'the engine needs seconds');
+    assert.equal(engineAcceptsTime('7:30:00'), false, 'single-digit hour');
+    assert.equal(engineAcceptsTime('24:00:00'), false, 'hour out of range');
+    assert.equal(engineAcceptsTime('07:60:00'), false, 'minute out of range');
+    assert.equal(engineAcceptsTime('07:30:60'), false, 'second out of range');
+    assert.equal(engineAcceptsTime('sunset'), false);
+    assert.equal(engineAcceptsTime(undefined), false);
+  });
+});
+
+describe('nextFireView', () => {
+  const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+
+  it('returns the published instant, flagged when it has passed', () => {
+    assert.deepEqual(nextFireView({ active: true, next_fire: '2026-11-17T12:47:00.000Z' }, NOW), {
+      at: '2026-11-17T12:47:00.000Z',
+      past: false,
+    });
+    assert.deepEqual(nextFireView({ active: true, next_fire: '2026-11-17T11:00:00.000Z' }, NOW), {
+      at: '2026-11-17T11:00:00.000Z',
+      past: true,
+    });
+  });
+
+  it('shows none for an inactive automation even when a stamp is still in hand', () => {
+    const view = nextFireView({ active: false, next_fire: '2026-11-17T12:47:00.000Z' }, NOW);
+    assert.equal(view.at, undefined);
+    assert.equal(view.short, 'inactive');
+    assert.match(view.reason, /Inactive/);
+  });
+
+  it('explains an event trigger and an unpublished fire differently', () => {
+    assert.equal(nextFireView({ active: true, kind: 'event' }, NOW).short, 'when triggered');
+    assert.equal(nextFireView({ active: true, kind: 'time' }, NOW).short, 'not published');
+  });
+});
+
+// The published stamp for 02:30 Europe/Berlin the day the clock falls back: the first 02:30 is the
+// summer-time one, and the engine publishes that instant.
+const AUTUMN_FIRE = '2026-10-25T00:30:00.000Z';
+
+describe('the list shows the published next fire', () => {
   const NOW = Date.parse('2026-03-29T03:31:00+02:00');
 
   const ROW = {
     name: 'wake up',
     active: true,
     kind: 'time',
-    // What the extension publishes: 03:30 tomorrow, because it added 24 hours of milliseconds to
-    // the normalised 03:30 fire. The engine fires 02:30 tomorrow.
+    // 03:30 local tomorrow, as the extension published it.
     next_fire: '2026-03-30T01:30:00.000Z',
     last_run: null,
     last_error: null,
     entities: [],
   };
 
-  const DEFINITION = {
-    trigger: [{ time: '02:30' }],
-    action: [{ entity: 'lamp_hall', payload: { state: 'ON' } }],
-  };
-
-  it('computes the row from the trigger rather than reading the published stamp', async () => {
+  it('renders the published instant rather than deriving one from the definition', async () => {
     const html = await render(components.AutomationList, {
       automations: [ROW],
       loaded: true,
       connected: true,
       now: NOW,
-      definitions: { 'wake up': DEFINITION },
     });
-    assert.match(html, /title="3\/30\/2026, 2:30:00 AM \(Europe\/Berlin\)"/, 'the tooltip reads the computed 02:30');
-    assert.doesNotMatch(html, /title="[^"]*3:30:00 AM/, 'the published 03:30 stamp is not what the row shows');
+    assert.match(html, /title="3\/30\/2026, 3:30:00 AM \(Europe\/Berlin\)"/, 'the tooltip is the published 03:30');
   });
 
-  it('falls back to the published stamp for a row whose definition it does not hold', async () => {
+  it('renders a published instant on the autumn day as the engine will fire it', async () => {
     const html = await render(components.AutomationList, {
-      automations: [ROW],
+      automations: [{ ...ROW, next_fire: AUTUMN_FIRE }],
+      loaded: true,
+      connected: true,
+      now: Date.parse('2026-10-24T12:00:00+02:00'),
+    });
+    assert.match(html, /title="10\/25\/2026, 2:30:00 AM \(Europe\/Berlin\)"/);
+  });
+
+  it('shows none for an inactive row and says why', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ ...ROW, active: false }],
       loaded: true,
       connected: true,
       now: NOW,
     });
-    assert.match(html, /title="[^"]*3:30:00 AM/);
+    assert.doesNotMatch(html, /title="[^"]*3:30:00 AM/, 'no published fire is shown for an inactive row');
+    assert.match(html, /<td class="fd-value"[^>]*title="Inactive, so the extension does not arm it and publishes no next fire for it\."/);
+    assert.match(html, /<span class="fd-muted">inactive<\/span>/);
+  });
+
+  it('shows a past published fire honestly', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ ...ROW, next_fire: '2026-03-29T00:30:00.000Z' }],
+      loaded: true,
+      connected: true,
+      now: NOW,
+    });
+    assert.match(html, /<span>1 h ago<\/span>/, 'the cell reads the stamp that has passed');
+    assert.match(html, /title="3\/29\/2026, 1:30:00 AM \(Europe\/Berlin\)"/);
   });
 });
 
@@ -187,15 +174,38 @@ describe('the detail page shows the next fire and why one is missing', () => {
     next_fire: '2026-03-30T01:30:00.000Z',
   };
 
-  it('recomputes the next fire from the definition', async () => {
+  it('renders the published instant and the zone it is shown in', async () => {
     const html = await render(components.AutomationDetail, {
       name: 'wake up',
       summary: SUMMARY,
-      definition: { trigger: [{ time: '02:30' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      definition: { trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
     });
     assert.match(html, /data-testid="next-fire"/);
-    assert.match(html, /02:30/);
+    assert.match(html, /3\/30\/2026, 3:30:00 AM/);
     assert.match(html, /times shown in Europe\/Berlin/);
+  });
+
+  it('shows none for an inactive automation, even with a stale published stamp', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: { ...SUMMARY, active: false },
+      definition: { active: false, trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
+    });
+    assert.match(html, /Inactive, so the extension does not arm it and publishes no next fire for it\./);
+    assert.doesNotMatch(html, /3\/30\/2026, 3:30:00 AM/);
+  });
+
+  it('shows a past published fire with the fact that it has passed', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: { ...SUMMARY, next_fire: '2026-03-29T00:30:00.000Z' },
+      definition: { trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
+    });
+    assert.match(html, /3\/29\/2026, 1:30:00 AM/);
+    assert.match(html, /this fire has already passed; the extension has not published a newer one/);
   });
 
   it('says why an active sun trigger has no next fire', async () => {
@@ -211,6 +221,16 @@ describe('the detail page shows the next fire and why one is missing', () => {
     assert.match(html, /cannot fire until it occurs again/);
   });
 
+  it('says why a clock time the engine refuses never fires', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: { name: 'wake up', active: true, kind: 'time' },
+      definition: { trigger: [{ time: '07:30' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
+    });
+    assert.match(html, /The extension refuses the time “07:30”: a clock time must be written HH:MM:SS/);
+  });
+
   it('says nothing about the sun when the automation is inactive', async () => {
     const html = await render(components.AutomationDetail, {
       name: 'night light',
@@ -222,7 +242,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       },
     });
     assert.doesNotMatch(html, /cannot fire until it occurs again/);
-    assert.match(html, /inactive, so nothing is scheduled/);
+    assert.match(html, /Inactive, so the extension does not arm it/);
   });
 
   it('says the pending countdown is elapsed time, which a clock change does not move', async () => {
@@ -232,7 +252,8 @@ describe('the detail page shows the next fire and why one is missing', () => {
         ...SUMMARY,
         pending_for: { started: '2026-03-29T03:30:00+02:00', fires_at: '2026-03-29T03:31:00+02:00' },
       },
-      definition: { trigger: [{ time: '02:30' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      definition: { trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
     });
     assert.match(html, /waiting to fire/);
     assert.match(html, /the extension counts elapsed time, so a clock change does not move it/);
