@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -47,6 +48,7 @@ async function startStub(url) {
   const client = mqtt.connect(url, { reconnectPeriod: 0 });
   const requests = [];
   const fail = new Set();
+  const hold = new Set();
   // A refusal the real extension would send for a request the client got wrong, keyed by op.
   const refusals = new Map();
   await new Promise((resolve, reject) => {
@@ -59,6 +61,8 @@ async function startStub(url) {
     const body = JSON.parse(payload.toString('utf8'));
     requests.push({ op, payload: body });
     const transaction = body.transaction;
+    // An op in `hold` is recorded but left unanswered, so a test can answer it itself.
+    if (hold.has(op)) return;
     if (refusals.has(op)) {
       client.publish(
         `${BASE_TOPIC}/automations/response/${op}`,
@@ -80,9 +84,45 @@ async function startStub(url) {
     requests,
     fail,
     refusals,
+    hold,
     publish: (topic, body) => client.publish(`${BASE_TOPIC}/automations/${topic}`, JSON.stringify(body), { retain: true }),
     stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
   };
+}
+
+/**
+ * Wait for a value a test can only observe asynchronously, such as a request the stub records.
+ *
+ * @param {() => unknown} probe reads the value; truthy means it has arrived
+ * @param {string} what what is being waited for
+ * @returns {Promise<any>} the value that satisfied the probe
+ */
+async function waitFor(probe, what) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const value = await probe();
+    if (value) return value;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/**
+ * Send a request with a path fetch refuses to build, such as a malformed percent-escape.
+ *
+ * @param {string} origin server origin
+ * @param {string} pathname request path, sent as written
+ * @returns {Promise<{status: number, body: string}>} the response
+ */
+function rawGet(origin, pathname) {
+  return new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(origin);
+    const request = http.get({ hostname, port, path: pathname }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    request.on('error', reject);
+  });
 }
 
 describe('service', () => {
@@ -136,7 +176,27 @@ describe('service', () => {
     const body = await response.json();
     assert.equal(body.op, 'read');
     assert.equal(body.echo.name, 'Motion on');
-    assert.match(body.echo.transaction, /^gui-/);
+    assert.match(body.echo.transaction, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('ignores a reply published on another operation’s response topic (F3)', async () => {
+    stub.hold.add('read');
+    try {
+      const pending = fetch(`${origin}/api/automations/Motion%20on`);
+      const request = await waitFor(() => stub.requests.find((entry) => entry.op === 'read'), 'the read request');
+      // A third party answers the read on the validate topic, carrying the read's own transaction.
+      stub.publish('response/validate', { status: 'ok', data: { forged: true }, transaction: request.payload.transaction });
+      const response = await pending;
+      // The reply is not the read's answer, so the request runs out its timeout instead of resolving.
+      assert.equal(response.status, 504);
+      assert.notEqual((await response.json()).forged, true);
+    } finally {
+      stub.hold.delete('read');
+    }
+    // A reply on the right topic still resolves the request.
+    const honest = await fetch(`${origin}/api/automations/Motion%20on`);
+    assert.equal(honest.status, 200);
+    assert.equal((await honest.json()).op, 'read');
   });
 
   it('forwards save with the definition and the expected hash', async () => {
@@ -339,6 +399,30 @@ describe('service', () => {
     }
   });
 
+  // F5: a bare X-Forwarded-Prefix is not evidence that a proxy forwarded the request, so it cannot
+  // skip the base-path guard. A request carrying a proxy marker still gets the prefix honoured.
+  it('does not let a bare X-Forwarded-Prefix skip the base-path guard (F5)', async () => {
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${prefixed.address().port}`;
+    try {
+      const bare = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/ui' } });
+      assert.equal(bare.status, 404);
+      const forwarded = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/ui', 'x-forwarded-proto': 'https' } });
+      assert.equal(forwarded.status, 200);
+    } finally {
+      await new Promise((resolve) => prefixed.close(resolve));
+    }
+  });
+
+  // F6: a malformed percent-escape is the client's mistake, so it is a 400 with a fixed sentence —
+  // not a 500 carrying Node's own message.
+  it('answers a malformed percent-escape with 400 and no internal message (F6)', async () => {
+    const response = await rawGet(origin, '/api/%');
+    assert.equal(response.status, 400);
+    assert.deepEqual(JSON.parse(response.body), { error: 'malformed path' });
+  });
+
   // FIX-40 regression: the README promises a prefix is tolerated "either the configured basePath,
   // or the X-Forwarded-Prefix header", with both a stripping and a non-stripping proxy. The guard
   // must refuse only a request that arrived with no prefix at all.
@@ -352,7 +436,7 @@ describe('service', () => {
       // A proxy that does not strip: the path still carries the configured prefix.
       assert.equal((await fetch(`${base}/z2auto/api/health`)).status, 200);
       // A proxy that strips it and announces it: the path is already relative to the prefix.
-      const stripped = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/z2auto' } });
+      const stripped = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/z2auto', 'x-forwarded-proto': 'https' } });
       assert.equal(stripped.status, 200);
       assert.equal((await stripped.json()).ok, true);
     } finally {
@@ -362,7 +446,7 @@ describe('service', () => {
 
   // The ingress shape: no basePath configured, the proxy announces the prefix and strips it.
   it('answers a stripped path announced by a proxy when no base path is configured', async () => {
-    const health = await fetch(`${origin}/api/health`, { headers: { 'x-forwarded-prefix': '/ingress' } });
+    const health = await fetch(`${origin}/api/health`, { headers: { 'x-forwarded-prefix': '/ingress', 'x-forwarded-proto': 'https' } });
     assert.equal(health.status, 200);
     assert.equal((await health.json()).ok, true);
   });
@@ -413,12 +497,12 @@ describe('service', () => {
   });
 
   it('works behind a path prefix announced by a proxy', async () => {
-    const health = await fetch(`${origin}/prefix/api/health`, { headers: { 'x-forwarded-prefix': '/prefix' } });
+    const health = await fetch(`${origin}/prefix/api/health`, { headers: { 'x-forwarded-prefix': '/prefix', 'x-forwarded-proto': 'https' } });
     assert.equal(health.status, 200);
-    const page = await fetch(`${origin}/prefix/`, { headers: { 'x-forwarded-prefix': '/prefix' } });
+    const page = await fetch(`${origin}/prefix/`, { headers: { 'x-forwarded-prefix': '/prefix', 'x-forwarded-proto': 'https' } });
     assert.equal(page.status, 200);
     assert.match(await page.text(), /src="\.\/assets\//);
-    const bare = await fetch(`${origin}/prefix`, { headers: { 'x-forwarded-prefix': '/prefix' }, redirect: 'manual' });
+    const bare = await fetch(`${origin}/prefix`, { headers: { 'x-forwarded-prefix': '/prefix', 'x-forwarded-proto': 'https' }, redirect: 'manual' });
     assert.equal(bare.status, 301);
     assert.equal(bare.headers.get('location'), '/prefix/');
   });

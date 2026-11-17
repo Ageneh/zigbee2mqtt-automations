@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mqtt from 'mqtt';
 import { buildDiscovery, configEntities } from './discovery.js';
@@ -42,7 +43,6 @@ export class AutomationsBridge extends EventEmitter {
     this.permitInFlight = undefined;
     this.permitTarget = undefined;
     this.client = undefined;
-    this.nextTransaction = 0;
     this.discoveryCache = undefined;
 
     // Raw z2m bridge payloads, kept exactly as received so the discovery model is rebuilt from
@@ -166,6 +166,10 @@ export class AutomationsBridge extends EventEmitter {
         // A response nobody is waiting for (a timed-out request that answered late): drop it.
         return;
       }
+      // A reply answers the operation that asked for it, and nothing else. The pending entry records
+      // its own op, so a reply published on another operation's response topic is not this request's
+      // answer: leave the request pending and let it time out rather than accept foreign data.
+      if (waiting.op !== op) return;
       this.pending.delete(transaction);
       clearTimeout(waiting.timer);
       if (body.status === 'error') {
@@ -323,8 +327,10 @@ export class AutomationsBridge extends EventEmitter {
     if (!this.client || !this.connected) {
       return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
     }
-    this.nextTransaction += 1;
-    const transaction = `gui-${process.pid}-${this.nextTransaction}`;
+    // The transaction id is the only thing binding a reply to this request, so it must not be
+    // guessable from the outside: a counter visible to anyone subscribed to the request topic would
+    // let a third party answer on the request's behalf.
+    const transaction = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(transaction);
@@ -410,8 +416,7 @@ export class AutomationsBridge extends EventEmitter {
    * @returns {Promise<unknown>} z2m's response data
    */
   sendPermitJoin(time, timeoutMs) {
-    this.nextTransaction += 1;
-    const transaction = `gui-permit-${process.pid}-${this.nextTransaction}`;
+    const transaction = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.permitPending.delete(transaction);

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { formatTime, humanise, kindLabel, relative } from '../format.js';
+import { displayText, formatTime, humanise, kindLabel, relative } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -48,7 +48,8 @@ const showCount = computed(() => props.automations.length > 0 || state.value ===
  * @returns {string} the name, or a placeholder when it has no visible characters
  */
 function displayName(name) {
-  return String(name ?? '').trim() === '' ? 'Unnamed automation' : name;
+  const text = displayText(name);
+  return text.trim() === '' ? 'Unnamed automation' : text;
 }
 
 /**
@@ -108,7 +109,7 @@ function errorText(automation) {
             <td>
               <button
                 class="fd-linkish"
-                :title="automation.name"
+                :title="displayText(automation.name)"
                 :aria-label="displayName(automation.name)"
                 @click="emit('open', automation.name)"
               >{{ displayName(automation.name) }}</button>

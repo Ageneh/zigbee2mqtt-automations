@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { clock, formatTime, humanise, kindLabel, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -137,5 +137,34 @@ describe('kindLabel', () => {
     assert.equal(kindLabel('time'), 'time');
     assert.equal(kindLabel('event'), 'event');
     assert.equal(kindLabel('something new'), 'event');
+  });
+});
+
+describe('displayText', () => {
+  it('replaces a bidi override with a visible placeholder', () => {
+    // U+202E makes what follows read in the wrong direction.
+    assert.equal(displayText('In\u202evoice'), `In${DISPLAY_PLACEHOLDER}voice`);
+  });
+
+  it('replaces a NUL and other control characters', () => {
+    assert.equal(displayText('a\u0000b'), `a${DISPLAY_PLACEHOLDER}b`);
+    assert.equal(displayText('a\u001bb'), `a${DISPLAY_PLACEHOLDER}b`);
+    assert.equal(displayText('a\u009fb'), `a${DISPLAY_PLACEHOLDER}b`);
+  });
+
+  it('replaces the invisible format characters', () => {
+    assert.equal(displayText('a\u200bb'), `a${DISPLAY_PLACEHOLDER}b`);
+    assert.equal(displayText('a\ufeffb'), `a${DISPLAY_PLACEHOLDER}b`);
+  });
+
+  it('leaves ordinary text alone', () => {
+    assert.equal(displayText('Evening lights'), 'Evening lights');
+    assert.equal(displayText('K\u00fcche \u2014 \u201eLicht\u201c'), 'K\u00fcche \u2014 \u201eLicht\u201c');
+    assert.equal(displayText(undefined), '');
+    assert.equal(displayText(null), '');
+  });
+
+  it('keeps the engine text safe through humanise', () => {
+    assert.equal(humanise('a\u202eb'), `a${DISPLAY_PLACEHOLDER}b`);
   });
 });

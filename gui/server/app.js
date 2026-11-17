@@ -22,6 +22,12 @@ const CONTENT_SECURITY_POLICY =
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
+// Headers a reverse proxy adds to a request it forwards. `X-Forwarded-Prefix` is honoured only
+// alongside one of them: on its own it proves nothing about where the request came from, and a
+// browser cannot set it on a cross-origin request, so a bare copy of the header cannot skip the
+// base-path guard.
+const PROXY_MARKERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded'];
+
 // How long a state or discovery body waits for a newer one before it is sent. The extension
 // republishes its whole state on every event, so at 50 events a second a browser used to receive 50
 // whole-state bodies a second to show a list that had not changed. One body per window is enough to
@@ -59,7 +65,11 @@ class BadRequestError extends Error {
 export function createApp({ config, bridge, distDir }) {
   const server = http.createServer((request, response) => {
     handle(request, response).catch((error) => {
-      sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+      // An uncaught error's own text is for the service log. The client gets a fixed sentence, so
+      // an internal message never travels in a response.
+      console.error(`[gui] request failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (!response.headersSent) sendJson(response, 500, { error: 'internal error' });
+      else response.end();
     });
   });
 
@@ -69,13 +79,14 @@ export function createApp({ config, bridge, distDir }) {
    */
   async function handle(request, response) {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, request.headers['x-forwarded-prefix']);
+    const forwarded = trustedForwardedPrefix(request.headers);
+    const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, forwarded);
     setCommonHeaders(response, request);
 
     // With a prefix configured, the console answers only below it. Everything else is not ours —
     // unless a proxy already announced the prefix and stripped it from the path: then the path is
     // relative to that prefix and the guard would refuse every request the proxy forwards.
-    const announced = normalizeBasePath(request.headers['x-forwarded-prefix']);
+    const announced = normalizeBasePath(forwarded);
     const configured = config.basePath ?? '';
     if (!announced && configured && url.pathname !== configured && !url.pathname.startsWith(`${configured}/`)) {
       sendJson(response, 404, { error: 'not found' });
@@ -106,10 +117,12 @@ export function createApp({ config, bridge, distDir }) {
    * @param {URL} url parsed request URL
    */
   async function handleApi(request, response, route, url) {
-    const segments = route.split('/').filter((segment) => segment.length > 0).map((segment) => decodeURIComponent(segment));
     const method = request.method ?? 'GET';
 
     try {
+      // Decoding is inside the try: a malformed percent-escape throws a URIError, which is the
+      // client's mistake, not a service fault.
+      const segments = route.split('/').filter((segment) => segment.length > 0).map((segment) => decodeURIComponent(segment));
       if (segments.length === 0) {
         sendJson(response, 404, { error: 'unknown endpoint' });
         return;
@@ -175,6 +188,10 @@ export function createApp({ config, bridge, distDir }) {
       }
       sendJson(response, 404, { error: 'unknown endpoint' });
     } catch (error) {
+      if (error instanceof URIError) {
+        sendJson(response, 400, { error: 'malformed path' });
+        return;
+      }
       sendBridgeError(response, error);
     }
   }
@@ -442,6 +459,23 @@ export function createApp({ config, bridge, distDir }) {
   }
 
   return server;
+}
+
+/**
+ * The prefix a proxy announced, but only when the request looks like a proxy forwarded it.
+ *
+ * @param {http.IncomingHttpHeaders} headers request headers
+ * @returns {string|undefined} the announced prefix, or `undefined` when the header is not trusted
+ */
+function trustedForwardedPrefix(headers) {
+  const announced = headers['x-forwarded-prefix'];
+  if (typeof announced !== 'string' || announced.trim() === '') return undefined;
+  const forwarded = PROXY_MARKERS.some((name) => {
+    const value = headers[name];
+    if (typeof value === 'string') return value.trim() !== '';
+    return Array.isArray(value) && value.length > 0;
+  });
+  return forwarded ? announced : undefined;
 }
 
 /**

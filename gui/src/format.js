@@ -8,6 +8,26 @@
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+// A name or a log line comes from the engine, so it can carry anything. C0/C1 controls and the
+// Unicode format characters — soft hyphen, zero-width spaces, the bidi overrides and isolates — are
+// invisible or reorder what follows them, so a name could render as a different name. They are
+// replaced with a visible placeholder; the raw value stays the one every request carries.
+const UNSAFE_DISPLAY = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+export const DISPLAY_PLACEHOLDER = '\ufffd';
+
+/**
+ * Text as a person should see it: engine-supplied strings with their control and format characters
+ * replaced by a visible placeholder.
+ *
+ * @param {unknown} text text as the engine wrote it
+ * @returns {string} the same text, safe to render
+ */
+export function displayText(text) {
+  if (text === undefined || text === null) return '';
+  return String(text).replace(UNSAFE_DISPLAY, DISPLAY_PLACEHOLDER);
+}
+
 /**
  * A timestamp the console shows: the clock time when it is today, otherwise the date and time.
  *
@@ -98,7 +118,7 @@ export function humanise(text, { devices = [] } = {}) {
     return `${word[0].toUpperCase()}${word.slice(1)} ${Number(index) + 1}`;
   });
   const unSnaked = numbered.replace(/\b([a-z][a-z0-9]*)_([a-z0-9_]+)\b/g, (_, head, tail) => `${head} ${tail.replace(/_/g, ' ')}`);
-  return unSnaked.replace(/^config validation error:\s*/, '');
+  return displayText(unSnaked.replace(/^config validation error:\s*/, ''));
 }
 
 /**

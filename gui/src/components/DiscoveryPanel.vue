@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
-import { clock, formatTime } from '../format.js';
+import { clock, displayText, formatTime } from '../format.js';
 import {
   memberCount,
   namedScenes,
@@ -200,9 +200,9 @@ function capabilityList(device) {
       </div>
       <div v-for="device in discovery?.devices ?? []" :key="device.ieee_address" class="fd-card fd-stack">
         <div class="fd-row fd-row-wrap">
-          <strong>{{ device.friendly_name }}</strong>
-          <span class="fd-mono fd-muted">{{ device.ieee_address }}</span>
-          <span v-if="device.model" class="fd-tag">{{ device.model }}</span>
+          <strong>{{ displayText(device.friendly_name) }}</strong>
+          <span class="fd-mono fd-muted">{{ displayText(device.ieee_address) }}</span>
+          <span v-if="device.model" class="fd-tag">{{ displayText(device.model) }}</span>
           <span v-if="device.supported === false" class="fd-pill fd-pill--warn" data-testid="device-unsupported">
             not supported by Zigbee2MQTT
           </span>
@@ -214,7 +214,7 @@ function capabilityList(device) {
       </div>
       <div v-if="!reachable && discovery?.config_devices?.length" class="fd-stack">
         <div class="fd-label">From the config file (not live)</div>
-        <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-card fd-mono">{{ entry.friendly_name }}</div>
+        <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-card fd-mono">{{ displayText(entry.friendly_name) }}</div>
       </div>
     </div>
 
@@ -223,8 +223,8 @@ function capabilityList(device) {
       <div v-if="!discovery?.groups?.length" class="fd-note">No groups reported.</div>
       <div v-for="group in discovery?.groups ?? []" :key="group.id" class="fd-card fd-stack">
         <div class="fd-row fd-row-wrap">
-          <strong>{{ group.friendly_name }}</strong>
-          <span class="fd-mono fd-muted">id {{ group.id }}</span>
+          <strong>{{ displayText(group.friendly_name) }}</strong>
+          <span class="fd-mono fd-muted">id {{ displayText(group.id) }}</span>
           <span class="fd-pill">{{ memberCount(group.members.length) }}</span>
         </div>
       </div>
@@ -239,9 +239,9 @@ function capabilityList(device) {
       </h2>
       <div v-if="!scenes.length" class="fd-note">No scenes reported by Zigbee2MQTT.</div>
       <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
-        <strong>{{ scene.name }}</strong>
-        <span class="fd-pill">{{ scene.source }}</span>
-        <span v-if="scene.owner" class="fd-muted">{{ scene.owner }}</span>
+        <strong>{{ displayText(scene.name) }}</strong>
+        <span class="fd-pill">{{ displayText(scene.source) }}</span>
+        <span v-if="scene.owner" class="fd-muted">{{ displayText(scene.owner) }}</span>
       </div>
     </div>
   </section>

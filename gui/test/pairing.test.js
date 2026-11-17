@@ -153,7 +153,7 @@ describe('discovery and pairing', () => {
     assert.equal(response.status, 200);
     const request = await waitFor(() => stub.requests[0], 'the permit-join request');
     assert.equal(request.time, 240);
-    assert.match(String(request.transaction), /^gui-permit-/);
+    assert.match(String(request.transaction), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
     const model = await waitFor(async () => {
       const next = await discovery();

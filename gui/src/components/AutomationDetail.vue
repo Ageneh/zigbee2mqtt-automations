@@ -64,7 +64,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { formatTime, humanise, kindLabel } from '../format.js';
+import { displayText, formatTime, humanise, kindLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -473,7 +473,7 @@ onMounted(load);
     </div>
 
     <div class="fd-row fd-row-wrap">
-      <h1 class="fd-title">{{ creating ? 'New automation' : name }}</h1>
+      <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
       <span v-if="!creating" class="fd-pill" :class="active ? 'fd-pill--ok' : ''">{{ active ? 'active' : 'inactive' }}</span>
     </div>
 

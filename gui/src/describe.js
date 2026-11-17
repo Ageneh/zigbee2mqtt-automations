@@ -5,7 +5,7 @@
 // The caller decides how to lay the parts out; this module decides what they say.
 
 import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
-import { humanise } from './format.js';
+import { displayText, humanise } from './format.js';
 
 /**
  * The ids a device list knows, and the names it knows them by.
@@ -40,7 +40,7 @@ function namesByDevice(devices) {
 function identifierOf(entity, names = new Map()) {
   const one = (id) => {
     const raw = String(id);
-    return names.get(raw.trim().toLowerCase()) ?? raw;
+    return displayText(names.get(raw.trim().toLowerCase()) ?? raw);
   };
   if (Array.isArray(entity)) return entity.map(one).join(', ');
   if (entity === undefined || entity === null) return '';
@@ -68,9 +68,9 @@ function actionPhrase(action) {
  * @returns {string} the value as a person reads it
  */
 function valueText(value) {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return displayText(value);
   if (value === null) return 'null';
-  return String(value);
+  return displayText(String(value));
 }
 
 /**

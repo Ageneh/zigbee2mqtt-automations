@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { AutomationsBridge } from './bridge.js';
 import { loadConfig } from './config.js';
-import { describeMqttError } from './mqttLog.js';
+import { describeMqttError, describeMqttUrl } from './mqttLog.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '..', 'dist');
@@ -21,7 +21,7 @@ server.listen(config.port, config.bind, () => {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : config.port;
   console.log(`[gui] listening on http://${config.bind}:${port}${config.basePath}/`);
-  console.log(`[gui] mqtt ${config.mqtt.url}, base topic ${config.mqtt.baseTopic}`);
+  console.log(`[gui] mqtt ${describeMqttUrl(config.mqtt.url)}, base topic ${config.mqtt.baseTopic}`);
 });
 
 // How long a shutdown waits for the requests already on the wire.

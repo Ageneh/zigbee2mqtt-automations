@@ -228,6 +228,20 @@ describe('AutomationList', () => {
     assert.match(cell[0], /title="Action 1 payload off/);
   });
 
+  it('renders a name carrying bidi and control characters with a visible placeholder (F7)', async () => {
+    const hostile = { ...ROW, name: 'In\u202evoice\u0000' };
+    const html = await render(components.AutomationList, {
+      automations: [hostile],
+      loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
+    });
+    assert.match(html, /In\uFFFDvoice\uFFFD/);
+    assert.equal(html.includes('\u202e'), false);
+    assert.equal(html.includes('\u0000'), false);
+  });
+
   it('labels the kind column by what it is, not what it does', async () => {
     const html = await render(components.AutomationList, {
       automations: [ROW],

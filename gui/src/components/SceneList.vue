@@ -1,6 +1,6 @@
 <script>
 import { describeAction } from '../describe.js';
-import { humanise } from '../format.js';
+import { displayText, humanise } from '../format.js';
 import { parsePayload } from '../definitionModel.js';
 
 /**
@@ -321,13 +321,13 @@ onMounted(load);
     <div v-if="showScenes" class="fd-panel fd-stack">
       <div v-for="name in scenes" :key="name" class="fd-section fd-stack" data-testid="scene-card">
         <div class="fd-row fd-row-wrap">
-          <h2 class="fd-subtitle">{{ name }}</h2>
+          <h2 class="fd-subtitle">{{ displayText(name) }}</h2>
           <span class="fd-spacer" />
           <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
                name, three buttons and nothing inside is a scene the person cannot recognise. -->
           <template v-if="loaded">
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Run ${name}`" @click="run(name)">Run</button>
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Edit ${name}`" @click="startEdit(name)">Edit</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Run ${displayText(name)}`" @click="run(name)">Run</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Edit ${displayText(name)}`" @click="startEdit(name)">Edit</button>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="`Remove ${name}`" @click="askRemove(name)">Remove</button>
           </template>
         </div>
@@ -365,7 +365,7 @@ onMounted(load);
         @keydown.esc="confirming = undefined"
         @keydown.tab="trapConfirmTab"
       >
-        <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ confirming.name }}”?</h2>
+        <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ displayText(confirming.name) }}”?</h2>
         <p class="fd-note">This removes the scene from scenes.yaml. Automations that run it will then fail.</p>
         <div class="fd-row">
           <span class="fd-spacer" />
@@ -378,7 +378,7 @@ onMounted(load);
     <div v-if="editor" class="fd-scrim">
       <div ref="editorRef" class="fd-dialog" role="dialog" aria-modal="true" aria-labelledby="fd-scene-editor-title" @keydown.esc="editor = undefined" @keydown.tab="trapTab">
         <h2 id="fd-scene-editor-title" class="fd-subtitle">
-          {{ editor.original === '' ? 'New scene' : `Edit “${editor.original}”` }}
+          {{ editor.original === '' ? 'New scene' : `Edit “${displayText(editor.original)}”` }}
         </h2>
         <div v-if="editorError" ref="editorErrorRef" class="fd-error" role="alert">{{ editorError }}</div>
         <label class="fd-field">

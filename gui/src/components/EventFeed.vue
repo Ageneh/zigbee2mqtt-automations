@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
-import { clock, formatTime } from '../format.js';
+import { clock, displayText, formatTime } from '../format.js';
 import { describeEvent, eventTypeLabel } from '../describe.js';
 import { anchorScrollTop, eventKey } from '../shellState.js';
 
@@ -83,11 +83,11 @@ function pill(type) {
       <span class="fd-spacer" />
       <select v-model="filter" class="fd-select">
         <option value="">All automations</option>
-        <option v-for="automation in automations" :key="automation.name" :value="automation.name">{{ automation.name }}</option>
+        <option v-for="automation in automations" :key="automation.name" :value="automation.name">{{ displayText(automation.name) }}</option>
       </select>
     </div>
 
-    <div v-if="rows.length === 0 && filter !== ''" class="fd-empty" data-testid="event-empty">No events for “{{ filter }}” yet.</div>
+    <div v-if="rows.length === 0 && filter !== ''" class="fd-empty" data-testid="event-empty">No events for “{{ displayText(filter) }}” yet.</div>
     <div v-else-if="rows.length === 0" class="fd-empty" data-testid="event-empty">Nothing yet. Triggers, runs, failed conditions and errors appear here as they happen.</div>
     <div v-else ref="feedEl" class="fd-feed" data-testid="event-feed">
       <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
@@ -102,7 +102,7 @@ function pill(type) {
         <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
         <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
         <span class="fd-value"
-          ><strong>{{ row.event.name }}</strong
+          ><strong>{{ displayText(row.event.name) }}</strong
           ><span class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
         >
       </div>

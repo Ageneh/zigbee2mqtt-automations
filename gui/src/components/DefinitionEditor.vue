@@ -16,6 +16,7 @@ import {
   unknownKeys,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
+import { displayText } from '../format.js';
 import { enterDialog, escapeIntent, trapTab as trapTabIn } from '../dialogFocus.js';
 
 // A structured editor: every field the extension understands can be set, but a card shows only the
@@ -333,7 +334,7 @@ function save() {
       @keydown.tab="trapTab"
     >
       <h2 id="fd-editor-title" class="fd-subtitle">
-        {{ creating ? 'New automation' : `Edit “${name}”` }}
+        {{ creating ? 'New automation' : `Edit “${displayText(name)}”` }}
       </h2>
       <div v-if="errorText" ref="errorRef" class="fd-error" role="alert">{{ errorText }}</div>
       <div v-if="conflict" class="fd-row" data-testid="conflict-actions">
