@@ -1,0 +1,236 @@
+// What the console says about an automation must match what the engine published.
+//
+// One test per case the wave-5 critic raised (objections 7 and 8). Each asserts the exact rendered
+// sentence, so a screen that goes back to explaining the wrong thing fails here by name.
+process.env.TZ = 'Europe/Berlin';
+
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { createServer } from 'vite';
+import { createSSRApp, h } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+
+import { describeEvent, eventTypeLabel } from '../src/describe.js';
+import { nextFireView } from '../src/format.js';
+
+let server;
+let components;
+
+before(async () => {
+  globalThis.document = { baseURI: 'http://localhost/' };
+  server = await createServer({
+    root: new URL('..', import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+  });
+  components = {
+    AutomationList: (await server.ssrLoadModule('/src/components/AutomationList.vue')).default,
+    AutomationDetail: (await server.ssrLoadModule('/src/components/AutomationDetail.vue')).default,
+  };
+});
+
+after(async () => {
+  await server?.close();
+});
+
+/**
+ * @param {import('vue').Component} component component to render
+ * @param {Record<string, unknown>} props its props
+ * @returns {Promise<string>} the rendered markup
+ */
+function render(component, props) {
+  return renderToString(createSSRApp({ render: () => h(component, props) }));
+}
+
+/**
+ * @param {string} html rendered markup
+ * @returns {string} the text a person reads, tags removed and whitespace collapsed
+ */
+function text(html) {
+  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+
+// 12:00 Berlin on 17 November 2026.
+const NOW = Date.parse('2026-11-17T11:00:00.000Z');
+const LAMP = { entity: 'lamp', payload: 'turn_on' };
+const TIME_DEFINITION = { trigger: [{ time: '07:30:00' }], action: [LAMP] };
+// 07:30 Berlin this morning: the stamp the engine published before it stopped republishing.
+const PAST_FIRE = '2026-11-17T06:30:00.000Z';
+const ROW = { name: 'wake up', active: true, kind: 'time', next_fire: PAST_FIRE, entities: [] };
+
+describe('a past next fire is not shown as upcoming (objection 7)', () => {
+  it('reads "was 07:30" in the list cell, never "5 h ago"', async () => {
+    const html = await render(components.AutomationList, { automations: [ROW], loaded: true, connected: true, now: NOW });
+    assert.match(html, /<td class="fd-value"[^>]*><span class="fd-muted">was 7:30:00 AM<\/span><\/td>/);
+    assert.doesNotMatch(html, /5 h ago/);
+  });
+
+  it('puts the whole sentence in the cell tooltip, with the zone', async () => {
+    const html = await render(components.AutomationList, { automations: [ROW], loaded: true, connected: true, now: NOW });
+    assert.match(
+      html,
+      /title="Next fire was 7:30:00 AM \(Europe\/Berlin\); that time has passed and the extension has not published a newer one\."/,
+    );
+  });
+
+  it('says the same on the detail page', async () => {
+    const html = await render(components.AutomationDetail, { name: 'wake up', summary: ROW, definition: TIME_DEFINITION, now: NOW });
+    assert.match(text(html), /next fire was 7:30:00 AM · times shown in Europe\/Berlin · that time has passed and the extension has not published a newer one/);
+    assert.doesNotMatch(html, /· 5 h ago/);
+  });
+
+  it('invents no time: the view carries the published instant and nothing else', () => {
+    const view = nextFireView({ active: true, kind: 'time', next_fire: PAST_FIRE }, NOW);
+    assert.equal(view.at, PAST_FIRE);
+    assert.equal(view.past, true);
+  });
+});
+
+describe('a next fire from a state that went stale is shown as last known (objection 7)', () => {
+  const FUTURE_ROW = { ...ROW, next_fire: '2026-11-17T11:47:00.000Z' };
+
+  it('says "last known" in the list cell when the shell reports the state stale', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [FUTURE_ROW],
+      loaded: true,
+      connected: true,
+      listState: 'stale',
+      now: NOW,
+    });
+    assert.match(html, /<td class="fd-value"[^>]*><span class="fd-muted">last known: in 47 min<\/span><\/td>/);
+    assert.match(
+      html,
+      /title="Last known next fire: 12:47:00 PM \(Europe\/Berlin\); the extension has not republished since the connection dropped\."/,
+    );
+  });
+
+  it('says it on the detail page when the page is told the state is stale', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: FUTURE_ROW,
+      definition: TIME_DEFINITION,
+      stale: true,
+      now: NOW,
+    });
+    assert.match(text(html), /next fire last known: 12:47:00 PM · in 47 min · times shown in Europe\/Berlin · the extension has not republished since the connection dropped/);
+  });
+
+  it('keeps a live state unmarked', async () => {
+    const html = await render(components.AutomationList, { automations: [FUTURE_ROW], loaded: true, connected: true, now: NOW });
+    assert.match(html, /<td class="fd-value"[^>]*><span>in 47 min<\/span><\/td>/);
+    assert.doesNotMatch(html, /last known/);
+  });
+});
+
+describe('a failed condition says which condition and that it was not met (objection 8)', () => {
+  it('names the condition that failed, not the first one', () => {
+    const event = {
+      type: 'conditions_failed',
+      conditions: [
+        { index: 0, result: true, detail: JSON.stringify({ entity: 'door', state: 'CLOSED' }) },
+        { index: 1, result: false, detail: JSON.stringify({ entity: 'lamp', attribute: 'state', not_equal: 'OFF' }) },
+      ],
+    };
+    assert.equal(describeEvent(event), 'Condition 2 not met: lamp — attribute state, is not “OFF”');
+  });
+
+  it('keeps the engine prose for a detail that is not JSON', () => {
+    const event = {
+      type: 'conditions_failed',
+      conditions: [{ index: 0, result: false, detail: 'event condition is false for entity #lamp#' }],
+    };
+    assert.equal(describeEvent(event), 'Condition 1 not met: event condition is false for entity “lamp”');
+  });
+
+  it('renders in the history of the detail page', async () => {
+    const history = [
+      {
+        at: '2026-11-17T10:00:00.000Z',
+        type: 'conditions_failed',
+        conditions: [{ index: 0, result: false, detail: JSON.stringify({ entity: 'lamp', state: 'OFF' }) }],
+      },
+    ];
+    const html = await render(components.AutomationDetail, { name: 'wake up', summary: ROW, definition: TIME_DEFINITION, history, now: NOW });
+    assert.match(text(html), /conditions not met Condition 1 not met: lamp — is “OFF”/);
+  });
+});
+
+describe('a completed run says what it did (objection 8)', () => {
+  it('says "nothing to do" for a run whose outcome is nothing_to_do, in the list', async () => {
+    const row = { ...ROW, next_fire: '2026-11-17T11:47:00.000Z', last_run: { at: '2026-11-17T10:00:00.000Z', outcome: 'nothing_to_do' } };
+    const html = await render(components.AutomationList, { automations: [row], loaded: true, connected: true, now: NOW });
+    assert.match(html, /<span class="fd-muted">· nothing to do<\/span>/);
+    assert.doesNotMatch(html, /nothing_to_do/);
+  });
+
+  it('says a finished execute_once automation is done, not that nothing was published', async () => {
+    const summary = { name: 'once', active: true, kind: 'time', last_run: { at: '2026-11-17T06:30:00.000Z', outcome: 'ran' } };
+    const html = await render(components.AutomationDetail, {
+      name: 'once',
+      summary,
+      definition: { execute_once: true, trigger: [{ time: '07:30:00' }], action: [LAMP] },
+      now: NOW,
+    });
+    assert.match(text(html), /next fire Ran once at 7:30:00 AM; execute_once is set, so it will not fire again\./);
+    assert.doesNotMatch(html, /has not published a next fire/);
+  });
+});
+
+describe('a missed trigger says it was missed (objection 8)', () => {
+  const MISSED = {
+    at: '2026-11-17T09:00:00.000Z',
+    name: 'wake up',
+    type: 'missed',
+    trigger: { kind: 'time', time: '07:30:00', due_at: '2026-11-17T06:30:00.000Z' },
+    error: 'time trigger 07:30:00 should have fired at 2026-11-17T06:30:00.000Z, the clock passed it by 150 min; skipped as missed',
+  };
+
+  it('describes the event with the trigger time and the due instant', () => {
+    assert.equal(describeEvent(MISSED, { now: NOW }), 'time 07:30:00 was due at 7:30:00 AM and was skipped as missed; the action did not run');
+  });
+
+  it('labels the event "missed"', () => {
+    assert.equal(eventTypeLabel('missed'), 'missed');
+  });
+
+  it('renders in the history of the detail page, with the warning pill', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: ROW,
+      definition: TIME_DEFINITION,
+      history: [MISSED],
+      now: NOW,
+    });
+    assert.match(html, /fd-pill--warn[^>]*>\s*missed\s*</);
+    assert.match(text(html), /missed time 07:30:00 was due at 7:30:00 AM and was skipped as missed; the action did not run/);
+  });
+});
+
+describe('a disabled automation and a rejected one are told apart (objection 8)', () => {
+  const DISABLED_DEFINITION = { active: false, trigger: [{ time: '07:30:00' }], action: [LAMP] };
+  const INACTIVE_SUMMARY = { name: 'wake up', active: false, kind: 'time' };
+
+  it('says "Disabled" on the detail page when the definition turns it off', async () => {
+    const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: DISABLED_DEFINITION, now: NOW });
+    assert.match(text(html), /next fire Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire\./);
+  });
+
+  it('says the extension rejected it when the definition is on but the engine published it inactive', async () => {
+    const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: TIME_DEFINITION, now: NOW });
+    assert.match(
+      text(html),
+      /next fire The extension rejected this definition when it loaded it, so it is not armed and publishes no next fire\. Open Edit to see what it refused\./,
+    );
+    assert.match(html, /fd-pill--crit[^>]*>\s*failed\s*</);
+    assert.doesNotMatch(html, />\s*active\s*</);
+  });
+
+  it('does not claim either in the list, which holds only the summary', async () => {
+    const html = await render(components.AutomationList, { automations: [INACTIVE_SUMMARY], loaded: true, connected: true, now: NOW });
+    assert.match(
+      html,
+      /title="Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\."/,
+    );
+  });
+});

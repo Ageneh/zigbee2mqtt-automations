@@ -45,14 +45,14 @@ let cachedZone;
  * A timestamp the console shows: the clock time when it is today, otherwise the date and time.
  *
  * @param {string|undefined} iso ISO timestamp
+ * @param {number} [at] the instant "today" is judged against, in epoch milliseconds
  * @returns {string} display text, or an em dash when there is nothing to show
  */
-export function formatTime(iso) {
+export function formatTime(iso, at = Date.now()) {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
+  const sameDay = date.toDateString() === new Date(at).toDateString();
   return sameDay ? date.toLocaleTimeString() : date.toLocaleString();
 }
 
@@ -107,6 +107,17 @@ export function engineAcceptsTime(text) {
 }
 
 /**
+ * The words a run's outcome is shown in. The engine records `ran` or `nothing_to_do`; the second is
+ * a key, not a sentence.
+ *
+ * @param {string|undefined} outcome the outcome as the extension recorded it
+ * @returns {string} the outcome as a person reads it
+ */
+export function outcomeText(outcome) {
+  return typeof outcome === 'string' ? displayText(outcome.replace(/_/g, ' ')) : '';
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the
@@ -115,26 +126,65 @@ export function engineAcceptsTime(text) {
  * engine publishes the instant it will fire, so the console renders that and never derives one.
  *
  * An inactive automation publishes none — the engine arms only active ones — so the console must not
- * show a fire for it even when an older published stamp is still in hand.
+ * show a fire for it even when an older published stamp is still in hand. `inactive` covers two
+ * different facts, and the summary alone cannot tell them apart; a caller that holds the definition
+ * says which through `context.definitionActive`.
+ *
+ * A stamp is shown as current only when it is ahead of `now` and the state it came with is live. A
+ * stamp that has passed reads as what it was, and a stamp from a state the console has stopped
+ * hearing is marked last known. Neither invents a time: `at` is always the published instant.
  *
  * @param {Record<string, any>|undefined} summary one automation summary as the extension publishes it
  * @param {number} [now] the instant "in the past" is judged against, in epoch milliseconds
- * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
+ * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean}} [context] what the
+ *   caller knows beyond the summary: the definition's `active`, its `execute_once`, and whether the
+ *   state the summary came with has stopped being republished
+ * @returns {{at?: string, past?: boolean, stale?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
-export function nextFireView(summary, now = Date.now()) {
+export function nextFireView(summary, now = Date.now(), context = {}) {
   if (!summary || typeof summary !== 'object') {
     return { reason: 'The console has no summary for this automation.', short: 'unknown' };
   }
-  if (summary.active === false) {
+  if (context.definitionActive === false) {
     return {
-      reason: 'Inactive, so the extension does not arm it and publishes no next fire for it.',
+      reason: 'Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire.',
+      short: 'disabled',
+    };
+  }
+  if (summary.active === false) {
+    if (context.definitionActive === true) {
+      return {
+        reason: 'The extension rejected this definition when it loaded it, so it is not armed and publishes no next fire. Open Edit to see what it refused.',
+        short: 'failed to load',
+      };
+    }
+    return {
+      reason: 'Not armed: it is disabled in its definition or the extension rejected it when it loaded it. Open it to see which.',
       short: 'inactive',
     };
   }
   const stamp = summary.next_fire;
   if (typeof stamp === 'string') {
     const time = new Date(stamp).getTime();
-    if (!Number.isNaN(time)) return { at: stamp, past: time <= now };
+    if (!Number.isNaN(time)) {
+      const shown = formatTime(stamp, now);
+      if (time <= now) {
+        return {
+          at: stamp,
+          past: true,
+          short: `was ${shown}`,
+          reason: `Next fire was ${shown}; that time has passed and the extension has not published a newer one.`,
+        };
+      }
+      if (context.stale === true) return { at: stamp, past: false, stale: true };
+      return { at: stamp, past: false };
+    }
+  }
+  if (context.executeOnce === true && summary.last_run?.at) {
+    return {
+      reason: `Ran once at ${formatTime(summary.last_run.at, now)}; execute_once is set, so it will not fire again.`,
+      short: 'done',
+    };
   }
   if (summary.kind === 'event') {
     return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'when triggered' };

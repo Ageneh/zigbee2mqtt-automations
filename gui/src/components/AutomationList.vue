@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, kindLabel, nextFireView, relative, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, kindLabel, nextFireView, outcomeText, relative, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -70,19 +70,35 @@ function errorText(automation) {
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
 function nextFireOf(automation) {
-  return nextFireView(automation, props.now);
+  return nextFireView(automation, props.now, { stale: state.value === 'stale' });
 }
 
 /**
- * What the next-fire cell says: the published instant when there is one, otherwise the short reason
- * a row can carry in a table cell — `inactive`, `when triggered`, `not published`.
+ * Whether the cell shows a published instant as still ahead and current. A stamp that has passed, or
+ * one from a state the console has stopped hearing, is shown in the muted voice instead.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {boolean} whether the cell reads as a live countdown
+ */
+function nextFireIsCurrent(automation) {
+  const view = nextFireOf(automation);
+  return Boolean(view.at) && !view.past && !view.stale;
+}
+
+/**
+ * What the next-fire cell says: the published instant when it is ahead, `was 07:30` when it has
+ * passed, `last known: in 47 min` when the state has stopped being republished, otherwise the short
+ * reason a row can carry in a table cell — `disabled`, `when triggered`, `not published`.
  *
  * @param {Record<string, any>} automation one automation summary
  * @returns {string} the cell's text
  */
 function nextFireText(automation) {
   const view = nextFireOf(automation);
-  return view.at ? relative(view.at, props.now) : view.short;
+  if (view.past) return view.short;
+  if (!view.at) return view.short;
+  const countdown = relative(view.at, props.now);
+  return view.stale ? `last known: ${countdown}` : countdown;
 }
 
 /**
@@ -97,8 +113,11 @@ function nextFireTitle(automation) {
   const view = nextFireOf(automation);
   if (!view.at) return view.reason;
   const zone = zoneLabel();
-  const stamp = formatTime(view.at);
-  return zone ? `${stamp} (${zone})` : stamp;
+  const stamp = formatTime(view.at, props.now);
+  const shown = zone ? `${stamp} (${zone})` : stamp;
+  if (view.past) return `Next fire was ${shown}; that time has passed and the extension has not published a newer one.`;
+  if (view.stale) return `Last known next fire: ${shown}; the extension has not republished since the connection dropped.`;
+  return shown;
 }
 </script>
 
@@ -162,7 +181,7 @@ function nextFireTitle(automation) {
                 <span v-if="zoneLabel()" class="fd-muted">{{ zoneLabel() }}</span>
                 <span>· Last run</span>
                 <span>{{ relative(automation.last_run?.at, now) }}</span>
-                <span v-if="automation.last_run?.outcome">· {{ automation.last_run.outcome }}</span>
+                <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
               </div>
               <div v-if="automation.last_error" class="fd-row-sub" data-testid="last-error">
                 <span>Last error {{ relative(automation.last_error.at, now) }} {{ errorText(automation) }}</span>
@@ -175,12 +194,12 @@ function nextFireTitle(automation) {
             </td>
             <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
             <td class="fd-value" :title="nextFireTitle(automation)">
-              <span v-if="nextFireOf(automation).at">{{ nextFireText(automation) }}</span>
+              <span v-if="nextFireIsCurrent(automation)">{{ nextFireText(automation) }}</span>
               <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
             </td>
             <td class="fd-value" :title="formatTime(automation.last_run?.at)">
               {{ relative(automation.last_run?.at, now) }}
-              <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ automation.last_run.outcome }}</span>
+              <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
             </td>
             <td>
               <span

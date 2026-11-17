@@ -83,17 +83,17 @@ describe('nextFireView', () => {
       at: '2026-11-17T12:47:00.000Z',
       past: false,
     });
-    assert.deepEqual(nextFireView({ active: true, next_fire: '2026-11-17T11:00:00.000Z' }, NOW), {
-      at: '2026-11-17T11:00:00.000Z',
-      past: true,
-    });
+    const past = nextFireView({ active: true, next_fire: '2026-11-17T11:00:00.000Z' }, NOW);
+    assert.equal(past.at, '2026-11-17T11:00:00.000Z');
+    assert.equal(past.past, true);
+    assert.match(past.short, /^was /);
   });
 
   it('shows none for an inactive automation even when a stamp is still in hand', () => {
     const view = nextFireView({ active: false, next_fire: '2026-11-17T12:47:00.000Z' }, NOW);
     assert.equal(view.at, undefined);
     assert.equal(view.short, 'inactive');
-    assert.match(view.reason, /Inactive/);
+    assert.match(view.reason, /^Not armed: it is disabled in its definition or the extension rejected it/);
   });
 
   it('explains an event trigger and an unpublished fire differently', () => {
@@ -148,7 +148,7 @@ describe('the list shows the published next fire', () => {
       now: NOW,
     });
     assert.doesNotMatch(html, /title="[^"]*3:30:00 AM/, 'no published fire is shown for an inactive row');
-    assert.match(html, /<td class="fd-value"[^>]*title="Inactive, so the extension does not arm it and publishes no next fire for it\."/);
+    assert.match(html, /<td class="fd-value"[^>]*title="Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\."/);
     assert.match(html, /<span class="fd-muted">inactive<\/span>/);
   });
 
@@ -159,8 +159,9 @@ describe('the list shows the published next fire', () => {
       connected: true,
       now: NOW,
     });
-    assert.match(html, /<span>1 h ago<\/span>/, 'the cell reads the stamp that has passed');
-    assert.match(html, /title="3\/29\/2026, 1:30:00 AM \(Europe\/Berlin\)"/);
+    assert.match(html, /<span class="fd-muted">was 1:30:00 AM<\/span>/, 'the cell reads the stamp as one that has passed');
+    assert.doesNotMatch(html, /1 h ago/);
+    assert.match(html, /title="Next fire was 1:30:00 AM \(Europe\/Berlin\); that time has passed and the extension has not published a newer one\."/);
   });
 });
 
@@ -193,7 +194,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       definition: { active: false, trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
       now: NOW,
     });
-    assert.match(html, /Inactive, so the extension does not arm it and publishes no next fire for it\./);
+    assert.match(html, /Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire\./);
     assert.doesNotMatch(html, /3\/30\/2026, 3:30:00 AM/);
   });
 
@@ -204,8 +205,8 @@ describe('the detail page shows the next fire and why one is missing', () => {
       definition: { trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
       now: NOW,
     });
-    assert.match(html, /3\/29\/2026, 1:30:00 AM/);
-    assert.match(html, /this fire has already passed; the extension has not published a newer one/);
+    assert.match(html, /was 1:30:00 AM/);
+    assert.match(html, /that time has passed and the extension has not published a newer one/);
   });
 
   it('says why an active sun trigger has no next fire', async () => {
@@ -242,7 +243,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       },
     });
     assert.doesNotMatch(html, /cannot fire until it occurs again/);
-    assert.match(html, /Inactive, so the extension does not arm it/);
+    assert.match(html, /Disabled: active is false in the definition, so the extension does not arm it/);
   });
 
   it('says the pending countdown is elapsed time, which a clock change does not move', async () => {

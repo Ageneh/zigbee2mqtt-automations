@@ -105,6 +105,9 @@ const props = defineProps({
   // own ticking clock; this is the seam a server render and a test use to pin it, the same way
   // `definition` and `summary` are.
   now: { type: Number, default: undefined },
+  // Whether the state the summary came with has stopped being republished, so the next fire is the
+  // last one known rather than the current one. The shell knows; the page only says it.
+  stale: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
@@ -144,6 +147,12 @@ const active = computed(() => {
   return props.summary?.active !== false;
 });
 const pendingFor = computed(() => props.summary?.pending_for);
+// What the definition on disk says about `active`, once it has loaded. Beside the engine's published
+// `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
+// left it on and the engine refused to arm it).
+const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
+// An engine rejection: the definition is on, and the engine published it inactive.
+const failed = computed(() => definitionActive.value === true && props.summary?.active === false);
 
 // The clock the page measures against. It ticks, so a page left open across midnight recomputes
 // the next fire instead of keeping the one it computed yesterday.
@@ -161,7 +170,13 @@ let clockTimer;
  *
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
-const nextFire = computed(() => nextFireView({ ...(props.summary ?? {}), active: active.value }, now.value));
+const nextFire = computed(() =>
+  nextFireView({ ...(props.summary ?? {}), active: props.summary ? props.summary.active !== false && active.value : active.value }, now.value, {
+    definitionActive: definitionActive.value,
+    executeOnce: definition.value?.execute_once === true,
+    stale: props.stale,
+  }),
+);
 
 /**
  * Why an active automation has no next fire, when the reason is a sun event that does not happen
@@ -261,7 +276,7 @@ function readable(text) {
  */
 function pill(type) {
   if (type === 'error') return 'fd-pill--crit';
-  if (type === 'conditions_failed') return 'fd-pill--warn';
+  if (type === 'conditions_failed' || type === 'missed') return 'fd-pill--warn';
   if (type === 'ran') return 'fd-pill--ok';
   return '';
 }
@@ -555,7 +570,7 @@ onMounted(load);
 
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
-      <span v-if="!creating" class="fd-pill" :class="active ? 'fd-pill--ok' : ''">{{ active ? 'active' : 'inactive' }}</span>
+      <span v-if="!creating" class="fd-pill" :class="failed ? 'fd-pill--crit' : active ? 'fd-pill--ok' : ''">{{ failed ? 'failed' : active ? 'active' : 'disabled' }}</span>
     </div>
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
@@ -565,12 +580,18 @@ onMounted(load);
          would be a different moment. When there is no published instant the page says why. -->
     <div v-if="!creating" class="fd-card fd-row fd-row-wrap" data-testid="next-fire">
       <span class="fd-label">next fire</span>
-      <template v-if="nextFire.at">
-        <span class="fd-mono">{{ formatTime(nextFire.at) }}</span>
+      <template v-if="nextFire.at && nextFire.past">
+        <span class="fd-muted">was {{ formatTime(nextFire.at, now) }}</span>
+        <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+        <span class="fd-muted">· that time has passed and the extension has not published a newer one</span>
+      </template>
+      <template v-else-if="nextFire.at">
+        <span v-if="nextFire.stale" class="fd-muted">last known:</span>
+        <span class="fd-mono">{{ formatTime(nextFire.at, now) }}</span>
         <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
         <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
-        <span v-if="nextFire.past" class="fd-muted">· this fire has already passed; the extension has not published a newer one</span>
+        <span v-if="nextFire.stale" class="fd-muted">· the extension has not republished since the connection dropped</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
       <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>
@@ -695,7 +716,7 @@ onMounted(load);
           <div v-for="(event, index) in history.slice().reverse()" :key="`h${index}`" class="fd-feed-item">
             <span class="fd-muted">{{ formatTime(event.at) }}</span>
             <span class="fd-pill" :class="pill(event.type)">{{ eventTypeLabel(event.type) }}</span>
-            <span class="fd-mono">{{ describeEvent(event, { devices: discovery?.devices }) }}</span>
+            <span class="fd-mono">{{ describeEvent(event, { devices: discovery?.devices, now }) }}</span>
           </div>
         </div>
       </div>

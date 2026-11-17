@@ -5,7 +5,7 @@
 // The caller decides how to lay the parts out; this module decides what they say.
 
 import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
-import { displayText, humanise } from './format.js';
+import { displayText, formatTime, humanise } from './format.js';
 
 /**
  * The ids a device list knows, and the names it knows them by.
@@ -249,13 +249,35 @@ function line(described) {
 }
 
 /**
+ * One evaluated condition of a `conditions_failed` event, in words.
+ *
+ * @param {{detail?: unknown}|undefined} condition the condition as the engine recorded it
+ * @param {Array<{friendly_name?: string, ieee_address?: string}>} devices known devices
+ * @returns {string} the condition described, or an empty string when the engine recorded no detail
+ */
+function conditionText(condition, devices) {
+  const detail = condition?.detail;
+  if (typeof detail !== 'string') return '';
+  try {
+    const parsed = JSON.parse(detail);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return line(describeCondition(parsed, { devices }));
+    }
+  } catch {
+    // Not JSON: the detail is prose, so normalise it like any other engine text.
+  }
+  return humanise(detail, { devices });
+}
+
+/**
  * The most useful single line of an event record.
  *
  * @param {Record<string, any>|undefined} event one event as the extension records it
- * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>, now?: number}} [options] known
+ *   devices, and the instant "today" is judged against when the line names a time
  * @returns {string} one line, or an empty string when there is nothing to say
  */
-export function describeEvent(event, { devices = [] } = {}) {
+export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
   if (!event || typeof event !== 'object') return '';
   if (event.type === 'error') return humanise(event.error ?? '', { devices });
   if (event.type === 'ran') {
@@ -264,20 +286,27 @@ export function describeEvent(event, { devices = [] } = {}) {
     return actions.map((action) => line(describeAction(action))).join('; ');
   }
   if (event.type === 'conditions_failed') {
-    const condition = Array.isArray(event.conditions) ? event.conditions[0] : undefined;
-    const detail = condition?.detail;
-    if (typeof detail === 'string') {
-      try {
-        const parsed = JSON.parse(detail);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return line(describeCondition(parsed, { devices }));
-        }
-      } catch {
-        // Not JSON: the detail is prose, so normalise it like any other engine text.
-      }
-      return humanise(detail, { devices });
-    }
-    return '';
+    // The engine lists every condition it evaluated with its own `result`; the ones that said
+    // false are why nothing ran. Naming the first listed one would blame a condition that held.
+    const conditions = Array.isArray(event.conditions) ? event.conditions : [];
+    const failed = conditions.filter((condition) => condition?.result === false);
+    const blamed = failed.length > 0 ? failed : conditions.slice(0, 1);
+    return blamed
+      .map((condition) => {
+        const said = conditionText(condition, devices);
+        if (!said) return '';
+        const number = Number.isInteger(condition.index) ? condition.index + 1 : conditions.indexOf(condition) + 1;
+        return `Condition ${number} not met: ${said}`;
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  if (event.type === 'missed') {
+    // The engine's `missed` event carries the trigger it skipped and the instant it was due.
+    const trigger = event.trigger && typeof event.trigger === 'object' ? event.trigger : {};
+    const due = typeof trigger.due_at === 'string' ? formatTime(trigger.due_at, now) : '';
+    const what = trigger.time !== undefined ? `${trigger.kind ?? 'time'} ${valueText(trigger.time)}` : 'trigger';
+    return `${what} was due${due ? ` at ${due}` : ''} and was skipped as missed; the action did not run`;
   }
   if (event.type === 'triggered') return line(describeTrigger(event.trigger, { devices }));
   return '';

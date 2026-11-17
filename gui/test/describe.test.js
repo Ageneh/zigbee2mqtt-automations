@@ -223,7 +223,7 @@ describe('describeEvent', () => {
     const detail = JSON.stringify({ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' });
     assert.equal(
       describeEvent({ type: 'conditions_failed', conditions: [{ index: 0, result: false, detail }] }),
-      'Lamp — attribute state, is not “OFF”',
+      'Condition 1 not met: Lamp — attribute state, is not “OFF”',
     );
   });
 
@@ -236,7 +236,7 @@ describe('describeEvent', () => {
         },
         { devices },
       ),
-      'event condition is false for entity “Lamp”',
+      'Condition 1 not met: event condition is false for entity “Lamp”',
     );
   });
 
