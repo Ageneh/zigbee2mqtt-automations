@@ -20,10 +20,9 @@ export function duplicateMessage(name) {
 }
 
 /**
- * The refusal for an edit whose automation no longer exists. The extension skips its hash guard
- * when the name is gone (`src/automations.ts:1251`), so a save under the old hash answers ok and
- * the delete is undone without a word. The console cannot change the extension, so it asks first;
- * this is what it says when the answer is "gone".
+ * The refusal for an edit whose automation no longer exists. The extension refuses a save that
+ * carries a hash for a name it no longer holds (`src/automations.ts:1249`), so the delete is not
+ * undone by a stale tab; this is the sentence that refusal becomes.
  *
  * @param {string} name the name the editor holds
  * @returns {string} the refusal shown in the editor's error slot
@@ -80,14 +79,14 @@ function issueText(issue) {
  *
  * A create whose name is already taken is refused before any write. The write then carries the hash
  * the rows were built from, and a create carries an empty one: the extension only checks a hash when
- * a string is supplied, so a name that appears between the check and the write makes it refuse, and
- * that refusal is reported as the duplicate it is. A create for an unused name is unaffected,
- * because the extension skips the check when there is no current definition.
+ * a non-empty string is supplied, so a name that appears between the check and the write makes it
+ * refuse, and that refusal is reported as the duplicate it is. A create for an unused name is
+ * unaffected, because the extension skips the check when there is no current definition.
  *
- * An edit also reads the automation first. That read is the only way to tell a save that replaced
- * the version on disk from one that recreated an automation deleted elsewhere, because the
- * extension answers both with the same `{hash}`. No branch throws: a request that fails is a
- * sentence in `error`, so the dialog can stay open with the edit in it.
+ * An edit needs no read of its own: the hash it carries is enough for the extension to refuse both a
+ * version that moved and a name that was deleted, and the two refusals carry different sentences.
+ * No branch throws: a request that fails is a sentence in `error`, so the dialog can stay open with
+ * the edit in it.
  *
  * @param {object} input the save to perform
  * @param {object} input.api the console's request layer
@@ -121,20 +120,6 @@ export async function saveDefinition({ api, creating, target, next, seededHash, 
     }
   }
 
-  if (!creating) {
-    // An edit is about to replace a version, and the hash below is the only thing that stops it
-    // replacing a version it was not built from. The extension skips that check when the name is
-    // gone, so a deleted automation would be recreated silently. Ask whether it is still there
-    // first; the window between this read and the write is the one the extension would have to
-    // close itself, and this is as narrow as the console can make it.
-    try {
-      await api.read(target);
-    } catch (failure) {
-      if (/unknown automation/.test(failure?.message ?? '')) return refused({ error: deletedMessage(target) });
-      return refused({ error: failureText(failure) });
-    }
-  }
-
   // The check is a request of its own, and it fails like any other: a timeout, a 5xx or a dropped
   // connection used to reject straight out of this function, past the dialog's `try … finally`,
   // leaving the person with Save disabled and nothing on screen.
@@ -161,6 +146,8 @@ export async function saveDefinition({ api, creating, target, next, seededHash, 
         ? refused({ duplicate: true, error: duplicateMessage(target) })
         : refused({ conflict: true, error: CONFLICT_MESSAGE });
     }
+    // An edit whose name is gone is refused rather than recreated, so the delete stands.
+    if (/automation was deleted/.test(failure.message ?? '')) return refused({ error: deletedMessage(target) });
     return refused({ error: failureText(failure) });
   }
 

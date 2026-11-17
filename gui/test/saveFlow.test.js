@@ -456,15 +456,14 @@ describe('saveDefinition transport failures', () => {
   });
 });
 
-// A tab whose automation was deleted elsewhere must not recreate it. The extension skips its hash
-// guard when the name is gone (`src/automations.ts:1251`), so a save under the old hash answers ok
-// and the delete is undone without a word. The console cannot change the extension, so it asks the
-// extension whether the automation is still there before writing.
+// A tab whose automation was deleted elsewhere must not recreate it. The extension refuses a save
+// that carries a hash for a name it no longer holds (`src/automations.ts:1249`), so the console needs
+// no read of its own: it reports that refusal and the delete stands.
 describe('saveDefinition deleted elsewhere', () => {
   it('refuses an edit whose automation was deleted, without recreating it', async () => {
     const { api, calls } = fakeApi({
-      read: async (target) => {
-        throw new Error(`unknown automation ${target}`);
+      save: async () => {
+        throw new Error('automation was deleted');
       },
     });
 
@@ -482,10 +481,14 @@ describe('saveDefinition deleted elsewhere', () => {
     assert.equal(result.duplicate, false);
     assert.equal(result.error, deletedMessage('Kitchen light'));
     assert.match(result.error, /deleted elsewhere/);
-    assert.deepEqual(saved(calls), [], 'nothing was recreated');
+    assert.deepEqual(
+      calls.filter((call) => call[0] === 'read'),
+      [],
+      'the extension answers for itself, so no read precedes the write',
+    );
   });
 
-  it('saves an edit that is still there', async () => {
+  it('saves an edit that is still there in two requests', async () => {
     const { api, calls } = fakeApi();
 
     const result = await saveDefinition({
@@ -499,6 +502,11 @@ describe('saveDefinition deleted elsewhere', () => {
 
     assert.equal(result.ok, true);
     assert.deepEqual(saved(calls), [['save', 'Kitchen light', NEXT, 'h1']]);
+    assert.deepEqual(
+      calls.map((call) => call[0]),
+      ['validate', 'save'],
+      'an edit save is a validate and a write, nothing else',
+    );
   });
 
   it('does not read before a create, which has no version to check', async () => {

@@ -201,6 +201,60 @@ describe('FIX-03 multi-entity triggers and per-instance for timers', () => {
   });
 });
 
+describe('a save under a hash refuses a name that moved or is gone', () => {
+  const EVENT = { trigger: { entity: 'lamp', state: 'ON' }, action: LAMP_ON };
+
+  it('refuses an edit whose automation was deleted instead of recreating it', async () => {
+    const fixture = setup({ automations: { evening: EVENT } });
+    try {
+      await fixture.extension.start();
+      const read = request(fixture.host, 'read', { name: 'evening' });
+      assert.equal(read.status, 'ok', JSON.stringify(read));
+      assert.equal(request(fixture.host, 'remove', { name: 'evening', expected_hash: read.data.hash }).status, 'ok');
+      const response = request(fixture.host, 'save', {
+        name: 'evening',
+        definition: EVENT,
+        expected_hash: read.data.hash,
+      });
+      assert.equal(response.status, 'error', JSON.stringify(response));
+      assert.match(response.error, /deleted/);
+      assert.equal(fixture.extension.definitions.evening, undefined, 'the delete stands and nothing was written');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('refuses an edit whose automation changed under the same name', async () => {
+    const fixture = setup({ automations: { evening: EVENT } });
+    try {
+      await fixture.extension.start();
+      const read = request(fixture.host, 'read', { name: 'evening' });
+      assert.equal(request(fixture.host, 'save', { name: 'evening', definition: { ...EVENT, active: false } }).status, 'ok');
+      const response = request(fixture.host, 'save', {
+        name: 'evening',
+        definition: EVENT,
+        expected_hash: read.data.hash,
+      });
+      assert.equal(response.status, 'error', JSON.stringify(response));
+      assert.match(response.error, /changed since it was read/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('still saves a create that carries an empty hash', async () => {
+    const fixture = setup();
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'save', { name: 'fresh', definition: EVENT, expected_hash: '' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.ok(fixture.extension.definitions.fresh, 'the create wrote');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 describe('FIX-14 run now executes the action list once', () => {
   it('sends each action once for an automation with two triggers', async () => {
     const fixture = setup({

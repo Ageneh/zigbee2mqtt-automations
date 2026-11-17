@@ -1026,8 +1026,15 @@ class AutomationsExtension {
         }
         const expectedHash = payload.expected_hash;
         const current = this.definitions[name];
-        if (typeof expectedHash === 'string' && current && this.hashOf(current) !== expectedHash) {
-            throw new RequestError('definition changed since it was read', 'hash_mismatch');
+        // A non-empty hash means the client built this definition from a version it read. When the name
+        // is gone that version was deleted, and writing would recreate the automation silently, so the
+        // save is refused. A create carries an empty hash and is deliberately unaffected.
+        if (typeof expectedHash === 'string' && expectedHash.length > 0) {
+            if (!current)
+                throw new RequestError('automation was deleted', 'not_found');
+            if (this.hashOf(current) !== expectedHash) {
+                throw new RequestError('definition changed since it was read', 'hash_mismatch');
+            }
         }
         const errors = this.validateAutomation(definition);
         if (errors.length > 0) {
