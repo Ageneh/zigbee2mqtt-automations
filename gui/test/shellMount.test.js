@@ -7,6 +7,9 @@ import { listState, listStateText, mergeHistory, startShell } from '../src/shell
 // whether the connection frame can arrive while the initial bodies are still in flight.
 
 const LOADING = 'The console is connected and has not received the automations state from zigbee2mqtt/automations yet.';
+const NEVER_OPENED = 'The console has not heard from zigbee2mqtt/automations yet. Last known.';
+const DROPPED =
+  'The console has not heard from zigbee2mqtt/automations since its connection dropped. Last known.';
 
 /**
  * A promise whose settlement the test controls.
@@ -35,6 +38,7 @@ function makeShell(bodies = {}) {
     discovery: { value: undefined },
     events: { value: [] },
     connected: { value: false },
+    hasConnected: { value: false },
     error: { value: undefined },
     liveError: { value: undefined },
   };
@@ -70,7 +74,7 @@ function makeShell(bodies = {}) {
  * @param {object} refs the shell's refs
  * @returns {string|undefined} display text
  */
-function sentence({ state, discovery, connected, events }) {
+function sentence({ state, discovery, connected, hasConnected, events }) {
   const automations = state.value?.automations ?? [];
   return listStateText(
     listState({
@@ -84,6 +88,7 @@ function sentence({ state, discovery, connected, events }) {
       baseTopic: discovery.value?.base_topic,
       reachable: discovery.value?.reachable,
       deviceCount: (discovery.value?.devices ?? []).length,
+      hasConnected: hasConnected?.value,
     },
   );
 }
@@ -149,6 +154,40 @@ describe('startShell: silence is loading until something fails (F-2)', () => {
     const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
     await ready;
     assert.equal(refs.connected.value, undefined);
+    dispose();
+  });
+});
+
+describe('a connection that never opened is not a dropped one', () => {
+  it('does not claim a drop for a console that holds a state but never heard a connection', async () => {
+    const { api, subscribe, stream } = makeShell();
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+
+    // The stream dies before it ever delivers a connection frame, while the HTTP body landed.
+    stream.handlers.onError();
+    assert.equal(refs.hasConnected.value, false);
+    assert.equal(refs.connected.value, false);
+    assert.equal(listState({ connected: refs.connected.value, loaded: true, stateLoaded: true, count: 0 }), 'stale');
+    assert.equal(sentence(refs), NEVER_OPENED);
+    assert.doesNotMatch(sentence(refs), /since its connection dropped/);
+    dispose();
+  });
+
+  it('says the connection dropped once a connection was established', async () => {
+    const { api, subscribe, stream } = makeShell();
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    stream.handlers.onConnection({ connected: true });
+    await ready;
+
+    // The broker goes away after the console had a connection: this one did drop.
+    stream.handlers.onConnection({ connected: false });
+    assert.equal(refs.hasConnected.value, true);
+    assert.equal(sentence(refs), DROPPED);
     dispose();
   });
 });
@@ -241,6 +280,7 @@ function makeShellRefs() {
     discovery: { value: undefined },
     events: { value: [] },
     connected: { value: false },
+    hasConnected: { value: false },
     error: { value: undefined },
     liveError: { value: undefined },
   };

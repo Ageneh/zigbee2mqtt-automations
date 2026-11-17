@@ -84,12 +84,13 @@ export function listState({ connected, loaded, stateLoaded, stateStale, count } 
  * `zigbee2mqtt/automations`, which is where the bridge publishes and subscribes.
  *
  * @param {string} state one of the values `listState` returns
- * @param {{baseTopic?: string, reachable?: boolean, deviceCount?: number, heard?: boolean}} [options]
+ * @param {{baseTopic?: string, reachable?: boolean, deviceCount?: number, heard?: boolean, hasConnected?: boolean}} [options]
  *   `baseTopic` is z2m's root topic, `reachable` whether z2m itself answered, `deviceCount` how many
- *   devices discovery holds, `heard` false while neither the stream nor a failure has answered yet
+ *   devices discovery holds, `heard` false while neither the stream nor a failure has answered yet,
+ *   `hasConnected` whether a connection frame has ever arrived
  * @returns {string|undefined} display text
  */
-export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable, deviceCount, heard } = {}) {
+export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable, deviceCount, heard, hasConnected } = {}) {
   if (state === 'waiting') {
     const topic = `${baseTopic}/automations`;
     const first = `The automations extension has not published on ${topic} yet.`;
@@ -114,9 +115,13 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
     const topic = `${baseTopic}/automations`;
     return `The console is connected and has not received the automations state from ${topic} yet.`;
   }
-  // The console lost its connection; it cannot say whether the extension kept publishing. The
-  // sentence names the console as the one that stopped hearing.
-  if (state === 'stale') return `The console has not heard from ${baseTopic}/automations since its connection dropped. Last known.`;
+  // The console holds a state body it cannot refresh. A connection that was never established did
+  // not drop: claiming it did describes an event that never happened.
+  if (state === 'stale') {
+    const topic = `${baseTopic}/automations`;
+    if (hasConnected === false) return `The console has not heard from ${topic} yet. Last known.`;
+    return `The console has not heard from ${topic} since its connection dropped. Last known.`;
+  }
   return undefined;
 }
 
@@ -140,6 +145,7 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {{value: unknown}} shell.discovery the discovery model
  * @param {{value: Array<unknown>}} shell.events the event feed
  * @param {{value: boolean|undefined}} shell.connected whether the live stream is connected, `undefined` until heard
+ * @param {{value: boolean}} shell.hasConnected whether a connection frame has ever reported a connection
  * @param {{value: string|undefined}} shell.error the current request failure
  * @param {{value: string|undefined}} shell.liveError a stopped live stream
  * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>}} shell.api the console's requests
@@ -156,6 +162,7 @@ export function startShell({
   discovery,
   events,
   connected,
+  hasConnected,
   error,
   liveError,
   api,
@@ -263,6 +270,9 @@ export function startShell({
     },
     onConnection: (status) => {
       connected.value = status.connected;
+      // Remembered across a later drop: the stale sentence may only say "since its connection
+      // dropped" when a connection was actually established.
+      if (status.connected === true) hasConnected.value = true;
       // The banners state a condition, so they go away when the condition does.
       if (status.connected) {
         error.value = undefined;

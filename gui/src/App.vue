@@ -40,6 +40,9 @@ const events = ref([]);
 // `undefined` until the broker has been heard from or something has failed: that first stretch is
 // loading, not offline, and the first paint already says so.
 const connected = ref(undefined);
+// Whether a connection frame has ever arrived. A console that never heard one did not lose a
+// connection, and must not say it did.
+const hasConnected = ref(false);
 // Two kinds of bad news, kept apart because they end differently. A request failure belongs to the
 // view that asked for it and must not follow the person to the next one; a stopped live stream is a
 // condition of the page and stays until it clears.
@@ -78,6 +81,7 @@ const listStateMessage = computed(() =>
     reachable: discovery.value?.reachable,
     deviceCount: devices.value.length,
     heard: connected.value !== undefined,
+    hasConnected: hasConnected.value,
   }),
 );
 
@@ -165,6 +169,7 @@ onMounted(() => {
     discovery,
     events,
     connected,
+    hasConnected,
     error,
     liveError,
     api,
@@ -256,6 +261,7 @@ onBeforeUnmount(() => {
         :scenes="scenes"
         :discovery="discovery"
         :list-state="listState"
+        :has-connected="hasConnected"
         @changed="loadState"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />

@@ -89,6 +89,9 @@ const props = defineProps({
   // guessing from its own request: a "loading" line above a populated list was the console saying
   // two contradictory things at once.
   listState: { type: String, default: 'ready' },
+  // Whether the console's stream ever reported a connection. The shell's stale sentence differs
+  // for a console that never heard one, and this page renders that sentence too.
+  hasConnected: { type: Boolean, default: undefined },
   // The editor state the caller already holds. Given one, the editor opens on it; a server render
   // has no mounted hook, so this is also how the rendered editor can be inspected without a browser.
   draft: { type: Object, default: undefined },
@@ -113,7 +116,10 @@ const emit = defineEmits(['changed']);
  */
 const pageMessage = computed(() => {
   if (props.listState === 'waiting' || props.listState === 'stale') {
-    return listStateText(props.listState, { baseTopic: props.discovery?.base_topic });
+    return listStateText(props.listState, {
+      baseTopic: props.discovery?.base_topic,
+      hasConnected: props.hasConnected,
+    });
   }
   if (props.listState === 'offline') {
     return 'The console is not connected to the broker yet. The scene list appears once the connection is back.';
@@ -199,7 +205,10 @@ async function load() {
   // moment a fresh answer arrives.
   clearTimeout(entriesTimer);
   entriesSlow.value = false;
-  readState.value = 'loading';
+  // A refresh after a mutation re-reads the list, but a card that already holds its entries must
+  // not drop them for the length of the read. Only a card that has never been read says it is
+  // loading; the timer restarts either way, so a slow refresh is still reported.
+  if (readState.value !== 'loaded') readState.value = 'loading';
   entriesTimer = setTimeout(() => {
     if (readState.value === 'loading') entriesSlow.value = true;
   }, ENTRIES_TIMEOUT_MS);

@@ -55,6 +55,7 @@ function makeShell() {
     discovery: { value: undefined },
     events: { value: [] },
     connected: { value: true },
+    hasConnected: { value: false },
     error: { value: undefined },
     liveError: { value: undefined },
   };
