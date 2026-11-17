@@ -58,6 +58,50 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /Press Test to evaluate/);
   });
 
+  // WP-06: the definition is the page that exists to explain what an automation does, so it reads
+  // as labelled rows in words. The raw JSON is the escape hatch, not the answer.
+  it('renders a time trigger and three actions as labelled rows, without JSON', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Morning',
+      definition: {
+        trigger: [{ kind: 'time', time: '07:00' }],
+        action: [
+          { entity: 'light.kitchen', payload: { state: 'ON', brightness: 180 } },
+          { entity: 'light.hall', payload: { state: 'ON' } },
+          { scene: 'Evening' },
+        ],
+      },
+    });
+    assert.match(html, /fd-entry-label">Time</);
+    assert.match(html, /fd-entry-label">Action 1</);
+    assert.match(html, /fd-entry-label">Action 2</);
+    assert.match(html, /fd-entry-label">Action 3</);
+    assert.match(html, /light\.kitchen/);
+    assert.match(html, /state ON, brightness 180/);
+    assert.match(html, /Evening/);
+    assert.doesNotMatch(html, /\{/);
+  });
+
+  it('reads a suncalc trigger as a sun kind, not as its raw value', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Dusk',
+      definition: { trigger: [{ kind: 'suncalc', time: 'sunset' }], action: [{ scene: 'Evening' }] },
+    });
+    assert.match(html, /fd-entry-label">Sun</);
+    assert.match(html, /at sunset/);
+    assert.doesNotMatch(html, /suncalc/);
+  });
+
+  it('still exposes the raw definition behind Show JSON', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Morning',
+      showJson: true,
+      definition: { trigger: [{ kind: 'time', time: '07:00' }], action: [{ scene: 'Evening' }] },
+    });
+    assert.match(html, /Hide JSON/);
+    assert.match(html, /&quot;kind&quot;: &quot;time&quot;/);
+  });
+
   // WP-03: the duplicate refusal has to be readable where the person pressed save, which is the
   // editor's own error slot — the page banner sits behind the scrim.
   it('shows the duplicate refusal in the editor error slot', async () => {

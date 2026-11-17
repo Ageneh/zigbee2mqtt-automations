@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
 import { formatTime, kindLabel } from '../format.js';
 import { saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -15,6 +16,13 @@ const props = defineProps({
   // Bumped by the console after a reload from disk: the open automation is then re-read, so the
   // page never shows a definition that is no longer on disk.
   reloadToken: { type: Number, default: 0 },
+  // A definition the caller already holds. Given one, the page shows it instead of reading the
+  // automation again; a server render has no mounted hook, so this is also how the rendered rows
+  // can be inspected without a browser.
+  definition: { type: Object, default: undefined },
+  // Whether the raw JSON starts open. The escape hatch exists for the person who wants the
+  // definition exactly as the engine holds it.
+  showJson: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
@@ -23,7 +31,7 @@ const emit = defineEmits(['back', 'changed', 'created']);
 const BLANK = { trigger: [{}], action: [{}] };
 
 const creating = computed(() => props.name === '');
-const definition = ref(creating.value ? BLANK : undefined);
+const definition = ref(props.definition ?? (creating.value ? BLANK : undefined));
 const hash = ref(undefined);
 const testResult = ref(undefined);
 const runResult = ref(undefined);
@@ -35,7 +43,7 @@ const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
 const honourConditions = ref(false);
-const showJson = ref(false);
+const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
 let confirmFocus;
 
@@ -45,9 +53,48 @@ const actions = computed(() => toList(definition.value?.action));
 const active = computed(() => definition.value?.active !== false);
 const pendingFor = computed(() => props.summary?.pending_for);
 
+// Every entry of the definition in the reader's words. The identifier stays separate so the
+// template can print it in the mono face while the payload reads as prose.
+const describedTriggers = computed(() => triggers.value.map((trigger) => describeTrigger(trigger)));
+const describedConditions = computed(() => conditions.value.map((condition) => describeCondition(condition)));
+const describedActions = computed(() => actions.value.map((action) => describeAction(action)));
+const describedRun = computed(() => toList(runResult.value?.actions).map((action) => describeAction(action)));
+
 function toList(value) {
   if (value === undefined) return [];
   return Array.isArray(value) ? value : [value];
+}
+
+/**
+ * The payload of a described entry as one line of `key value` pairs.
+ *
+ * @param {{parts: Array<{key: string, value: string}>}} described a described entry
+ * @returns {string} the pairs, comma separated, or an empty string when the entry carries none
+ */
+function partsText(described) {
+  return described.parts.map((part) => `${part.key} ${part.value}`.trim()).join(', ');
+}
+
+/**
+ * What a trigger row is called: the kind it listens for, which is the word a person uses, and its
+ * position when the definition holds more than one.
+ *
+ * @param {Record<string, any>} trigger the trigger as the definition holds it
+ * @param {number} index its position in the definition
+ * @param {number} total how many triggers the definition holds
+ * @returns {string} the row label
+ */
+function triggerLabel(trigger, index, total) {
+  const kind = kindLabel(trigger?.kind).replace(/^./, (first) => first.toUpperCase());
+  return total > 1 ? `${kind} ${index + 1}` : kind;
+}
+
+/**
+ * @param {number} index the action's position in the definition
+ * @returns {string} the row label, numbered so a run's order stays readable
+ */
+function actionLabel(index) {
+  return `Action ${index + 1}`;
 }
 
 async function load() {
@@ -239,26 +286,44 @@ onMounted(load);
       <div class="fd-row">
         <h2 class="fd-subtitle">Definition</h2>
         <span class="fd-spacer" />
-        <button class="fd-btn fd-btn--sm" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
+        <button class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
       </div>
 
       <div class="fd-stack">
-        <div>
+        <div class="fd-section">
           <div class="fd-label">Triggers</div>
-          <div v-for="(trigger, index) in triggers" :key="`t${index}`" class="fd-card fd-mono" style="margin-top: var(--fd-2)">
-            {{ JSON.stringify(trigger) }}
+          <div v-for="(described, index) in describedTriggers" :key="`t${index}`" class="fd-row--entry">
+            <span class="fd-entry-label">{{ triggerLabel(triggers[index], index, triggers.length) }}</span>
+            <div>
+              <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>
+              <span v-if="described.identifier && partsText(described)" class="fd-muted"> — </span>
+              <span>{{ partsText(described) }}</span>
+              <span v-if="!described.identifier && !described.parts.length" class="fd-muted">no detail</span>
+            </div>
           </div>
         </div>
-        <div v-if="conditions.length">
+        <div v-if="conditions.length" class="fd-section">
           <div class="fd-label">Conditions</div>
-          <div v-for="(condition, index) in conditions" :key="`c${index}`" class="fd-card fd-mono" style="margin-top: var(--fd-2)">
-            {{ JSON.stringify(condition) }}
+          <div v-for="(described, index) in describedConditions" :key="`c${index}`" class="fd-row--entry">
+            <span class="fd-entry-label">Condition {{ index + 1 }}</span>
+            <div>
+              <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>
+              <span v-if="described.identifier && partsText(described)" class="fd-muted"> — </span>
+              <span>{{ partsText(described) }}</span>
+              <span v-if="!described.identifier && !described.parts.length" class="fd-muted">no detail</span>
+            </div>
           </div>
         </div>
-        <div>
+        <div class="fd-section">
           <div class="fd-label">Actions</div>
-          <div v-for="(action, index) in actions" :key="`a${index}`" class="fd-card fd-mono" style="margin-top: var(--fd-2)">
-            {{ JSON.stringify(action) }}
+          <div v-for="(described, index) in describedActions" :key="`a${index}`" class="fd-row--entry">
+            <span class="fd-entry-label">{{ actionLabel(index) }}</span>
+            <div>
+              <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>
+              <span v-if="described.identifier && partsText(described)" class="fd-muted"> — </span>
+              <span>{{ partsText(described) }}</span>
+              <span v-if="!described.identifier && !described.parts.length" class="fd-muted">no detail</span>
+            </div>
           </div>
         </div>
       </div>
@@ -304,7 +369,14 @@ onMounted(load);
           <div class="fd-row">
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
-          <div v-for="(action, index) in runResult.actions" :key="`ra${index}`" class="fd-card fd-mono">{{ JSON.stringify(action) }}</div>
+          <div v-for="(described, index) in describedRun" :key="`ra${index}`" class="fd-row--entry">
+            <span class="fd-entry-label">{{ actionLabel(index) }}</span>
+            <div>
+              <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>
+              <span v-if="described.identifier && partsText(described)" class="fd-muted"> — </span>
+              <span>{{ partsText(described) }}</span>
+            </div>
+          </div>
         </template>
       </div>
 
@@ -314,8 +386,8 @@ onMounted(load);
         <div v-else class="fd-feed">
           <div v-for="(event, index) in history.slice().reverse()" :key="`h${index}`" class="fd-feed-item">
             <span class="fd-muted">{{ formatTime(event.at) }}</span>
-            <span class="fd-tag">{{ event.type }}</span>
-            <span class="fd-mono">{{ event.detail ?? event.error ?? JSON.stringify(event.actions ?? event.conditions ?? event.trigger ?? '') }}</span>
+            <span class="fd-tag">{{ eventTypeLabel(event.type) }}</span>
+            <span class="fd-mono">{{ describeEvent(event, { devices: discovery?.devices }) }}</span>
           </div>
         </div>
       </div>
