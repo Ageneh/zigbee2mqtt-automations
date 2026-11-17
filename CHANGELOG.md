@@ -10,6 +10,14 @@ component it belongs to.
 
 ### Fixed
 
+- [extension]: A `weekday` condition combined with a `between` span that crosses midnight means the
+  clock time as written again, as in every build before 167e3c3. That build moved the small hours of
+  such a span to the previous day, so `weekday: [mon]` with `20:00:00-06:00:00` ran Saturday
+  00:00-06:00 and stopped running Monday 00:00-06:00, with no warning. It runs Monday 00:00-06:00
+  and Monday 20:00-24:00 again. Nothing changed in meaning against the builds before 167e3c3, so
+  load prints no warning. A night that begins on Monday and ends on Tuesday takes two conditions
+  (`mon` with `20:00:00-23:59:59`, `tue` with `00:00:00-06:00:00`). The legacy-span warning's "It
+  still runs as before" is true again for a three-part span with a weekday.
 - [extension]: A time trigger that a suspend or a frozen process carried past its time is no longer
   dropped silently. The clock watch settles it: under 10 minutes overdue it runs once, late; later
   than that it is skipped and recorded as a `missed` event. Both leave a warning in the log and the

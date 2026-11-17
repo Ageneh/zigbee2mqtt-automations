@@ -1462,15 +1462,14 @@ class AutomationsExtension {
         const now = new Date();
         const nowSeconds = localClockSeconds(now);
         if (condition.weekday) {
-            // A span that crosses midnight belongs to the day it starts on: "Monday 20:00-06:00" ends on
-            // Tuesday 06:00, so Tuesday 01:00 is Monday night and Monday 01:00 is Sunday night. Without a
-            // crossing span the weekday is the calendar day of the instant.
-            const span = condition.between ? parseTimeSpan(condition.between, true) : undefined;
-            const inSmallHours = span !== undefined && span.start > span.end && nowSeconds <= span.end;
-            const day = days[inSmallHours ? (now.getDay() + 6) % 7 : now.getDay()];
+            // The weekday is the calendar day of the instant, as written: with `20:00:00-06:00:00` and
+            // `mon`, Monday 00:00-06:00 and Monday 20:00-24:00 run. Every build before 167e3c3 read it this
+            // way, and 167e3c3 moved the small hours to the previous day, which silently changed when
+            // stored automations run. A definition that wants "the night that began on Monday" cannot say
+            // so in one condition; it takes two (`mon` with 20:00:00-23:59:59, `tue` with 00:00:00-06:00:00).
+            const day = days[now.getDay()];
             if (!condition.weekday.includes(day)) {
-                const why = inSmallHours ? `the span ${condition.between} that is running began yesterday, on ${day}` : `today is ${day}`;
-                return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since ${why}` };
+                return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${day}` };
             }
         }
         if (condition.before) {
