@@ -137,10 +137,9 @@ export function isStaleListState(listState) {
  * away, and on the two days a year the clock moves it read a time the engine would not honour. The
  * engine publishes the instant it will fire, so the console renders that and never derives one.
  *
- * An inactive automation publishes none — the engine arms only active ones — so the console must not
- * show a fire for it even when an older published stamp is still in hand. `inactive` covers two
+ * An inactive automation publishes none — the engine arms only active ones. `inactive` covers two
  * different facts, and the summary alone cannot tell them apart; a caller that holds the definition
- * says which through `context.definitionActive`.
+ * says which through `context.definitionActive`, and the sentence then says it is that copy's word.
  *
  * A stamp is shown as current only when it is ahead of `now` and the state it came with is live. A
  * stamp that has passed reads as what it was, and a stamp from a state the console has stopped
@@ -157,17 +156,21 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
   if (!summary || typeof summary !== 'object') {
     return { reason: 'The console has no summary for this automation.', short: 'unknown' };
   }
-  if (context.definitionActive === false) {
-    return {
-      reason: 'Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire.',
-      short: 'disabled',
-    };
-  }
+  // The published `active` decides whether the automation is armed. The definition is a copy the
+  // page loaded once, so it can only say why the extension is not arming it, and only as it was
+  // when it was loaded: it never overrides a summary that says the extension armed it.
   if (summary.active === false) {
+    if (context.definitionActive === false) {
+      return {
+        reason: 'Disabled: active is false in the definition this page loaded, and the extension publishes no next fire.',
+        short: 'disabled',
+      };
+    }
     if (context.definitionActive === true) {
       return {
-        reason: 'The extension rejected this definition when it loaded it, so it is not armed and publishes no next fire. Open Edit to see what it refused.',
-        short: 'failed to load',
+        reason:
+          'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so the extension most likely refused it when it loaded it. That is the last known definition, so reload the page or open Edit to check.',
+        short: 'not armed',
       };
     }
     return {
@@ -181,6 +184,18 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     if (!Number.isNaN(time)) {
       const shown = formatTime(stamp, now);
       if (time <= now) {
+        // A stamp that passed while the console was listening means the extension published no
+        // newer one. A stamp that passed while the console was not listening says nothing about the
+        // extension: the console is the one that stopped hearing.
+        if (context.stale === true) {
+          return {
+            at: stamp,
+            past: true,
+            stale: true,
+            short: `last known: was ${shown}`,
+            reason: `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`,
+          };
+        }
         return {
           at: stamp,
           past: true,
@@ -193,9 +208,11 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     }
   }
   if (context.executeOnce === true && summary.last_run?.at) {
+    // The engine keeps a spent execute_once only in memory: the file still holds the definition, so
+    // a zigbee2mqtt restart or a reload arms it again. "Will not fire again" is not true.
     return {
-      reason: `Ran once at ${formatTime(summary.last_run.at, now)}; execute_once is set, so it will not fire again.`,
-      short: 'done',
+      reason: `Ran once at ${formatTime(summary.last_run.at, now)}. execute_once is set, so the extension dropped the trigger that ran from memory. It is armed again when zigbee2mqtt restarts or the automations reload.`,
+      short: 'done until restart',
     };
   }
   if (summary.kind === 'event') {

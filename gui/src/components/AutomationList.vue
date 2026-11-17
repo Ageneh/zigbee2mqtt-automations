@@ -115,8 +115,9 @@ function nextFireTitle(automation) {
   const zone = zoneLabel();
   const stamp = formatTime(view.at, props.now);
   const shown = zone ? `${stamp} (${zone})` : stamp;
+  if (view.past && view.stale) return `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`;
   if (view.past) return `Next fire was ${shown}; that time has passed and the extension has not published a newer one.`;
-  if (view.stale) return `Last known next fire: ${shown}; the extension has not republished since the connection dropped.`;
+  if (view.stale) return `Last known next fire: ${shown}; the console has not heard from the extension since the connection dropped.`;
   return shown;
 }
 </script>

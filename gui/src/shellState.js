@@ -92,7 +92,9 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
     const topic = `${baseTopic}/automations`;
     return `The console is connected and has not received the automations state from ${topic} yet.`;
   }
-  if (state === 'stale') return `${baseTopic} has not republished since the connection dropped. Last known.`;
+  // The console lost its connection; it cannot say whether the extension kept publishing. The
+  // sentence names the console as the one that stopped hearing.
+  if (state === 'stale') return `The console has not heard from ${baseTopic}/automations since its connection dropped. Last known.`;
   return undefined;
 }
 

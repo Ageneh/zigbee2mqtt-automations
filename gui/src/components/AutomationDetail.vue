@@ -152,7 +152,17 @@ const pendingFor = computed(() => props.summary?.pending_for);
 // left it on and the engine refused to arm it).
 const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
 // An engine rejection: the definition is on, and the engine published it inactive.
-const failed = computed(() => definitionActive.value === true && props.summary?.active === false);
+// Whether the extension arms it, as far as the page can say. The published summary is live and the
+// definition is a copy read once, so the summary wins whenever there is one; the definition answers
+// only while nothing has been published.
+const armed = computed(() => (props.summary ? props.summary.active !== false : active.value));
+// What the header pill says. `disabled` needs both sources to agree. A published-inactive summary
+// beside a definition that is on is a guess at a refusal, so the pill says only "not armed" and the
+// card says the rest and says it is last known.
+const statusLabel = computed(() => {
+  if (armed.value) return 'active';
+  return props.summary && definitionActive.value === true ? 'not armed' : 'disabled';
+});
 
 // The clock the page measures against. It ticks, so a page left open across midnight recomputes
 // the next fire instead of keeping the one it computed yesterday.
@@ -171,7 +181,7 @@ let clockTimer;
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
 const nextFire = computed(() =>
-  nextFireView({ ...(props.summary ?? {}), active: props.summary ? props.summary.active !== false && active.value : active.value }, now.value, {
+  nextFireView(props.summary ?? { active: active.value }, now.value, {
     definitionActive: definitionActive.value,
     executeOnce: definition.value?.execute_once === true,
     stale: props.stale,
@@ -186,7 +196,7 @@ const nextFire = computed(() =>
  * @returns {string|undefined} the sentence, or undefined when there is nothing to explain
  */
 const sunUnavailable = computed(() => {
-  if (!active.value || nextFire.value.at) return undefined;
+  if (!armed.value || nextFire.value.at) return undefined;
   const sunTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'suncalc');
   return sunTrigger ? sunEventUnavailable(sunTrigger, now.value) : undefined;
 });
@@ -199,7 +209,7 @@ const sunUnavailable = computed(() => {
  * @returns {string|undefined} the sentence, or undefined when no clock time is at fault
  */
 const timeRefused = computed(() => {
-  if (!active.value || nextFire.value.at) return undefined;
+  if (!armed.value || nextFire.value.at) return undefined;
   const timeTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'time');
   if (!timeTrigger || engineAcceptsTime(timeTrigger.time)) return undefined;
   return `The extension refuses the time “${displayText(String(timeTrigger.time))}”: a clock time must be written HH:MM:SS, so this automation never fires.`;
@@ -570,7 +580,7 @@ onMounted(load);
 
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
-      <span v-if="!creating" class="fd-pill" :class="failed ? 'fd-pill--crit' : active ? 'fd-pill--ok' : ''">{{ failed ? 'failed' : active ? 'active' : 'disabled' }}</span>
+      <span v-if="!creating" class="fd-pill" :class="statusLabel === 'not armed' ? 'fd-pill--crit' : armed ? 'fd-pill--ok' : ''">{{ statusLabel }}</span>
     </div>
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
@@ -581,9 +591,10 @@ onMounted(load);
     <div v-if="!creating" class="fd-card fd-row fd-row-wrap" data-testid="next-fire">
       <span class="fd-label">next fire</span>
       <template v-if="nextFire.at && nextFire.past">
-        <span class="fd-muted">was {{ formatTime(nextFire.at, now) }}</span>
+        <span class="fd-muted">{{ nextFire.stale ? 'last known: was' : 'was' }} {{ formatTime(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
-        <span class="fd-muted">· that time has passed and the extension has not published a newer one</span>
+        <span v-if="nextFire.stale" class="fd-muted">· that time has passed and the console has not heard from the extension since the connection dropped</span>
+        <span v-else class="fd-muted">· that time has passed and the extension has not published a newer one</span>
       </template>
       <template v-else-if="nextFire.at">
         <span v-if="nextFire.stale" class="fd-muted">last known:</span>
@@ -591,7 +602,7 @@ onMounted(load);
         <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
         <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
-        <span v-if="nextFire.stale" class="fd-muted">· the extension has not republished since the connection dropped</span>
+        <span v-if="nextFire.stale" class="fd-muted">· the console has not heard from the extension since the connection dropped</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
       <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>

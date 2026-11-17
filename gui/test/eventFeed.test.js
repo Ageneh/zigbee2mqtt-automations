@@ -59,7 +59,7 @@ describe('EventFeed', () => {
           type: 'conditions_failed',
           name: 'evening lights',
           at: AT,
-          conditions: [{ detail: '{"entity":"kitchen lamp","state":"OFF"}' }],
+          conditions: [{ detail: "{ entity: 'kitchen lamp', state: 'OFF' }" }],
         },
         {
           type: 'error',
@@ -73,6 +73,7 @@ describe('EventFeed', () => {
     assert.match(html, /kitchen lamp — action toggle/);
     assert.match(html, /kitchen lamp — state ON/);
     assert.match(html, /kitchen lamp — is “OFF”/);
+    assert.doesNotMatch(html, /\{ entity/, 'the engine debug dump reached the screen');
     assert.match(html, /entity “kitchen lamp” not found/);
     assert.match(html, /conditions not met/);
   });

@@ -194,7 +194,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       definition: { active: false, trigger: [{ time: '02:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
       now: NOW,
     });
-    assert.match(html, /Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire\./);
+    assert.match(html, /Disabled: active is false in the definition this page loaded, and the extension publishes no next fire\./);
     assert.doesNotMatch(html, /3\/30\/2026, 3:30:00 AM/);
   });
 
@@ -243,7 +243,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       },
     });
     assert.doesNotMatch(html, /cannot fire until it occurs again/);
-    assert.match(html, /Disabled: active is false in the definition, so the extension does not arm it/);
+    assert.match(html, /Disabled: active is false in the definition this page loaded/);
   });
 
   it('says the pending countdown is elapsed time, which a clock change does not move', async () => {

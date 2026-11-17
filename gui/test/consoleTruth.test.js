@@ -103,7 +103,7 @@ describe('a next fire from a state that went stale is shown as last known (objec
     assert.match(html, /<td class="fd-value"[^>]*><span class="fd-muted">last known: in 47 min<\/span><\/td>/);
     assert.match(
       html,
-      /title="Last known next fire: 12:47:00 PM \(Europe\/Berlin\); the extension has not republished since the connection dropped\."/,
+      /title="Last known next fire: 12:47:00 PM \(Europe\/Berlin\); the console has not heard from the extension since the connection dropped\."/,
     );
   });
 
@@ -115,7 +115,7 @@ describe('a next fire from a state that went stale is shown as last known (objec
       stale: true,
       now: NOW,
     });
-    assert.match(text(html), /next fire last known: 12:47:00 PM · in 47 min · times shown in Europe\/Berlin · the extension has not republished since the connection dropped/);
+    assert.match(text(html), /next fire last known: 12:47:00 PM · in 47 min · times shown in Europe\/Berlin · the console has not heard from the extension since the connection dropped/);
   });
 
   it('the list and the detail card agree on staleness from one list state', async () => {
@@ -136,7 +136,7 @@ describe('a next fire from a state that went stale is shown as last known (objec
       );
       assert.equal(/last known: in 47 min/.test(list), marked, `list for ${listState}: ${list}`);
       assert.equal(/next fire last known: 12:47:00 PM · in 47 min/.test(detail), marked, `detail for ${listState}: ${detail}`);
-      assert.equal(/republished since the connection dropped/.test(detail), marked, `detail sentence for ${listState}`);
+      assert.equal(/the console has not heard from the extension since the connection dropped/.test(detail), marked, `detail sentence for ${listState}`);
     }
   });
 
@@ -162,8 +162,8 @@ describe('a failed condition says which condition and that it was not met (objec
     const event = {
       type: 'conditions_failed',
       conditions: [
-        { index: 0, result: true, detail: JSON.stringify({ entity: 'door', state: 'CLOSED' }) },
-        { index: 1, result: false, detail: JSON.stringify({ entity: 'lamp', attribute: 'state', not_equal: 'OFF' }) },
+        { index: 0, result: true, detail: "{ entity: 'door', state: 'CLOSED' }" },
+        { index: 1, result: false, detail: "{ entity: 'lamp', attribute: 'state', not_equal: 'OFF' }" },
       ],
     };
     assert.equal(describeEvent(event), 'Condition 2 not met: lamp — attribute state, is not “OFF”');
@@ -182,7 +182,7 @@ describe('a failed condition says which condition and that it was not met (objec
       {
         at: '2026-11-17T10:00:00.000Z',
         type: 'conditions_failed',
-        conditions: [{ index: 0, result: false, detail: JSON.stringify({ entity: 'lamp', state: 'OFF' }) }],
+        conditions: [{ index: 0, result: false, detail: "{ entity: 'lamp', state: 'OFF' }" }],
       },
     ];
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: ROW, definition: TIME_DEFINITION, history, now: NOW });
@@ -206,7 +206,7 @@ describe('a completed run says what it did (objection 8)', () => {
       definition: { execute_once: true, trigger: [{ time: '07:30:00' }], action: [LAMP] },
       now: NOW,
     });
-    assert.match(text(html), /next fire Ran once at 7:30:00 AM; execute_once is set, so it will not fire again\./);
+    assert.match(text(html), /next fire Ran once at 7:30:00 AM\. execute_once is set, so the extension dropped the trigger that ran from memory\. It is armed again when zigbee2mqtt restarts or the automations reload\./);
     assert.doesNotMatch(html, /has not published a next fire/);
   });
 });
@@ -247,16 +247,16 @@ describe('a disabled automation and a rejected one are told apart (objection 8)'
 
   it('says "Disabled" on the detail page when the definition turns it off', async () => {
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: DISABLED_DEFINITION, now: NOW });
-    assert.match(text(html), /next fire Disabled: active is false in the definition, so the extension does not arm it and publishes no next fire\./);
+    assert.match(text(html), /next fire Disabled: active is false in the definition this page loaded, and the extension publishes no next fire\./);
   });
 
-  it('says the extension rejected it when the definition is on but the engine published it inactive', async () => {
+  it('says the extension most likely refused it, as last known, when the definition is on but the engine published it inactive', async () => {
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: TIME_DEFINITION, now: NOW });
     assert.match(
       text(html),
-      /next fire The extension rejected this definition when it loaded it, so it is not armed and publishes no next fire\. Open Edit to see what it refused\./,
+      /next fire Not armed: the extension publishes no next fire for it\. The definition this page loaded has active on, so the extension most likely refused it when it loaded it\. That is the last known definition, so reload the page or open Edit to check\./,
     );
-    assert.match(html, /fd-pill--crit[^>]*>\s*failed\s*</);
+    assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.doesNotMatch(html, />\s*active\s*</);
   });
 

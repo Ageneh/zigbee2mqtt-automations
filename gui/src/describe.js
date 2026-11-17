@@ -249,7 +249,117 @@ function line(described) {
 }
 
 /**
+ * Read the engine's own text format for an object: `{ weekday: [ 'fri' ], between: '20:00:00-06:00:00' }`.
+ *
+ * The engine logs a condition with its `stringify`, which is neither JSON nor a JavaScript literal
+ * that `JSON.parse` takes: keys are bare, strings are single-quoted without escaping, and every
+ * bracket has a space inside it. That string is what a `conditions_failed` event carries as
+ * `detail`. The reader accepts exactly that shape and refuses anything else, so a prose message
+ * never gets read as a condition.
+ *
+ * @param {string} text the engine's text for an object
+ * @returns {Record<string, unknown>|undefined} the object, or undefined when the text is not that shape
+ */
+export function parseEngineObject(text) {
+  let position = 0;
+  const fail = () => {
+    throw new SyntaxError('not an engine object');
+  };
+  const skipSpace = () => {
+    while (position < text.length && /\s/.test(text[position])) position += 1;
+  };
+  const expect = (char) => {
+    skipSpace();
+    if (text[position] !== char) fail();
+    position += 1;
+  };
+  const parseString = () => {
+    // The engine does not escape a quote inside a string, so the string ends at the first quote
+    // that is followed by what can follow a value.
+    position += 1;
+    const rest = text.slice(position);
+    const close = rest.match(/'(?=\s*(?:,|\}|\]|$))/);
+    if (!close) fail();
+    const value = rest.slice(0, close.index);
+    position += close.index + 1;
+    return value;
+  };
+  const parseValue = () => {
+    skipSpace();
+    const char = text[position];
+    if (char === "'") return parseString();
+    if (char === '{') return parseObject();
+    if (char === '[') return parseArray();
+    const word = text.slice(position).match(/^[^\s,}\]]+/)?.[0];
+    if (word === undefined) return fail();
+    position += word.length;
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null') return null;
+    if (word === 'undefined') return undefined;
+    if (/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(word)) return Number(word);
+    return fail();
+  };
+  const parseArray = () => {
+    expect('[');
+    const items = [];
+    skipSpace();
+    if (text[position] === ']') {
+      position += 1;
+      return items;
+    }
+    for (;;) {
+      items.push(parseValue());
+      skipSpace();
+      if (text[position] === ',') {
+        position += 1;
+        continue;
+      }
+      expect(']');
+      return items;
+    }
+  };
+  const parseObject = () => {
+    expect('{');
+    const result = {};
+    skipSpace();
+    if (text[position] === '}') {
+      position += 1;
+      return result;
+    }
+    for (;;) {
+      skipSpace();
+      const key = text.slice(position).match(/^[A-Za-z_$][\w$.-]*/)?.[0];
+      if (key === undefined) fail();
+      position += key.length;
+      expect(':');
+      result[key] = parseValue();
+      skipSpace();
+      if (text[position] === ',') {
+        position += 1;
+        continue;
+      }
+      expect('}');
+      return result;
+    }
+  };
+  try {
+    skipSpace();
+    if (text[position] !== '{') return undefined;
+    const parsed = parseObject();
+    skipSpace();
+    return position === text.length ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One evaluated condition of a `conditions_failed` event, in words.
+ *
+ * The engine records the condition it stopped at as its own text format (`parseEngineObject`), and
+ * a message from the `test` op as prose. The first is described like any condition, the second is
+ * normalised like any other engine text.
  *
  * @param {{detail?: unknown}|undefined} condition the condition as the engine recorded it
  * @param {Array<{friendly_name?: string, ieee_address?: string}>} devices known devices
@@ -258,13 +368,10 @@ function line(described) {
 function conditionText(condition, devices) {
   const detail = condition?.detail;
   if (typeof detail !== 'string') return '';
-  try {
-    const parsed = JSON.parse(detail);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return line(describeCondition(parsed, { devices }));
-    }
-  } catch {
-    // Not JSON: the detail is prose, so normalise it like any other engine text.
+  const parsed = parseEngineObject(detail);
+  if (parsed) {
+    const said = line(describeCondition(parsed, { devices }));
+    if (said) return said;
   }
   return humanise(detail, { devices });
 }

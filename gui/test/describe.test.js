@@ -219,8 +219,9 @@ describe('describeEvent', () => {
     assert.equal(describeEvent({ type: 'ran', actions: [] }), 'nothing to do');
   });
 
-  it('describes a condition from its JSON detail', () => {
-    const detail = JSON.stringify({ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' });
+  it('describes a condition from the text the engine records', () => {
+    // Byte for byte what the engine's `stringify` publishes: bare keys, single-quoted strings.
+    const detail = "{ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' }";
     assert.equal(
       describeEvent({ type: 'conditions_failed', conditions: [{ index: 0, result: false, detail }] }),
       'Condition 1 not met: Lamp — attribute state, is not “OFF”',

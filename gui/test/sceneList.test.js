@@ -82,7 +82,7 @@ describe('SceneList', () => {
 
   it('shows a stale copy as last known, and still shows it (list-state stale)', async () => {
     const html = await render(components.SceneList, { scenes: ['evening'], listState: 'stale' });
-    assert.match(html, /has not republished since the connection dropped\. Last known\./);
+    assert.match(html, /The console has not heard from zigbee2mqtt\/automations since its connection dropped\. Last known\./);
     assert.match(html, /evening/);
   });
 

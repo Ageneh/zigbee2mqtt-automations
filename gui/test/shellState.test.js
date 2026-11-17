@@ -112,7 +112,10 @@ describe('listStateText', () => {
   });
 
   it('marks a stale copy as last known', () => {
-    assert.match(listStateText('stale'), /has not republished since the connection dropped\. Last known\./);
+    assert.equal(
+      listStateText('stale'),
+      'The console has not heard from zigbee2mqtt/automations since its connection dropped. Last known.',
+    );
   });
 
   it('names the console, not the extension, while a slow link is still delivering the state', () => {
