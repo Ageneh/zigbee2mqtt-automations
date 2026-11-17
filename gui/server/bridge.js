@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import mqtt from 'mqtt';
-import { buildDiscovery } from './discovery.js';
+import { buildDiscovery, configEntities } from './discovery.js';
 
 /**
  * The only thing in the service that speaks MQTT.
@@ -43,6 +43,7 @@ export class AutomationsBridge extends EventEmitter {
     this.permitTarget = undefined;
     this.client = undefined;
     this.nextTransaction = 0;
+    this.discoveryCache = undefined;
 
     // Raw z2m bridge payloads, kept exactly as received so the discovery model is rebuilt from
     // source every time one of them changes. `reads` records when each topic last arrived on the
@@ -125,15 +126,21 @@ export class AutomationsBridge extends EventEmitter {
   onMessage(topic, payload) {
     const text = payload.toString('utf8');
     if (topic === `${this.prefix}/state`) {
+      let parsed;
       try {
-        this.state = JSON.parse(text);
-        this.stateStale = false;
+        parsed = JSON.parse(text);
       } catch (error) {
         this.emit('error', new Error(`state topic carried invalid JSON: ${error.message}`));
         return;
       }
+      const before = this.discovery();
+      this.state = parsed;
+      this.stateStale = false;
       this.emit('state', this.state);
-      this.emit('discovery', this.discovery());
+      // Most republishes carry the same automations and the same entity names, so the model they
+      // would produce is the one already on every screen. Sending it again is 55 KB of nothing.
+      const after = this.discovery();
+      if (after !== before) this.emit('discovery', after);
       return;
     }
     if (topic === `${this.prefix}/event`) {
@@ -261,10 +268,33 @@ export class AutomationsBridge extends EventEmitter {
   /**
    * The current discovery model, rebuilt from whatever bridge payloads have arrived.
    *
+   * Building it normalises every device and group, which is real work at 300 devices. A state
+   * republish — one per event, 50 a second under a busy feed — changes nothing in the model unless
+   * the automation names it contributes changed, so the model is rebuilt only when one of its inputs
+   * does. The retained payloads are compared by identity (they are replaced, never mutated), the
+   * read stamps and rejections by value, and the state through the entity names it contributes.
+   *
    * @returns {object} discovery model
    */
   discovery() {
-    return buildDiscovery({
+    const entities = configEntities(this.state).join('\u0000');
+    const key = [
+      this.bridge.devices,
+      this.bridge.groups,
+      this.bridge.info,
+      this.bridge.state,
+      this.connected,
+      this.connectedAt,
+      JSON.stringify(this.bridge.reads),
+      JSON.stringify(this.bridge.rejections),
+      entities,
+      this.state !== undefined,
+      this.stateStale,
+      this.baseTopic,
+    ];
+    const cached = this.discoveryCache;
+    if (cached !== undefined && cached.key.every((value, index) => value === key[index])) return cached.model;
+    const model = buildDiscovery({
       devices: this.bridge.devices,
       groups: this.bridge.groups,
       info: this.bridge.info,
@@ -277,6 +307,8 @@ export class AutomationsBridge extends EventEmitter {
       stateStale: this.stateStale,
       baseTopic: this.baseTopic,
     });
+    this.discoveryCache = { key, model };
+    return model;
   }
 
   /**

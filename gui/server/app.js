@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -20,6 +21,12 @@ const CONTENT_SECURITY_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 const MAX_BODY_BYTES = 1024 * 1024;
+
+// How long a state or discovery body waits for a newer one before it is sent. The extension
+// republishes its whole state on every event, so at 50 events a second a browser used to receive 50
+// whole-state bodies a second to show a list that had not changed. One body per window is enough to
+// keep the screen current, and the newest body always wins, so the final state is never dropped.
+const COALESCE_MS = 100;
 
 // The built bundle lives under /assets/ with its content hash in the file name, so a given name
 // never means different bytes. Everything else, the app shell included, keeps the no-store set in
@@ -275,8 +282,110 @@ export function createApp({ config, bridge, distDir }) {
     sendJson(response, 404, { error: 'unknown endpoint' });
   }
 
+  // Every open stream, and the newest state and discovery body waiting for the coalescing window.
+  // Both bodies are identical for every client, so they are serialised once and written only to the
+  // clients whose last copy differs — an unchanged state costs zero bytes on the wire.
+  const clients = new Set();
+  const waiting = new Map();
+  let coalesceTimer = null;
+  let hubStarted = false;
+
+  const frame = (type, text) => `event: ${type}\ndata: ${text}\n\n`;
+  const digestOf = (text) => createHash('sha1').update(text).digest('base64');
+
+  /**
+   * Serialise one body and write it to every client that does not already hold exactly those bytes.
+   *
+   * @param {'state'|'discovery'} type event name
+   * @param {unknown} body payload
+   */
+  function deliver(type, body) {
+    const text = JSON.stringify(body);
+    const digest = digestOf(text);
+    for (const client of clients) {
+      if (client.seen[type] === digest) continue;
+      client.seen[type] = digest;
+      client.response.write(frame(type, text));
+    }
+  }
+
+  /**
+   * Write one body to a single client and remember it as that client's copy.
+   *
+   * @param {{response: http.ServerResponse, seen: Record<string, string>}} client one open stream
+   * @param {string} type event name
+   * @param {unknown} body payload
+   */
+  function writeNow(client, type, body) {
+    const text = JSON.stringify(body);
+    client.seen[type] = digestOf(text);
+    client.response.write(frame(type, text));
+  }
+
+  function flush() {
+    coalesceTimer = null;
+    const batch = [...waiting];
+    waiting.clear();
+    for (const [type, body] of batch) deliver(type, body);
+  }
+
+  /**
+   * Hold one body until the window closes. A newer body for the same type replaces the held one, so
+   * a burst of publishes costs one send and carries the last state of the burst.
+   *
+   * @param {'state'|'discovery'} type event name
+   * @param {unknown} body payload
+   */
+  function schedule(type, body) {
+    waiting.set(type, body);
+    if (coalesceTimer === null) {
+      coalesceTimer = setTimeout(flush, COALESCE_MS);
+      coalesceTimer.unref?.();
+    }
+  }
+
+  // Events are small and are what a person watches for, so they stay immediate; only the two whole
+  // bodies are coalesced.
+  const onState = (state) => schedule('state', state);
+  const onDiscovery = (model) => schedule('discovery', model);
+  const onEvent = (event) => {
+    const text = JSON.stringify(event);
+    for (const client of clients) client.response.write(frame('event', text));
+  };
+  const onConnection = (status) => {
+    const text = JSON.stringify(status);
+    for (const client of clients) client.response.write(frame('connection', text));
+  };
+
+  function startHub() {
+    if (hubStarted) return;
+    hubStarted = true;
+    bridge.on('state', onState);
+    bridge.on('discovery', onDiscovery);
+    bridge.on('event', onEvent);
+    bridge.on('connection', onConnection);
+  }
+
+  function stopHub() {
+    if (!hubStarted) return;
+    hubStarted = false;
+    bridge.off('state', onState);
+    bridge.off('discovery', onDiscovery);
+    bridge.off('event', onEvent);
+    bridge.off('connection', onConnection);
+    if (coalesceTimer !== null) {
+      clearTimeout(coalesceTimer);
+      coalesceTimer = null;
+    }
+    waiting.clear();
+  }
+
   /**
    * Server-sent events: the retained state on connect, then every state and event message.
+   *
+   * The connection frame is written first. It is the smallest frame and the one the shell needs to
+   * stop saying "broker offline": writing it last meant a slow link showed the console as offline
+   * for as long as the state body took to cross it, even though the broker had already answered.
    *
    * @param {http.IncomingMessage} request incoming request
    * @param {http.ServerResponse} response outgoing response
@@ -288,30 +397,19 @@ export function createApp({ config, bridge, distDir }) {
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     });
-    const write = (type, data) => {
-      response.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-    };
-    if (bridge.state) write('state', bridge.state);
-    write('discovery', bridge.discovery());
-    write('connection', { connected: bridge.connected });
-
-    const onState = (state) => write('state', state);
-    const onEvent = (event) => write('event', event);
-    const onDiscovery = (model) => write('discovery', model);
-    const onConnection = (status) => write('connection', status);
-    bridge.on('state', onState);
-    bridge.on('event', onEvent);
-    bridge.on('discovery', onDiscovery);
-    bridge.on('connection', onConnection);
+    const client = { response, seen: {} };
+    writeNow(client, 'connection', { connected: bridge.connected });
+    if (bridge.state) writeNow(client, 'state', bridge.state);
+    writeNow(client, 'discovery', bridge.discovery());
+    clients.add(client);
+    startHub();
 
     const keepAlive = setInterval(() => response.write(': keep-alive\n\n'), 25000);
     keepAlive.unref?.();
     request.on('close', () => {
       clearInterval(keepAlive);
-      bridge.off('state', onState);
-      bridge.off('event', onEvent);
-      bridge.off('discovery', onDiscovery);
-      bridge.off('connection', onConnection);
+      clients.delete(client);
+      if (clients.size === 0) stopHub();
     });
   }
 
