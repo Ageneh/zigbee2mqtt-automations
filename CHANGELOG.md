@@ -8,7 +8,39 @@ component it belongs to.
 
 ## [Unreleased]
 
+### Changed
+
+- [extension]: **The end of a `between` span is excluded.** `08:00:00-20:00:00` and
+  `20:00:00-08:00:00` used to share the second 20:00:00 and the second 08:00:00, so a pair of
+  automations written as day and night both ran on the boundary second. Each span now holds its start
+  and not its end, and the pair splits the day with nothing in both and nothing in neither. A span
+  that crosses midnight follows the same rule (`20:00:00-06:00:00` ends before 06:00:00). `after` and
+  `before` are unchanged. The README pair says so, and the tests that asserted the old inclusive end
+  assert the new one.
+- [extension]: **An `execute_once` automation that ran stays spent across a restart.** Before, the
+  one-shot was only dropped from memory, so a restart of zigbee2mqtt armed and ran it again. The run
+  is now written to `automations-once.yaml`, beside `automations.yaml` in the zigbee2mqtt data
+  directory (`/data` in the add-on image), with the hash of the definition it belongs to and the
+  triggers that ran. A restart and `reload` keep it spent; saving the automation, removing it or
+  changing its definition makes it a new one-shot. The state publishes `spent_at` for a one-shot
+  whose triggers all ran, and the console says "ran once, spent" instead of guessing. A write that
+  fails is logged and recorded as the automation's `last_error`: the one-shot is spent for that
+  process, and may run again after a restart.
+- [extension]: **A sun event that no day of the year has is refused at save.** A `sunrise` at the
+  North Pole validates and never fires; it is now refused with a plain sentence naming the event and
+  the coordinates. The rule is the narrowest honest one: the event is looked up for every day of the
+  year with the same sun library the engine arms with, and refused only when no day has it. An event
+  that is missing today and returns later (a `night` in a Berlin June, a `sunrise` in a Tromsø
+  December) is accepted and stays unarmed until then. Definitions already on disk still load.
+
 ### Fixed
+
+- [extension]: A clock trigger whose time the clock skips fires once, at the end of the skipped hour.
+  A `02:30:00` trigger on the day Europe moves from 02:00 to 03:00 ran at 03:30; it now runs at
+  03:00:00. The published summary carries `next_fire_shift` (the written time, the time it fires and
+  the zone) for that day, and the console states the resolved time in the list and on the detail page
+  instead of the written one. On the day an hour repeats the trigger runs once, on the first 02:30; the
+  engine already did this and a test now holds it.
 
 - [extension]: A `weekday` condition combined with a `between` span that crosses midnight means the
   clock time as written again, as in every build before 167e3c3. That build moved the small hours of

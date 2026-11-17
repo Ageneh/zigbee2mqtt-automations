@@ -61,7 +61,7 @@ const SPENT_SUN_ONCE = {
 const SUN_DEFINITION = { execute_once: true, trigger: [{ time: 'sunset', latitude: 52.5, longitude: 13.4 }], action: [LAMP] };
 
 const ONE_SHOT_SENTENCE =
-  'Last ran at 9:32:01 PM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again.';
+  'Last ran at 9:32:01 PM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.';
 
 describe('objection 4: a spent one-shot is not a sun event that does not occur', () => {
   it('says the automation already ran, not that the sun does not reach sunset', async () => {

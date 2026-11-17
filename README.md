@@ -110,7 +110,7 @@ Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `
 ```
 <Your name for automation>:
   active?:                ## Values: true or false Default: true (true: the automation is active)
-  execute_once?:          ## Values: true or false Default: false (true: the automatione is executed only once)
+  execute_once?:          ## Values: true or false Default: false (true: the automation is executed only once, and a restart does not run it again, see below)
   trigger:
     ---------------------- time trigger ------------------------------
     time:                 ## Values: time string hh:mm:ss or any suncalc sunrise, sunset ...
@@ -161,6 +161,22 @@ Turn off at 23:
     time: 23:00:00
 ```
 
+A clock time is a time on the wall clock of the machine zigbee2mqtt runs on, and two days a year the clock changes:
+
+- The day the clock skips an hour (in Europe 02:00 jumps to 03:00), a trigger written `02:30:00` does not exist. It runs once at `03:00:00`, when the skipped hour ends, and not at 03:30. The console says so for that day, in the list and on the detail page.
+- The day an hour repeats (in Europe 03:00 falls back to 02:00), a trigger written `02:30:00` runs once, on the first 02:30, and not again on the second.
+
+### The automation is run once, and a restart does not run it again
+
+```yaml
+Welcome light:
+  execute_once: true
+  trigger:
+    time: 18:00:00
+```
+
+A one-shot that ran is remembered in `automations-once.yaml`, next to `automations.yaml` in the zigbee2mqtt data directory (`/data` in the add-on image). A restart of zigbee2mqtt or a `reload` keeps it spent. Saving the automation from the console, removing it, or changing its definition in `automations.yaml` makes it a new one-shot that runs once more. A multi-trigger automation remembers each trigger on its own.
+
 ### The automation is run at sunset time at the coordinates and elevation specified
 
 ```yaml
@@ -171,6 +187,8 @@ Sunset:
     longitude: 2.294481
     elevation: 330
 ```
+
+A sun trigger is refused when it is saved if the sun event happens on no day of the year at those coordinates, for example a sunrise at the North Pole: it could never run. A sun event that is missing today but comes back later in the year is accepted. A night in a Berlin June returns in the winter, and a sunrise in a Tromsø December returns in January. Until then nothing is armed for it and the log says so. An automation already on disk with such a trigger still loads and never runs, as before.
 
 ### The automation is run when contact change to false (the contact is opened) for the device Contact sensor
 
@@ -192,6 +210,8 @@ condition:
   before: 22:30:00
   weekday: ["mon", "tue", "fri"]
 ```
+
+The start of a `between` span is included and the end is not, so `08:00:00-20:00:00` and `20:00:00-08:00:00` below split the day: 20:00:00 belongs to the second one only, and 08:00:00 to the first one only. `after` and `before` still include their own time.
 
 ### The automation is run only between 08:00 and 20:00
 

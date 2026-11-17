@@ -96,6 +96,15 @@ const LOCALTIME_PATH = '/etc/localtime';
 // looks the sun up again.
 const NO_SUN_TODAY = 'no-sun-today';
 
+// Where an execute_once automation remembers that it ran: beside automations.yaml in the zigbee2mqtt
+// data directory (`/data` in the add-on image), so the memory lives with the definitions and a
+// restart, a reload or a new container with the same data directory keeps it.
+const ONCE_FILE = 'automations-once.yaml';
+
+// What the file holds for one automation: the hash of the definition the run belongs to, which of
+// its triggers have run, and when. A definition that changed has another hash and starts fresh.
+type SpentOnce = { hash: string; triggers: number[]; ran_at: string };
+
 type TimeSpan = { start: number; end: number; legacy?: string };
 
 /**
@@ -149,8 +158,9 @@ function localClockSeconds(date: Date): number {
 }
 
 /**
- * Whether a clock time lies inside a span, ends included. A span whose start is after its end runs
- * through midnight: 20:00:00-06:00:00.
+ * Whether a clock time lies inside a span. The start belongs to the span and the end does not, so
+ * `08:00:00-20:00:00` and `20:00:00-08:00:00` split the day with no second in both and none in
+ * neither. A span whose start is after its end runs through midnight: 20:00:00-06:00:00.
  *
  * @param {TimeSpan} span the span from parseTimeSpan
  * @param seconds a clock time in seconds of the day
@@ -158,8 +168,49 @@ function localClockSeconds(date: Date): number {
  */
 function spanContains(span: TimeSpan, seconds: number): boolean {
   if (span.start === span.end) return true; // legacy all-day span, only produced by a lenient parse
-  if (span.start < span.end) return seconds >= span.start && seconds <= span.end;
-  return seconds >= span.start || seconds <= span.end;
+  if (span.start < span.end) return seconds >= span.start && seconds < span.end;
+  return seconds >= span.start || seconds < span.end;
+}
+
+/**
+ * The instant a wall-clock time falls on one calendar day, and whether the day moved it.
+ *
+ * `new Date(y, m, d, 2, 30)` answers 03:30 on the day the clock skips 02:00-03:00. A time that does
+ * not exist that day is taken at the moment the clock jumps over it, 03:00: it fires once, as soon
+ * as the skipped hour is over, and not half an hour into the next. On the day an hour repeats the
+ * time exists twice and `Date` answers the first, so a trigger at 02:30 fires on the first 02:30
+ * only.
+ *
+ * @param year local calendar year
+ * @param month local calendar month, 0-11
+ * @param day local day of the month
+ * @param seconds the wall-clock time in seconds after midnight
+ * @returns {{ at: Date; skipped: boolean }} the instant, and true when the clock skipped that time that day
+ */
+function clockInstant(year: number, month: number, day: number, seconds: number): { at: Date; skipped: boolean } {
+  const at = new Date(year, month, day, Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60);
+  if (localClockSeconds(at) === seconds) return { at, skipped: false };
+  // `at` is past the gap. The gap ends at the first instant whose offset from UTC is the one `at`
+  // has; the offset changes once inside the window, so bisect to it.
+  const offset = at.getTimezoneOffset();
+  let before = at.getTime() - 36 * 60 * 60 * 1000;
+  let after = at.getTime();
+  if (new Date(before).getTimezoneOffset() === offset) return { at, skipped: false };
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (new Date(middle).getTimezoneOffset() === offset) after = middle;
+    else before = middle;
+  }
+  return { at: new Date(after), skipped: true };
+}
+
+/**
+ * @param seconds seconds after midnight
+ * @returns {string} `hh:mm:ss`
+ */
+function formatClockSeconds(seconds: number): string {
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return `${two(Math.floor(seconds / 3600))}:${two(Math.floor((seconds % 3600) / 60))}:${two(seconds % 60)}`;
 }
 
 /**
@@ -320,6 +371,7 @@ type ConfigAutomations = {
 // Internal event based automations
 type EventAutomation = {
   name: string;
+  triggerIndex?: number; // position in the definition's trigger list, so a run can be remembered
   execute_once?: ExecuteOnceType;
   trigger: ConfigEventTrigger;
   condition: ConfigCondition[];
@@ -336,6 +388,7 @@ type EventAutomations = {
 // Internal time based automations
 type TimeAutomation = {
   name: string;
+  triggerIndex?: number;
   execute_once?: ExecuteOnceType;
   trigger: ConfigTimeTrigger;
   condition: ConfigCondition[];
@@ -406,6 +459,10 @@ type AutomationSummary = {
   kind: AutomationKind;
   entities: string[];
   next_fire?: string;
+  // Set only on the day the clock skips the written time: the written time, the time it fires and the zone both are in.
+  next_fire_shift?: { written: string; resolved: string; zone: string };
+  // Set when an execute_once automation has run every trigger it has and will not run again.
+  spent_at?: string;
   pending_for?: { started: string; fires_at: string };
   last_run?: { at: string; outcome: string };
   last_error?: { at: string; message: string };
@@ -501,6 +558,8 @@ class AutomationsExtension {
   // without losing the entries it does not touch.
   private definitions: ConfigAutomations = {};
   private readonly failedRegistrations = new Set<string>();
+  // execute_once automations that already ran, as the file ONCE_FILE holds them.
+  private spentOnce: Record<string, SpentOnce> = {};
   private readonly runtime = new Map<string, AutomationRuntime>();
   private readonly pendingFor = new Map<EventAutomation, { started: string; fires_at: string }>();
   private readonly history: AutomationEventRecord[] = [];
@@ -647,6 +706,7 @@ class AutomationsExtension {
    */
   private installAutomations(configAutomations: ConfigAutomations): void {
     this.definitions = configAutomations;
+    this.loadSpentOnce();
     Object.entries(configAutomations).forEach(([key, configAutomation]) => {
       try {
         this.registerAutomation(key, configAutomation);
@@ -729,7 +789,12 @@ class AutomationsExtension {
     const conditions = configAutomation.condition ? toArray(configAutomation.condition) : [];
     const triggers = toArray(configAutomation.trigger);
 
-    for (const trigger of triggers) {
+    const spentTriggers = configAutomation.execute_once === true ? this.spentTriggersOf(key, configAutomation) : [];
+    for (const [triggerIndex, trigger] of triggers.entries()) {
+      if (spentTriggers.includes(triggerIndex)) {
+        this.logger.info(`[z2auto] [${key}] trigger ${triggerIndex + 1} already ran and the automation is execute_once, so it is not armed (see ${ONCE_FILE})`);
+        continue;
+      }
       if (trigger.time !== undefined) {
         const timeTrigger = trigger as ConfigTimeTrigger;
         this.logger.info(`[z2auto] Registering time automation [${key}] trigger: ${timeTrigger.time}`);
@@ -739,6 +804,7 @@ class AutomationsExtension {
           this.log.debug(`[z2auto] Registering time automation [${key}] trigger: ${time}`);
           this.addTimeAutomation(time, {
             name: key,
+            triggerIndex,
             execute_once: configAutomation.execute_once,
             trigger: timeTrigger,
             action: actions,
@@ -747,6 +813,7 @@ class AutomationsExtension {
         } else if (this.matchTimeString(timeTrigger.time)) {
           this.addTimeAutomation(timeTrigger.time, {
             name: key,
+            triggerIndex,
             execute_once: configAutomation.execute_once,
             trigger: timeTrigger,
             action: actions,
@@ -776,6 +843,7 @@ class AutomationsExtension {
           }
           this.eventAutomations[entityKey].push({
             name: key,
+            triggerIndex,
             execute_once: configAutomation.execute_once,
             trigger: eventTrigger,
             action: actions,
@@ -832,6 +900,30 @@ class AutomationsExtension {
       return NO_SUN_TODAY;
     }
     return at.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  /**
+   * Whether a sun event happens on at least one day of the year at a place. This is the whole save
+   * rule: an event that is missing today (no night in a Berlin June, no sunrise in a Tromsø
+   * December) comes back within the year and is accepted, and the engine leaves it unarmed until
+   * then. Only an event that no day of the year has, such as a sunrise at the pole, is refused.
+   *
+   * The answer comes from the same SunCalc the engine arms with, so the check cannot disagree with
+   * what would fire. Every day of the year is tried because an event can be missing for months.
+   *
+   * @param trigger the sun trigger, with numeric latitude and longitude
+   * @returns {boolean} true when some day has the event
+   */
+  private sunEventOccursSometime(trigger: ConfigTimeTrigger): boolean {
+    const sunCalc = new SunCalc();
+    const elevation = trigger.elevation ? trigger.elevation : 0;
+    const year = new Date().getFullYear();
+    for (let day = 1; day <= 366; day += 1) {
+      const times = sunCalc.getTimes(new Date(year, 0, day, 12), trigger.latitude, trigger.longitude, elevation) as object;
+      const at = times[String(trigger.time)] as Date | undefined;
+      if (at !== undefined && !Number.isNaN(at.getTime())) return true;
+    }
+    return false;
   }
 
   /**
@@ -921,6 +1013,13 @@ class AutomationsExtension {
           // real coordinates (FIX-20).
           if (typeof timeTrigger.latitude !== 'number' || typeof timeTrigger.longitude !== 'number') {
             push(path, `latitude and longitude are mandatory for ${trigger.time}`);
+          } else if (!legacySpans && !this.sunEventOccursSometime(timeTrigger)) {
+            // Saving is strict, loading is lenient: a definition that loaded before this check keeps
+            // loading, it just never fires, as it never did.
+            push(
+              path,
+              `The sun event ${trigger.time} never occurs at latitude ${timeTrigger.latitude}, longitude ${timeTrigger.longitude} at any time of the year, so this trigger could never fire; check the coordinates`,
+            );
           }
         } else if (!this.matchTimeString(String(timeTrigger.time))) {
           push(path, `time syntax error for ${trigger.time}`);
@@ -1226,27 +1325,32 @@ class AutomationsExtension {
 
   /**
    * The next time this automation's clock will fire, as an ISO timestamp, or undefined when it has
-   * no time trigger. A time already passed today fires tomorrow.
+   * no time trigger. A time already passed today fires tomorrow. When the clock skips the written
+   * time that day, the instant is the moment the clock jumps over it and `shift` names both times.
    *
    * @param name automation name
+   * @returns {{ iso: string; shift?: { written: string; resolved: string } } | undefined} the next fire
    */
-  private nextFireFor(name: string): string | undefined {
-    let best: number | undefined;
+  private nextFireDetail(name: string): { iso: string; shift?: { written: string; resolved: string; zone: string } } | undefined {
+    let best: { at: number; written: string; skipped: boolean } | undefined;
     for (const [key, list] of Object.entries(this.timeAutomations)) {
       for (const automation of list) {
         if (automation.name !== name) continue;
         const seconds = parseClockSeconds(key);
         if (seconds === undefined) continue;
         const now = new Date();
-        const at = (dayOffset: number): number =>
-          new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60).getTime();
         // Tomorrow is built from the calendar date, not from today's instant plus 24 h: a day with a
         // clock change is 23 or 25 hours long.
-        const millis = at(0) > now.getTime() ? at(0) : at(1);
-        if (best === undefined || millis < best) best = millis;
+        const today = clockInstant(now.getFullYear(), now.getMonth(), now.getDate(), seconds);
+        const next = today.at.getTime() > now.getTime() ? today : clockInstant(now.getFullYear(), now.getMonth(), now.getDate() + 1, seconds);
+        if (best === undefined || next.at.getTime() < best.at) best = { at: next.at.getTime(), written: key, skipped: next.skipped };
       }
     }
-    return best === undefined ? undefined : new Date(best).toISOString();
+    if (best === undefined) return undefined;
+    const detail: { iso: string; shift?: { written: string; resolved: string; zone: string } } = { iso: new Date(best.at).toISOString() };
+    if (best.skipped)
+      detail.shift = { written: best.written, resolved: formatClockSeconds(localClockSeconds(new Date(best.at))), zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return detail;
   }
 
   private pendingForOf(name: string): { started: string; fires_at: string } | undefined {
@@ -1266,8 +1370,13 @@ class AutomationsExtension {
     const runtime = this.runtime.get(name);
     if (runtime?.last_run) summary.last_run = runtime.last_run;
     if (runtime?.last_error) summary.last_error = runtime.last_error;
-    const nextFire = this.nextFireFor(name);
-    if (nextFire) summary.next_fire = nextFire;
+    const nextFire = this.nextFireDetail(name);
+    if (nextFire) {
+      summary.next_fire = nextFire.iso;
+      if (nextFire.shift) summary.next_fire_shift = nextFire.shift;
+    }
+    const spentAt = this.spentAtOf(name);
+    if (spentAt) summary.spent_at = spentAt;
     const pending = this.pendingForOf(name);
     if (pending) summary.pending_for = pending;
     return summary;
@@ -1423,6 +1532,8 @@ class AutomationsExtension {
     this.writeAutomationsFile(next);
     this.unregisterByName(name);
     this.definitions = next;
+    // Saving is the owner's word that the one-shot may run again, even with the same text.
+    this.clearSpent(name);
     this.registerAutomation(name, definition);
     this.publishState();
     return { hash: this.hashOf(definition) };
@@ -1440,6 +1551,7 @@ class AutomationsExtension {
     this.writeAutomationsFile(next);
     this.unregisterByName(name);
     this.definitions = next;
+    this.clearSpent(name);
     this.runtime.delete(name);
     this.publishState();
     return {};
@@ -1651,12 +1763,13 @@ class AutomationsExtension {
     if (timeTrigger.time !== undefined) {
       const time = String(timeTrigger.time);
       const isSuncalc = (Object.values(ConfigSunCalc) as string[]).includes(time);
-      const nextFire = this.nextFireFor(name);
+      const nextFire = this.nextFireDetail(name);
+      const shifted = nextFire?.shift ? `; the clock skips ${nextFire.shift.written} that day, so it fires at ${nextFire.shift.resolved}` : '';
       return {
         index,
         kind: isSuncalc ? 'suncalc' : 'time',
         match: nextFire !== undefined,
-        detail: `${isSuncalc ? 'suncalc' : 'daily'} trigger ${time}; next fire ${nextFire ?? 'not scheduled'}`,
+        detail: `${isSuncalc ? 'suncalc' : 'daily'} trigger ${time}; next fire ${nextFire?.iso ?? 'not scheduled'}${shifted}`,
       };
     }
     const eventTrigger = trigger as ConfigEventTrigger;
@@ -1786,11 +1899,20 @@ class AutomationsExtension {
    * @param timeString
    */
   private matchTimeString(timeString: TimeStringType): Date | undefined {
+    return this.clockToday(timeString)?.at;
+  }
+
+  /**
+   * A clock time on today's local calendar day, resolved across a clock change (see clockInstant).
+   *
+   * @param timeString `hh:mm:ss`
+   * @returns {{ at: Date; skipped: boolean } | undefined} the instant, or undefined when it is not a clock time
+   */
+  private clockToday(timeString: TimeStringType): { at: Date; skipped: boolean } | undefined {
     const seconds = parseClockSeconds(timeString);
     if (seconds === undefined) return undefined;
-    const time = new Date();
-    time.setHours(Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60);
-    return time;
+    const now = new Date();
+    return clockInstant(now.getFullYear(), now.getMonth(), now.getDate(), seconds);
   }
 
   /**
@@ -2028,7 +2150,7 @@ class AutomationsExtension {
       this.logger.debug(`[z2auto] [${automation.name}] has no sun time today, nothing armed`);
       return;
     }
-    const timeEvent = this.matchTimeString(key);
+    const timeEvent = this.clockToday(key)?.at;
     if (timeEvent !== undefined) {
       const delta = timeEvent.getTime() - now.getTime();
       // The nightly reload runs just after 00:00:01, so the two earliest times of the day are
@@ -2269,12 +2391,96 @@ class AutomationsExtension {
     } // End for (const action of actions)
     if (automation.execute_once === true) {
       this.removeAutomation(automation);
+      this.recordSpent(automation);
     }
     if (automation.name) {
       this.recordRun(automation.name, executed.length > 0 ? 'ran' : 'nothing_to_do');
       this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'ran', actions: executed });
     }
     return executed;
+  }
+
+  /**
+   * Read the file of one-shots that already ran. A file that cannot be read keeps what is in memory:
+   * dropping it would arm every spent one-shot again.
+   */
+  private loadSpentOnce(): void {
+    try {
+      const stored = readIfExists(joinPath(ONCE_FILE)) as Record<string, SpentOnce> | null;
+      this.spentOnce = stored && typeof stored === 'object' ? stored : {};
+    } catch (_error) {
+      this.logger.error(`[z2auto] Error loading file ${ONCE_FILE}: see stderr for explanation`);
+    }
+  }
+
+  private writeSpentOnce(): void {
+    // A name that is no longer defined, or whose definition changed, holds nothing worth keeping.
+    for (const [name, entry] of Object.entries(this.spentOnce)) {
+      const definition = this.definitions[name];
+      if (!definition || entry.hash !== this.hashOf(definition)) delete this.spentOnce[name];
+    }
+    writeIfChanged(joinPath(ONCE_FILE), this.spentOnce);
+  }
+
+  /**
+   * @param name automation name
+   * @param definition the definition about to be registered
+   * @returns {number[]} the positions of the triggers that already ran, empty when the definition changed since
+   */
+  private spentTriggersOf(name: string, definition: ConfigAutomations[string]): number[] {
+    const entry = this.spentOnce[name];
+    return entry && entry.hash === this.hashOf(definition) && Array.isArray(entry.triggers) ? entry.triggers : [];
+  }
+
+  /**
+   * Remember that one trigger of an execute_once automation ran, so a restart does not run it again.
+   * A failed write is reported, never thrown: the actions already ran and the one-shot is spent for
+   * this process either way.
+   *
+   * @param automation the instance that just ran
+   */
+  private recordSpent(automation: EventAutomation): void {
+    const definition = this.definitions[automation.name];
+    if (!definition || automation.triggerIndex === undefined) return;
+    const hash = this.hashOf(definition);
+    const previous = this.spentOnce[automation.name];
+    const triggers = previous && previous.hash === hash ? previous.triggers : [];
+    if (!triggers.includes(automation.triggerIndex)) triggers.push(automation.triggerIndex);
+    this.spentOnce[automation.name] = { hash, triggers, ran_at: new Date().toISOString() };
+    try {
+      this.writeSpentOnce();
+    } catch (error) {
+      const message = `could not write ${ONCE_FILE}: ${error instanceof Error ? error.message : String(error)}; this one-shot may run again after a restart`;
+      this.logger.error(`[z2auto] [${automation.name}] ${message}`);
+      this.recordError(automation.name, message);
+    }
+  }
+
+  /**
+   * Forget that an automation ran, so saving or removing it starts it fresh.
+   *
+   * @param name automation name
+   */
+  private clearSpent(name: string): void {
+    if (!(name in this.spentOnce)) return;
+    delete this.spentOnce[name];
+    try {
+      this.writeSpentOnce();
+    } catch (error) {
+      this.logger.error(`[z2auto] could not write ${ONCE_FILE}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * @param name automation name
+   * @returns {string | undefined} when the automation ran, when every trigger it has has run and it is execute_once
+   */
+  private spentAtOf(name: string): string | undefined {
+    const definition = this.definitions[name];
+    if (!definition || definition.execute_once !== true) return undefined;
+    const spent = this.spentTriggersOf(name, definition);
+    const count = toArray(definition.trigger ?? []).length;
+    return count > 0 && spent.length >= count ? this.spentOnce[name].ran_at : undefined;
   }
 
   // Remove the automation entry that has execute_once: true. Identity, not name: the caller

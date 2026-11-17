@@ -374,15 +374,15 @@ describe('weekday with a span that crosses midnight applies to the clock time as
       const windows = [];
       for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
         for (let minute = 0; minute < 1440; minute += 1) {
-          const expected = DAY_NAMES[dayIndex] === 'mon' && (minute <= 6 * 60 || minute >= 20 * 60);
+          const expected = DAY_NAMES[dayIndex] === 'mon' && (minute < 6 * 60 || minute >= 20 * 60);
           const actual = at(fixture, localIso(dayIndex, minute), NIGHT);
           if (actual) trueMinutes += 1;
           if (actual !== expected) windows.push(`${DAY_NAMES[dayIndex]} ${localIso(dayIndex, minute).slice(11, 16)} expected ${expected} got ${actual}`);
         }
       }
       assert.deepEqual(windows.slice(0, 5), [], `${windows.length} minutes differ from the pre-167e3c3 meaning`);
-      // Monday 00:00-06:00 inclusive is 361 minutes, Monday 20:00-23:59 is 240.
-      assert.equal(trueMinutes, 361 + 240, 'Monday only: 00:00-06:00 and 20:00-24:00');
+      // The end is exclusive: Monday 00:00-05:59 is 360 minutes, Monday 20:00-23:59 is 240.
+      assert.equal(trueMinutes, 360 + 240, 'Monday only: 00:00-06:00 and 20:00-24:00');
     } finally {
       teardown(fixture);
     }

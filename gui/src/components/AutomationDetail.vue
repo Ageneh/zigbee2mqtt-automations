@@ -71,7 +71,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, zoneLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -180,6 +180,9 @@ let clockTimer;
  *
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
+// What the engine says about a time the clock skips that day; shown instead of the written time.
+const shift = computed(() => shiftNote(props.summary, props.engineZone));
+
 const nextFire = computed(() =>
   nextFireView(props.summary ?? { active: active.value }, now.value, {
     definitionActive: definitionActive.value,
@@ -607,6 +610,7 @@ onMounted(load);
         <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
         <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
+        <span v-if="shift" class="fd-muted" data-testid="shift-note">· {{ shift.sentence }}</span>
         <span v-if="nextFire.stale" class="fd-muted">· the console has not heard from the extension since the connection dropped</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>

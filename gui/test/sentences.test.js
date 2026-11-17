@@ -66,7 +66,7 @@ describe('execute_once says what the engine keeps (objection 4)', () => {
     });
     assert.match(
       text(html),
-      /next fire Last ran at 7:00:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed\. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again\./,
+      /next fire Last ran at 7:00:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed\. Saving it, or changing its definition, arms it again\./,
     );
     assert.doesNotMatch(html, /will not fire again/);
   });
@@ -75,7 +75,7 @@ describe('execute_once says what the engine keeps (objection 4)', () => {
     const view = nextFireView(SPENT, NOW, { executeOnce: true });
     assert.equal(
       view.reason,
-      'Last ran at 7:00:00 AM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again.',
+      'Last ran at 7:00:00 AM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.',
     );
     assert.equal(view.short, 'may be spent');
   });

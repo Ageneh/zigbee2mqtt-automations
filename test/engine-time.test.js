@@ -89,14 +89,14 @@ describe('between compares clock times, not Dates built on a day that may lack t
   const SPAN = '02:00:00-03:00:00';
   const NIGHT_SPAN = '22:00:00-02:00:00';
 
-  it('on the spring-forward day the span validates and means 02:00-03:00 on the clock', async () => {
+  it('on the spring-forward day the span validates and holds no moment, its end being exclusive', async () => {
     const fixture = setup({ zone: 'Europe/Berlin', start: '2026-03-29T12:00:00' });
     try {
       await fixture.extension.start();
       assert.equal(validates(fixture, SPAN), true, 'a span that validates on an ordinary day validates today too');
-      // 02:xx does not exist today; 03:00:00 is the first and only wall-clock moment inside the span.
+      // 02:xx does not exist today and the end 03:00:00 is exclusive, so no moment of today is inside.
       assert.equal(evaluateAt(fixture, '2026-03-29T01:00:00', { between: SPAN }), false, '01:00 is before the span');
-      assert.equal(evaluateAt(fixture, '2026-03-29T03:00:00', { between: SPAN }), true, '03:00:00 is the span end, inclusive');
+      assert.equal(evaluateAt(fixture, '2026-03-29T03:00:00', { between: SPAN }), false, '03:00:00 is the span end, exclusive');
       assert.equal(evaluateAt(fixture, '2026-03-29T03:30:00', { between: SPAN }), false, '03:30 is after the span');
       assert.equal(evaluateAt(fixture, '2026-03-29T12:00:00', { between: SPAN }), false, 'noon is outside the span');
     } finally {
@@ -130,7 +130,8 @@ describe('between compares clock times, not Dates built on a day that may lack t
       assert.equal(evaluateAt(fixture, '2026-06-15T01:59:59', { between: SPAN }), false);
       assert.equal(evaluateAt(fixture, '2026-06-15T02:00:00', { between: SPAN }), true);
       assert.equal(evaluateAt(fixture, '2026-06-15T02:30:00', { between: SPAN }), true);
-      assert.equal(evaluateAt(fixture, '2026-06-15T03:00:00', { between: SPAN }), true);
+      assert.equal(evaluateAt(fixture, '2026-06-15T02:59:59', { between: SPAN }), true);
+      assert.equal(evaluateAt(fixture, '2026-06-15T03:00:00', { between: SPAN }), false, 'the end second is outside');
       assert.equal(evaluateAt(fixture, '2026-06-15T03:00:01', { between: SPAN }), false);
     } finally {
       teardown(fixture);

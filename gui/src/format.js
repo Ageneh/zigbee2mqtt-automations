@@ -235,13 +235,21 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
       return { at: stamp, past: false };
     }
   }
+  if (typeof summary.spent_at === 'string' && !Number.isNaN(Date.parse(summary.spent_at))) {
+    // The engine says so itself: an execute_once automation that ran every trigger it has, remembered
+    // in the data directory, so a restart or a reload does not run it again.
+    return {
+      reason: `Already ran at ${formatTime(summary.spent_at, now)} and will not run again: it is execute_once, and the extension remembers that across a restart and a Reload. Saving it, or changing its definition, arms it again.`,
+      short: 'ran once, spent',
+    };
+  }
   if (context.executeOnce === true && summary.last_run?.at) {
     // The engine publishes `active: true` for a spent one-shot and nothing about which trigger
     // instances are still registered, so the console knows only its page's copy of the definition
     // and the last run. A restart, a reload, disabling and enabling, and a save each register the
     // trigger again; a second entity in the trigger may still be armed. It claims neither.
     return {
-      reason: `Last ran at ${formatTime(summary.last_run.at, now)}. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again.`,
+      reason: `Last ran at ${formatTime(summary.last_run.at, now)}. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.`,
       short: 'may be spent',
     };
   }
@@ -258,6 +266,28 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'when triggered' };
   }
   return { reason: 'The extension has not published a next fire for it.', short: 'not published', unexplained: true };
+}
+
+/**
+ * What the extension says about a clock time its host zone skips that day. A trigger written
+ * `02:30:00` does not exist on the day the clock jumps from 02:00 to 03:00; the engine fires it once,
+ * when the skipped hour ends, and publishes both times. The console states the time it fires, not
+ * the one that was written, and says why. The times are on the engine's clock, which is not
+ * necessarily the one the console renders in.
+ *
+ * @param {Record<string, any>|undefined} summary one automation summary as the extension publishes it
+ * @param {string} [zone] the IANA zone the engine's clock times are in, used when the summary names none
+ * @returns {{short: string, sentence: string}|undefined} the cell's text and the full sentence, or undefined when nothing was shifted
+ */
+export function shiftNote(summary, zone = '') {
+  const shift = summary?.next_fire_shift;
+  if (!shift || typeof shift.written !== 'string' || typeof shift.resolved !== 'string') return undefined;
+  const named = typeof shift.zone === 'string' && shift.zone ? shift.zone : zone;
+  const where = named ? ` in ${named}` : '';
+  return {
+    short: `${shift.resolved}, not ${shift.written}`,
+    sentence: `The clock${where} skips ${shift.written} that day. The trigger fires once, at ${shift.resolved}, when the skipped hour ends, and not at the time it was written with.`,
+  };
 }
 
 /**

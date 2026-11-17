@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -88,7 +88,8 @@ function nextFireIsCurrent(automation) {
 /**
  * What the next-fire cell says: the published instant when it is ahead, `was 07:30` when it has
  * passed, `last known: in 47 min` when the state has stopped being republished, otherwise the short
- * reason a row can carry in a table cell — `disabled`, `when triggered`, `not published`.
+ * reason a row can carry in a table cell — `disabled`, `when triggered`, `not published`. On the day the
+ * clock skips the written time it adds the time it fires: `in 50 min · 03:00:00, not 02:30:00`.
  *
  * @param {Record<string, any>} automation one automation summary
  * @returns {string} the cell's text
@@ -98,7 +99,10 @@ function nextFireText(automation) {
   if (view.past) return view.short;
   if (!view.at) return view.short;
   const countdown = relative(view.at, props.now);
-  return view.stale ? `last known: ${countdown}` : countdown;
+  if (view.stale) return `last known: ${countdown}`;
+  // On the one day a year the clock skips the written time, the cell says the time it fires.
+  const shift = shiftNote(automation);
+  return shift ? `${countdown} · ${shift.short}` : countdown;
 }
 
 /**
@@ -118,7 +122,8 @@ function nextFireTitle(automation) {
   if (view.past && view.stale) return `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`;
   if (view.past) return passedNextFireSentence(shown);
   if (view.stale) return `Last known next fire: ${shown}; the console has not heard from the extension since the connection dropped.`;
-  return shown;
+  const shift = shiftNote(automation);
+  return shift ? `${shown}. ${shift.sentence}` : shown;
 }
 </script>
 
