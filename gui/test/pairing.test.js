@@ -46,6 +46,9 @@ async function startBroker() {
 async function startZ2mStub(url) {
   const client = mqtt.connect(url, { reconnectPeriod: 0 });
   const requests = [];
+  // When true the stub records a pairing request but leaves it unanswered, so a test can answer it
+  // itself — as a broker peer with publish rights would.
+  const hold = { permit: false };
   await new Promise((resolve, reject) => {
     client.once('connect', resolve);
     client.once('error', reject);
@@ -58,6 +61,7 @@ async function startZ2mStub(url) {
     if (topic !== `${BASE_TOPIC}/bridge/request/permit_join`) return;
     const body = JSON.parse(payload.toString('utf8'));
     requests.push({ time: body.time, transaction: body.transaction });
+    if (hold.permit) return;
     const time = Number(body.time);
     // The answer, then the same `bridge/info` republish z2m performs on every permit-join change.
     client.publish(`${BASE_TOPIC}/bridge/response/permit_join`, JSON.stringify({ status: 'ok', data: { time }, transaction: body.transaction }));
@@ -79,6 +83,7 @@ async function startZ2mStub(url) {
 
   return {
     requests,
+    hold,
     publish: (topic, body) => publish(topic, body),
     stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
   };
@@ -261,6 +266,87 @@ describe('discovery and pairing', () => {
       const model = await discovery();
       return model.permit_join.active === false ? model : undefined;
     }, 'permit join to close again');
+  });
+
+  // The pairing write is bound to its own operation. A reply published on another bridge response
+  // topic is not z2m's answer, so the request stays pending for the real one.
+  it('binds a permit-join reply to its own bridge response topic', async () => {
+    stub.hold.permit = true;
+    try {
+      const before = stub.requests.length;
+      const pending = fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 120 }),
+      });
+      const request = await waitFor(() => stub.requests.slice(before).find((entry) => entry.time === 120), 'the permit-join request');
+      // A peer answers on a topic that has nothing to do with pairing.
+      stub.publish('bridge/response/devices', { status: 'ok', data: { forged: true }, transaction: request.transaction });
+      // z2m's own answer on the right topic still settles it.
+      stub.publish('bridge/response/permit_join', { status: 'ok', data: { time: 120 }, transaction: request.transaction });
+      stub.publish('bridge/info', { permit_join: true, permit_join_end: Date.now() + 120_000 });
+      const response = await pending;
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { time: 120 });
+      // Close the window again so the next test starts from a known state.
+      stub.publish('bridge/info', { permit_join: false });
+      await waitFor(async () => ((await discovery()).permit_join.active === false ? true : undefined), 'permit join to close');
+    } finally {
+      stub.hold.permit = false;
+    }
+  });
+
+  // A forged success on the right topic cannot be told apart from z2m's reply, so the console must
+  // not let it suppress the next real request. Only z2m's own retained info can do that.
+  it('does not let a forged permit-join success suppress the next real request', async () => {
+    stub.hold.permit = true;
+    try {
+      const before = stub.requests.length;
+      const first = fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 200 }),
+      });
+      const request = await waitFor(() => stub.requests.slice(before).find((entry) => entry.time === 200), 'the first permit-join request');
+      stub.publish('bridge/response/permit_join', { status: 'ok', data: { time: 200 }, transaction: request.transaction });
+      assert.equal((await first).status, 200);
+      // The panel must not show the forged window as open: only z2m's own retained state can.
+      assert.equal((await discovery()).permit_join.active, false, 'a forged reply is not shown as an open window');
+      // No bridge/info ever confirmed the window, so the same click must reach z2m again.
+      stub.hold.permit = false;
+      const second = await fetch(`${origin}/api/discovery/permit_join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ time: 200 }),
+      });
+      assert.equal(second.status, 200);
+      assert.deepEqual(stub.requests.slice(before).map((entry) => entry.time), [200, 200]);
+    } finally {
+      stub.hold.permit = false;
+    }
+  });
+
+  // The same window is a no-op once z2m's retained info says it is open.
+  it('treats the same window as already open when z2m confirms it', async () => {
+    const open = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 240 }),
+    });
+    assert.equal(open.status, 200);
+    await waitFor(async () => {
+      const model = await discovery();
+      return model.permit_join.active ? model : undefined;
+    }, 'permit join to open');
+    const before = stub.requests.length;
+    const again = await fetch(`${origin}/api/discovery/permit_join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ time: 240 }),
+    });
+    assert.equal(again.status, 200);
+    assert.equal((await again.json()).noop, true);
+    assert.equal(stub.requests.length, before, 'nothing new was sent to z2m');
   });
 
   it('disables the control and says why when the broker is not connected', async () => {

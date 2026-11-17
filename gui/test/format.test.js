@@ -152,9 +152,31 @@ describe('displayText', () => {
     assert.equal(displayText('a\u009fb'), `a${DISPLAY_PLACEHOLDER}b`);
   });
 
-  it('replaces the invisible format characters', () => {
-    assert.equal(displayText('a\u200bb'), `a${DISPLAY_PLACEHOLDER}b`);
-    assert.equal(displayText('a\ufeffb'), `a${DISPLAY_PLACEHOLDER}b`);
+  it('replaces the bidi embeddings and isolates', () => {
+    // U+2067 opens a right-to-left isolate; U+202D is a left-to-right override.
+    assert.equal(displayText('a\u2067b'), `a${DISPLAY_PLACEHOLDER}b`);
+    assert.equal(displayText('a\u202db'), `a${DISPLAY_PLACEHOLDER}b`);
+  });
+
+  it('keeps an Arabic name, including its letter mark', () => {
+    // U+061C is the Arabic letter mark: part of the name, not an attack.
+    assert.equal(displayText('\u061c\u0627\u0644\u0636\u0648\u0621'), '\u061c\u0627\u0644\u0636\u0648\u0621');
+  });
+
+  it('keeps a Hebrew name, including the left-to-right mark', () => {
+    // U+200E keeps a number reading in the right order inside the Hebrew text.
+    assert.equal(displayText('\u05d0\u05d5\u05e8 \u200e12'), '\u05d0\u05d5\u05e8 \u200e12');
+  });
+
+  it('keeps an emoji sequence joined by a zero-width joiner', () => {
+    // U+200D joins the woman and the laptop into one glyph; U+FE0F selects the emoji form.
+    assert.equal(displayText('\u{1f469}\u200d\u{1f4bb}'), '\u{1f469}\u200d\u{1f4bb}');
+    assert.equal(displayText('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}'), '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}');
+  });
+
+  it('keeps a zero-width non-joiner and a soft hyphen', () => {
+    assert.equal(displayText('\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'), '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645');
+    assert.equal(displayText('Wohnzimmer\u00adlampe'), 'Wohnzimmer\u00adlampe');
   });
 
   it('leaves ordinary text alone', () => {

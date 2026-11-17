@@ -8,17 +8,21 @@
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-// A name or a log line comes from the engine, so it can carry anything. C0/C1 controls and the
-// Unicode format characters — soft hyphen, zero-width spaces, the bidi overrides and isolates — are
-// invisible or reorder what follows them, so a name could render as a different name. They are
-// replaced with a visible placeholder; the raw value stays the one every request carries.
-const UNSAFE_DISPLAY = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// A name or a log line comes from the engine, so it can carry anything. Only two kinds of character
+// are dangerous to render: the C0/C1 controls (NUL and DEL included), which are invisible and can
+// hide the rest of a name, and the bidi embeddings, overrides and isolates, which reorder what
+// follows them so a name reads as a different one. Everything a person may legitimately type stays:
+// the zero-width joiner and non-joiner, the left-to-right, right-to-left and Arabic letter marks,
+// and the soft hyphen. Replacing those would rewrite an Arabic, Hebrew or emoji name instead of
+// making it safe. What is replaced gets a visible placeholder; the raw value stays the one every
+// request carries.
+const UNSAFE_DISPLAY = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 export const DISPLAY_PLACEHOLDER = '\ufffd';
 
 /**
- * Text as a person should see it: engine-supplied strings with their control and format characters
- * replaced by a visible placeholder.
+ * Text as a person should see it: engine-supplied strings with the control and bidi characters that
+ * could hide or reorder it replaced by a visible placeholder.
  *
  * @param {unknown} text text as the engine wrote it
  * @returns {string} the same text, safe to render

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createServer as createNetServer } from 'node:net';
+import net, { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +102,9 @@ async function waitFor(probe, what) {
   while (Date.now() < deadline) {
     const value = await probe();
     if (value) return value;
+    // Yield to the event loop, not just the microtask queue: the message a probe waits for arrives
+    // on a socket, and a bare `await` would spin here until the deadline.
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`timed out waiting for ${what}`);
 }
@@ -122,6 +125,31 @@ function rawGet(origin, pathname) {
       response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
     });
     request.on('error', reject);
+  });
+}
+
+/**
+ * Send one request line exactly as written, for targets the HTTP client refuses to build.
+ *
+ * @param {string} origin server origin
+ * @param {string} target request target, sent verbatim after `GET `
+ * @returns {Promise<{status: number, body: string}>} the response
+ */
+function rawRequestLine(origin, target) {
+  return new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(origin);
+    const socket = net.connect({ hostname, port }, () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: ${hostname}\r\nConnection: close\r\n\r\n`);
+    });
+    const chunks = [];
+    socket.on('data', (chunk) => chunks.push(chunk));
+    socket.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const [head, ...rest] = text.split('\r\n\r\n');
+      const status = Number(head.split(' ')[1]);
+      resolve({ status, body: rest.join('\r\n\r\n') });
+    });
+    socket.on('error', reject);
   });
 }
 
@@ -182,8 +210,9 @@ describe('service', () => {
   it('ignores a reply published on another operation’s response topic (F3)', async () => {
     stub.hold.add('read');
     try {
+      const before = stub.requests.length;
       const pending = fetch(`${origin}/api/automations/Motion%20on`);
-      const request = await waitFor(() => stub.requests.find((entry) => entry.op === 'read'), 'the read request');
+      const request = await waitFor(() => stub.requests.slice(before).find((entry) => entry.op === 'read'), 'the read request');
       // A third party answers the read on the validate topic, carrying the read's own transaction.
       stub.publish('response/validate', { status: 'ok', data: { forged: true }, transaction: request.payload.transaction });
       const response = await pending;
@@ -399,17 +428,34 @@ describe('service', () => {
     }
   });
 
-  // F5: a bare X-Forwarded-Prefix is not evidence that a proxy forwarded the request, so it cannot
-  // skip the base-path guard. A request carrying a proxy marker still gets the prefix honoured.
-  it('does not let a bare X-Forwarded-Prefix skip the base-path guard (F5)', async () => {
+  // F5: a bare X-Forwarded-Prefix that names a prefix the operator did not configure is not evidence
+  // that a proxy forwarded the request, so it cannot skip the base-path guard. The header is still
+  // honoured on its own when it names the configured base path, which is the proxy the README
+  // documents; and a request carrying a proxy marker gets it honoured whatever it names.
+  it('does not let a bare X-Forwarded-Prefix naming another prefix skip the base-path guard (F5)', async () => {
     const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
     await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${prefixed.address().port}`;
     try {
-      const bare = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/ui' } });
-      assert.equal(bare.status, 404);
+      const foreign = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/evil' } });
+      assert.equal(foreign.status, 404);
       const forwarded = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/ui', 'x-forwarded-proto': 'https' } });
       assert.equal(forwarded.status, 200);
+    } finally {
+      await new Promise((resolve) => prefixed.close(resolve));
+    }
+  });
+
+  // The documented proxy: it strips the path and sends only X-Forwarded-Prefix. Before this fix the
+  // marker requirement answered it 404 even though the header named the configured base path.
+  it('answers a proxy that sends only X-Forwarded-Prefix naming the configured base path', async () => {
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${prefixed.address().port}`;
+    try {
+      const response = await fetch(`${base}/api/health`, { headers: { 'x-forwarded-prefix': '/ui' } });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).ok, true);
     } finally {
       await new Promise((resolve) => prefixed.close(resolve));
     }
@@ -421,6 +467,56 @@ describe('service', () => {
     const response = await rawGet(origin, '/api/%');
     assert.equal(response.status, 400);
     assert.deepEqual(JSON.parse(response.body), { error: 'malformed path' });
+  });
+
+  // Every malformed segment answers the same 400 with the same sentence, not only the one class the
+  // first fix covered.
+  for (const [what, pathname] of [
+    ['a malformed percent-escape', '/api/%ZZ'],
+    ['a dot segment', '/api/%2e%2e'],
+    ['a null byte', '/api/automations/a%00b'],
+    ['an over-long segment', `/api/automations/${'a'.repeat(600)}`],
+  ]) {
+    it(`answers ${what} with 400 and the fixed sentence`, async () => {
+      const response = await rawGet(origin, pathname);
+      assert.equal(response.status, 400);
+      assert.deepEqual(JSON.parse(response.body), { error: 'malformed path' });
+    });
+  }
+
+  // A request target the client wrote wrongly is a client mistake too. The parse used to sit outside
+  // every try, so an unbalanced IPv6 literal was a 500 with a log line and no security headers.
+  for (const [what, target] of [
+    ['an unbalanced IPv6 literal', 'http://[::1/api/health'],
+    ['a bare percent', 'http://%/api/health'],
+  ]) {
+    it(`answers ${what} with 400 and the common headers`, async () => {
+      const response = await rawRequestLine(origin, target);
+      assert.equal(response.status, 400);
+      assert.equal(JSON.parse(response.body).error, 'malformed request target');
+    });
+  }
+
+  // The right-topic race: a peer that answers on the correct response topic is indistinguishable
+  // from the extension, so the console cannot refuse it — but a message that is not a reply at all
+  // must not consume the pending entry and stop the honest answer from arriving.
+  it('keeps waiting when the right topic carries something that is not a reply', async () => {
+    stub.hold.add('read');
+    try {
+      const before = stub.requests.length;
+      const pending = fetch(`${origin}/api/automations/Motion%20on`);
+      const request = await waitFor(() => stub.requests.slice(before).find((entry) => entry.op === 'read'), 'the read request');
+      // The transaction is public on the request topic, so a peer can answer on the right topic. A
+      // body with no status is not an answer, and the request stays pending.
+      stub.publish('response/read', { transaction: request.payload.transaction, forged: true });
+      // The honest reply still resolves it.
+      stub.publish('response/read', { status: 'ok', data: { op: 'read', honest: true }, transaction: request.payload.transaction });
+      const response = await pending;
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).honest, true);
+    } finally {
+      stub.hold.delete('read');
+    }
   });
 
   // FIX-40 regression: the README promises a prefix is tolerated "either the configured basePath,

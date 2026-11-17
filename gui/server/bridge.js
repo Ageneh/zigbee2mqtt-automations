@@ -22,6 +22,28 @@ function secondsOf(timeoutMs) {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
+/**
+ * Whether a message on a response topic is shaped like an answer at all.
+ *
+ * A request is settled only by a reply that says what happened: a known status, and for a success
+ * the data every operation returns. Anything else leaves the request pending, so a stray or
+ * half-formed message cannot consume the pending entry and stop the real answer from arriving.
+ *
+ * This is a shape check, not authentication. Nothing on the wire proves the sender is the
+ * extension: the transaction is published in the request, so a peer with publish access to the
+ * response topic can read it and answer first. That cannot be told apart from the extension's own
+ * reply, and the console does not claim otherwise — see `request()`.
+ *
+ * @param {unknown} body parsed reply body
+ * @returns {boolean} true when the body is a usable reply
+ */
+function isReply(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false;
+  if (body.status === 'error') return typeof body.error === 'string';
+  if (body.status === 'ok') return body.data !== undefined;
+  return false;
+}
+
 export class AutomationsBridge extends EventEmitter {
   /**
    * @param {{mqtt: {url: string, baseTopic: string, username?: string, password?: string}, requestTimeoutMs: number}} config service configuration
@@ -170,6 +192,10 @@ export class AutomationsBridge extends EventEmitter {
       // its own op, so a reply published on another operation's response topic is not this request's
       // answer: leave the request pending and let it time out rather than accept foreign data.
       if (waiting.op !== op) return;
+      // The entry is not consumed until the reply is one. A message that carries the transaction but
+      // is not a reply — no status, or a success with no data — leaves the request waiting for the
+      // answer that can still arrive.
+      if (!isReply(body)) return;
       this.pending.delete(transaction);
       clearTimeout(waiting.timer);
       if (body.status === 'error') {
@@ -256,6 +282,11 @@ export class AutomationsBridge extends EventEmitter {
     const transaction = body.transaction;
     const waiting = transaction === undefined ? undefined : this.permitPending.get(transaction);
     if (!waiting) return;
+    // The pairing write is bound to its own operation exactly as a console request is: z2m answers
+    // `permit_join` on `bridge/response/permit_join`, and a reply on any other bridge response topic
+    // is not this request's answer. Leave it pending rather than settle on a foreign topic.
+    if (waiting.op !== op) return;
+    if (!isReply(body)) return;
     this.permitPending.delete(transaction);
     clearTimeout(waiting.timer);
     if (body.status === 'error') {
@@ -318,6 +349,12 @@ export class AutomationsBridge extends EventEmitter {
   /**
    * Send one request to the extension and wait for its response.
    *
+   * What binds a reply to its request: the random transaction, the operation named in the response
+   * topic, and the reply's own shape. What does not: the transaction is published in the request so
+   * the extension can echo it, which means a broker peer that can publish on the response topic can
+   * read it and answer first. Such a reply is indistinguishable from the extension's own, and this
+   * class does not pretend otherwise — publish access to the broker is control of the console.
+   *
    * @param {string} op operation name, used as the topic segment
    * @param {Record<string, unknown>} payload request body
    * @param {number} [timeoutMs] how long to wait
@@ -367,12 +404,18 @@ export class AutomationsBridge extends EventEmitter {
       return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
     }
     // One request at a time: an open racing a close would otherwise leave whichever publish reached
-    // z2m last, which is not necessarily the one the person clicked last.
-    if (this.permitInFlight) {
-      return this.permitInFlight.catch(() => {}).then(() => this.permitJoin(time, timeoutMs));
+    // z2m last, which is not necessarily the one the person clicked last. Two clicks for the same
+    // window while the first is still in flight are one request, not two racing publishes.
+    const inFlight = this.permitInFlight;
+    if (inFlight) {
+      if (inFlight.time === time) return inFlight.promise;
+      return inFlight.promise.catch(() => {}).then(() => this.permitJoin(time, timeoutMs));
     }
-    const window = this.currentPermitWindow();
-    if (window !== null && window === time) {
+    // The same window is already open only when z2m's own retained state says so. A reply the
+    // console cannot authenticate must never suppress a real request: a forged success that set
+    // the local target would otherwise swallow the next click and send nothing to z2m.
+    const confirmed = this.confirmedPermitTarget();
+    if (confirmed !== null && confirmed === time) {
       return Promise.resolve({ time, noop: true });
     }
     const run = this.sendPermitJoin(time, timeoutMs);
@@ -382,26 +425,49 @@ export class AutomationsBridge extends EventEmitter {
       },
       () => {},
     );
-    this.permitInFlight = settled;
+    const entry = { time, promise: run, settled };
+    this.permitInFlight = entry;
     settled.finally(() => {
-      if (this.permitInFlight === settled) this.permitInFlight = undefined;
+      if (this.permitInFlight === entry) this.permitInFlight = undefined;
     });
     return run;
   }
 
   /**
+   * The window this service asked for, but only once z2m's own retained `bridge/info` corroborates
+   * it.
+   *
+   * `permitTarget` is set from a response, and a response is not authenticated. A peer that answers
+   * a pairing request first would otherwise make the console believe a window is open and skip the
+   * next real request. The retained info topic is z2m's own state, so it is the only thing allowed
+   * to suppress a request.
+   *
+   * @returns {number|null} the requested length in seconds, or null when z2m has not confirmed it
+   */
+  confirmedPermitTarget() {
+    const target = this.permitTarget;
+    if (!target) return null;
+    const info = this.bridge.info;
+    const infoRead = this.bridge.reads.info;
+    if (!info || info.permit_join !== true) return null;
+    if (!infoRead || Date.parse(infoRead) < target.at) return null;
+    return target.time;
+  }
+
+  /**
    * The window z2m is holding right now, in seconds, or 0 when none is open.
    *
-   * The local target wins over the retained `bridge/info` until that payload has been re-read, so a
-   * request that has just succeeded is not mistaken for a new one.
+   * Read from z2m's retained `bridge/info`, corroborated by the window this service asked for once
+   * that payload has been re-read. A request that has just succeeded shows as open only after z2m
+   * says so, which is the same rule the no-op check uses.
    *
    * @returns {number|null} seconds remaining, 0 for closed, null when the length is unknown
    */
   currentPermitWindow() {
-    const target = this.permitTarget;
-    const infoRead = this.bridge.reads.info;
-    const infoIsNewer = Boolean(infoRead) && Boolean(target) && Date.parse(infoRead) >= target.at;
-    if (target && !infoIsNewer) return target.time;
+    // The window this service asked for counts only once z2m's retained state confirms it, so a
+    // reply the console cannot authenticate never makes the panel say a window is open.
+    const confirmed = this.confirmedPermitTarget();
+    if (confirmed !== null) return confirmed;
     const info = this.bridge.info;
     if (info?.permit_join !== true) return 0;
     if (typeof info.permit_join_end !== 'number') return null;
@@ -426,7 +492,7 @@ export class AutomationsBridge extends EventEmitter {
         reject(error);
       }, timeoutMs);
       timer.unref?.();
-      this.permitPending.set(transaction, { resolve, reject, timer });
+      this.permitPending.set(transaction, { resolve, reject, timer, op: 'permit_join' });
       this.client.publish(`${this.baseTopic}/bridge/request/permit_join`, JSON.stringify({ time, transaction }), { qos: 1 }, (error) => {
         if (error) {
           clearTimeout(timer);

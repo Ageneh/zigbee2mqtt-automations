@@ -22,11 +22,12 @@ const CONTENT_SECURITY_POLICY =
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
-// Headers a reverse proxy adds to a request it forwards. `X-Forwarded-Prefix` is honoured only
-// alongside one of them: on its own it proves nothing about where the request came from, and a
-// browser cannot set it on a cross-origin request, so a bare copy of the header cannot skip the
-// base-path guard.
+// Headers a reverse proxy adds to a request it forwards.
 const PROXY_MARKERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded'];
+
+// The longest single path segment the console answers. A name it serves is a person's own, so the
+// limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
+const MAX_SEGMENT_LENGTH = 512;
 
 // How long a state or discovery body waits for a newer one before it is sent. The extension
 // republishes its whole state on every event, so at 50 events a second a browser used to receive 50
@@ -78,10 +79,26 @@ export function createApp({ config, bridge, distDir }) {
    * @param {http.ServerResponse} response outgoing response
    */
   async function handle(request, response) {
-    const url = new URL(request.url ?? '/', 'http://localhost');
-    const forwarded = trustedForwardedPrefix(request.headers);
-    const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, forwarded);
+    // The common headers go on before anything can throw, so even a refusal carries them.
     setCommonHeaders(response, request);
+    let url;
+    try {
+      url = new URL(request.url ?? '/', 'http://localhost');
+    } catch {
+      // A request target the client wrote wrongly — an unbalanced IPv6 literal, a bare `%` — is the
+      // client's mistake, not a service fault, and the answer says so without an internal message.
+      sendJson(response, 400, { error: 'malformed request target' });
+      return;
+    }
+    // The raw target is checked before the URL parser normalises it: a `%2e%2e` segment is a client
+    // mistake even though `new URL` would fold it away, and every malformed segment gets the same
+    // sentence rather than the shell.
+    if (malformedPath(request.url)) {
+      sendJson(response, 400, { error: 'malformed path' });
+      return;
+    }
+    const forwarded = trustedForwardedPrefix(request.headers, config.basePath);
+    const { path: pathname, prefix } = stripPrefix(url.pathname, config.basePath, forwarded);
 
     // With a prefix configured, the console answers only below it. Everything else is not ours —
     // unless a proxy already announced the prefix and stripped it from the path: then the path is
@@ -462,12 +479,44 @@ export function createApp({ config, bridge, distDir }) {
 }
 
 /**
+ * Whether a request target carries a segment the console cannot serve: a dot segment (also when it
+ * arrives percent-encoded, which `new URL` would fold away), a control character, an unparseable
+ * escape, or a run longer than any name.
+ *
+ * @param {string|undefined} target raw request target
+ * @returns {boolean} true when the target is malformed
+ */
+function malformedPath(target) {
+  const pathPart = String(target ?? '/').split('?')[0];
+  for (const raw of pathPart.split('/')) {
+    if (raw === '') continue;
+    let segment;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      return true;
+    }
+    if (segment === '.' || segment === '..') return true;
+    if (segment.length > MAX_SEGMENT_LENGTH) return true;
+    if (/[\u0000-\u001f\u007f]/.test(segment)) return true;
+  }
+  return false;
+}
+
+/**
  * The prefix a proxy announced, but only when the request looks like a proxy forwarded it.
  *
+ * The header is honoured on its own in the two cases the README documents: no base path is
+ * configured, so the header only affects routing; or the header names the base path the operator
+ * configured, so it is the operator's own value rather than one a caller chose. A bare header that
+ * names any other prefix is not evidence of anything and cannot skip the base-path guard — that
+ * marker is what keeps F5 closed while the documented proxy keeps working.
+ *
  * @param {http.IncomingHttpHeaders} headers request headers
+ * @param {string} [configuredBasePath] the operator's configured prefix
  * @returns {string|undefined} the announced prefix, or `undefined` when the header is not trusted
  */
-function trustedForwardedPrefix(headers) {
+function trustedForwardedPrefix(headers, configuredBasePath = '') {
   const announced = headers['x-forwarded-prefix'];
   if (typeof announced !== 'string' || announced.trim() === '') return undefined;
   const forwarded = PROXY_MARKERS.some((name) => {
@@ -475,7 +524,10 @@ function trustedForwardedPrefix(headers) {
     if (typeof value === 'string') return value.trim() !== '';
     return Array.isArray(value) && value.length > 0;
   });
-  return forwarded ? announced : undefined;
+  if (forwarded) return announced;
+  const configured = normalizeBasePath(configuredBasePath);
+  if (configured === '') return announced;
+  return normalizeBasePath(announced) === configured ? announced : undefined;
 }
 
 /**
