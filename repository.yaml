@@ -1,3 +1,7 @@
+# Private add-on repository, deliberately not a public install. The URL below is an SSH URL on the
+# owner's home network: the Supervisor can read it only with network reachability to that host and an
+# SSH key the host accepts. Do not replace it with a public host and do not publish this repository.
+# See ADDON.md.
 name: z2auto add-on repository
 url: ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git
 maintainer: Henock

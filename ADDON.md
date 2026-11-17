@@ -1,13 +1,25 @@
 # z2auto console as a Home Assistant add-on
 
+**This repository is private, and this install path is the owner's, not a public one.** Nothing here
+is published to a public URL, there is no public add-on store entry, and no one else can add this
+repository to their Home Assistant. The owner deploys the add-on by hand on their own Home Assistant.
+If you are not the owner, you cannot follow the steps below; to run the console yourself, use
+"Build and run without Home Assistant" further down, which needs only the console sources.
+
 This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
 `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console image with the
 repository root as its Docker context.
 
-## Install
+## Install (owner only)
+
+`repository.yaml` holds an SSH URL on the owner's home network
+(`ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git`). That is deliberate: the URL is not
+public and is not meant to be. For the Supervisor to read it, it needs two things: network
+reachability to that host, and an SSH key the host accepts. Without both, adding the repository
+fails.
 
 1. In Home Assistant, open **Settings → Add-ons → Add-on store**, open the three-dot menu, choose
-   **Repositories**, and add the URL of this repository.
+   **Repositories**, and add the repository URL from `repository.yaml`.
 2. Install **z2auto console** and open it from the sidebar.
 
 The add-on is ingress-only. It publishes no host port.

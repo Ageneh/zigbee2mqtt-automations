@@ -102,8 +102,9 @@ the token set in Z2M_GUI_TOKEN."
 ## Home Assistant add-on
 
 The add-on is packaged at the repository root (`config.yaml`, `repository.yaml`, `run.sh`,
-`Dockerfile`); `ADDON.md` covers installing it. The service was built so that packaging it needed no
-rewrite:
+`Dockerfile`). The add-on is private and installed by the owner only; it is not a public add-on.
+`ADDON.md` records how. The console itself, documented above, runs without it. The service was built so
+that packaging it needed no rewrite:
 
 - The port is configuration, default `8099`, never `80`.
 - Every asset reference is relative (`vite base: './'`), so the app can be mounted at any path.
