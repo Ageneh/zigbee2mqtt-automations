@@ -28,13 +28,13 @@ export function entityGroups(discovery) {
   const live = (discovery.devices ?? []).filter((device) => device.friendly_name);
   if (live.length > 0) {
     groups.push({
-      label: stale ? 'Devices (last known — stale)' : 'Devices',
+      label: stale ? 'Devices (last known, not current)' : 'Devices',
       items: live.map((device) => {
         seen.add(device.friendly_name);
         const model = device.model ? ` — ${device.model}` : '';
         let hint;
-        if (stale) hint = 'stale';
-        else if (device.supported === false) hint = 'unsupported';
+        if (stale) hint = 'not current';
+        else if (device.supported === false) hint = 'not supported by zigbee2mqtt';
         else if (device.disabled === true) hint = 'disabled';
         return {
           value: device.friendly_name,
@@ -49,10 +49,10 @@ export function entityGroups(discovery) {
   const groupList = (discovery.groups ?? []).filter((group) => group.friendly_name);
   if (groupList.length > 0) {
     groups.push({
-      label: stale ? 'Groups (last known — stale)' : 'Groups',
+      label: stale ? 'Groups (last known, not current)' : 'Groups',
       items: groupList.map((group) => {
         seen.add(group.friendly_name);
-        const hint = stale ? 'stale' : undefined;
+        const hint = stale ? 'not current' : undefined;
         return {
           value: group.friendly_name,
           label: `${group.friendly_name} (group)${marker(hint)}`,

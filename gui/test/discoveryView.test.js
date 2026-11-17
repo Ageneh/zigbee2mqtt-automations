@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { namedScenes, optimisticPermit, permitStatus, reconcilePermit } from '../src/discoveryView.js';
+import {
+  memberCount,
+  namedScenes,
+  optimisticPermit,
+  permitStatus,
+  reconcilePermit,
+  rejectionSubject,
+} from '../src/discoveryView.js';
 
 // What the pairing panel may claim, kept out of the component so it can be checked directly.
 
@@ -21,7 +28,7 @@ describe('permitStatus', () => {
   // FIX-05: an unknown window is not "open". It is unknown, and the pill says so.
   it('says the window is unknown when the model is stale', () => {
     const status = permitStatus({ permit_join: { active: false, end: null, stale: true } }, NOW);
-    assert.deepEqual(status, { known: false, active: false, end: null, label: 'unknown — z2m offline' });
+    assert.deepEqual(status, { known: false, active: false, end: null, label: 'unknown' });
   });
 
   it('says the window is unknown when there is no model at all', () => {
@@ -89,5 +96,31 @@ describe('namedScenes', () => {
 
   it('returns an empty list without a model', () => {
     assert.deepEqual(namedScenes(undefined), []);
+  });
+});
+
+describe('memberCount', () => {
+  // WP-11: a template writes `1 members`; a person reads `1 member`.
+  it('agrees in number at 0, 1 and 2', () => {
+    assert.equal(memberCount(0), '0 members');
+    assert.equal(memberCount(1), '1 member');
+    assert.equal(memberCount(2), '2 members');
+  });
+
+  it('falls back to a count of none when the number is missing', () => {
+    assert.equal(memberCount(undefined), '0 members');
+  });
+});
+
+describe('rejectionSubject', () => {
+  // WP-11: the banner names what could not be read, never the raw topic.
+  it('names the payload a rejected topic carried', () => {
+    assert.equal(rejectionSubject('bridge/devices'), 'devices');
+    assert.equal(rejectionSubject('zigbee2mqtt/bridge/groups'), 'groups');
+  });
+
+  it('says data when the topic names nothing', () => {
+    assert.equal(rejectionSubject(undefined), 'data');
+    assert.equal(rejectionSubject(''), 'data');
   });
 });
