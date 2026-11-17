@@ -174,3 +174,22 @@ No dependency is added for it. `playwright` is resolved from this package when p
 otherwise from the newest `~/.npm/_npx/*` cache entry, and the browser is the installed Google
 Chrome (`channel: 'chrome'`), falling back to Playwright's bundled Chromium. It only ever talks to
 loopback and to the broker it starts itself.
+
+## Restart recovery
+
+`scripts/restart-recovery.mjs` proves the defect a browser-only failure hides: a console restarted
+under an open tab used to leave that tab blank and blaming zigbee2mqtt until someone reloaded it.
+
+```sh
+cd gui
+npm run build
+node scripts/restart-recovery.mjs
+```
+
+It starts a stub broker and the built console on loopback, opens the page in Chrome, then kills the
+console and answers 502 on its port — the ingress an add-on restart sits behind, which makes the
+browser's own `EventSource` give up for good rather than retry. It restarts the console and asserts,
+without touching the page, that a row published only after the restart reaches it, that the console
+asked for `api/state` again, and that the page never claims zigbee2mqtt has not been heard from. Any
+failed fact makes the command exit non-zero. Like the visual gate it is run by hand and is not part
+of `npm test`, and it resolves `playwright` the same way.

@@ -73,6 +73,20 @@ component it belongs to.
   file written before the span rule tightened lost those automations at load. Load now reads them as
   the old engine did (equal ends mean all day, a third part is ignored) and logs one warning per
   automation. Write them as `start-end` to save them again.
+- [console]: **A console restarted under an open tab recovers on its own.** The browser's
+  `EventSource` gives up for good on a 502 from the ingress, so the page sat on a dead stream and
+  replaced its rows with "The console hasn't heard from Zigbee2MQTT yet" — false, with the broker
+  healthy. The console now re-opens the stream itself, waiting from 1 s up to 15 s, re-reads the
+  state, discovery and history once it is back, and keeps a state it already holds under the
+  last-known sentence instead of the never-received one. A state that went stale before any
+  connection was ever established says it has not heard from the extension yet, not that a
+  connection dropped. `scripts/restart-recovery.mjs` proves it end to end.
+- [console]: Latitude, longitude and elevation accept any decimal. The number input's implicit step
+  of 1 marked a coordinate such as 52.52 invalid and painted it as 52,52; the fields now carry
+  `step="any"`, so the field accepts and shows every value the engine accepts.
+- [console]: A scene card no longer calls a scene empty when its entries could not be read. A failed
+  read says the entries could not be read and points at the error above; a read still in flight says
+  it is still reading after ten seconds and names the extension as the side it waits on.
 
 ### Added
 
