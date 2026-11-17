@@ -1,3 +1,26 @@
+<script>
+import { describeAction } from '../describe.js';
+import { humanise } from '../format.js';
+
+/**
+ * Describe one scene entry the way the rest of the console reads an action.
+ *
+ * A scene entry is an entity action, so `describeAction` supplies the identifier and the payload
+ * parts. Its payload is usually a preset (`turn_on`) rather than an object, and a preset carries
+ * no parts of its own, so the preset is named with the same `humanise` vocabulary every other
+ * screen uses. The result reads `living_floor_lamp · turn on · brightness 180`, never JSON.
+ *
+ * @param {Record<string, unknown>|undefined} entry one scene entry as the extension returns it
+ * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described entry
+ */
+export function describeEntry(entry) {
+  const described = describeAction(entry);
+  const preset = typeof entry?.payload === 'string' ? humanise(entry.payload) : '';
+  if (preset === '') return described;
+  return { identifier: described.identifier, parts: [{ key: '', value: preset }, ...described.parts] };
+}
+</script>
+
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
@@ -5,15 +28,68 @@ import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
 import { parsePayload, sceneNameTaken, sceneRows } from '../definitionModel.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
+import { listStateText, plural } from '../shellState.js';
 
 const props = defineProps({
   scenes: { type: Array, default: () => [] },
   discovery: { type: Object, default: undefined },
+  // The shell's one answer about the extension's published state. The page renders it instead of
+  // guessing from its own request: a "loading" line above a populated list was the console saying
+  // two contradictory things at once.
+  listState: { type: String, default: 'ready' },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
 
 const emit = defineEmits(['changed']);
+
+/**
+ * The page-level sentence the shell's list state asks for, or undefined when the page's own
+ * content already says it. `waiting` and `stale` reuse the shell's wording so the Scenes page and
+ * the Automations page never describe the same extension differently.
+ */
+const pageMessage = computed(() => {
+  if (props.listState === 'waiting' || props.listState === 'stale') {
+    return listStateText(props.listState, { baseTopic: props.discovery?.base_topic });
+  }
+  if (props.listState === 'offline') {
+    return 'The console is not connected to the broker yet. The scene list appears once the connection is back.';
+  }
+  return undefined;
+});
+
+// Scenes come from the extension's published state, so the shell's state decides whether they can
+// be shown at all. A stale copy is still shown: it is the last known truth, and the message above
+// says so.
+const showScenes = computed(
+  () => props.scenes.length > 0 && props.listState !== 'waiting' && props.listState !== 'offline',
+);
+
+// A loading line only ever appears over an empty page. With scenes on screen the shell has already
+// answered, and the per-card shape below reports the entries still in flight.
+const showLoadingLine = computed(() => props.scenes.length === 0 && props.listState === 'loading');
+
+const showEmptyLine = computed(
+  () => props.scenes.length === 0 && (props.listState === 'empty' || props.listState === 'ready'),
+);
+
+/**
+ * @param {string} name one scene's name
+ * @returns {Array<{identifier: string, parts: Array<{key: string, value: string}>}>} its entries
+ */
+function describedEntries(name) {
+  const list = entries.value[name];
+  const items = Array.isArray(list) ? list : list && typeof list === 'object' ? [list] : [];
+  return items.map((entry) => describeEntry(entry));
+}
+
+/**
+ * @param {{parts: Array<{key: string, value: string}>}} described a described entry
+ * @returns {string} the parts as one readable line
+ */
+function partsText(described) {
+  return described.parts.map((part) => `${part.key} ${part.value}`.trim()).join(' · ');
+}
 
 const entries = ref({});
 const loaded = ref(false);
@@ -178,25 +254,42 @@ onMounted(load);
     </div>
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
-    <div v-if="!loaded" class="fd-empty">Loading scenes…</div>
-    <div v-else-if="scenes.length === 0" class="fd-empty">No scene in scenes.yaml yet. Press “New scene” to create one.</div>
+    <div v-if="pageMessage" class="fd-empty" data-testid="scene-list-state">{{ pageMessage }}</div>
+    <div v-else-if="showLoadingLine" class="fd-empty" data-testid="scene-list-state">Loading scenes…</div>
+    <div v-else-if="showEmptyLine" class="fd-empty" data-testid="scene-list-state">No scene in scenes.yaml yet. Press “New scene” to create one.</div>
 
-    <div v-for="name in scenes" :key="name" class="fd-panel fd-stack">
-      <div class="fd-row fd-row-wrap">
-        <h2 class="fd-subtitle">{{ name }}</h2>
-        <span class="fd-spacer" />
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="run(name)">Run</button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEdit(name)">Edit</button>
-        <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove(name)">Remove</button>
-      </div>
-      <div v-for="(row, index) in sceneRows(entries[name])" :key="index" class="fd-card fd-mono">
-        {{ row.entity }} → {{ row.payload }}
-      </div>
-      <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run">
-        <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
-          {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
-        </span>
-        <span class="fd-muted">{{ runResult.result?.actions?.length ?? 0 }} action(s) sent</span>
+    <div v-if="showScenes" class="fd-panel fd-stack">
+      <div v-for="name in scenes" :key="name" class="fd-section fd-stack" data-testid="scene-card">
+        <div class="fd-row fd-row-wrap">
+          <h2 class="fd-subtitle">{{ name }}</h2>
+          <span class="fd-spacer" />
+          <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
+               name, three buttons and nothing inside is a scene the person cannot recognise. -->
+          <template v-if="loaded">
+            <button class="fd-btn fd-btn--sm" :disabled="busy" @click="run(name)">Run</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEdit(name)">Edit</button>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove(name)">Remove</button>
+          </template>
+        </div>
+        <div v-if="!loaded" class="fd-empty" data-testid="scene-entries-loading">Loading entries…</div>
+        <template v-else>
+          <div v-for="(described, index) in describedEntries(name)" :key="index" class="fd-row--entry" data-testid="scene-entry">
+            <span class="fd-entry-label">Entry {{ index + 1 }}</span>
+            <div>
+              <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>
+              <span v-if="described.identifier && partsText(described)" class="fd-muted"> · </span>
+              <span>{{ partsText(described) }}</span>
+              <span v-if="!described.identifier && !described.parts.length" class="fd-muted">no detail</span>
+            </div>
+          </div>
+          <div v-if="describedEntries(name).length === 0" class="fd-muted">This scene has no entries.</div>
+        </template>
+        <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run">
+          <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
+            {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
+          </span>
+          <span class="fd-muted"> {{ plural(runResult.result?.actions?.length ?? 0, 'action', 'actions') }} sent </span>
+        </div>
       </div>
     </div>
 
@@ -221,15 +314,7 @@ onMounted(load);
     </div>
 
     <div v-if="editor" class="fd-scrim">
-      <div
-        ref="editorRef"
-        class="fd-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="fd-scene-editor-title"
-        @keydown.esc="editor = undefined"
-        @keydown.tab="trapTab"
-      >
+      <div ref="editorRef" class="fd-dialog" role="dialog" aria-modal="true" aria-labelledby="fd-scene-editor-title" @keydown.esc="editor = undefined" @keydown.tab="trapTab">
         <h2 id="fd-scene-editor-title" class="fd-subtitle">
           {{ editor.original === '' ? 'New scene' : `Edit “${editor.original}”` }}
         </h2>

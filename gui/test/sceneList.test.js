@@ -23,6 +23,7 @@ before(async () => {
   });
   components = {
     SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
+    describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
   };
 });
 
@@ -40,10 +41,69 @@ function render(component, props) {
 }
 
 describe('SceneList', () => {
-  it('shows a loading line instead of going blank while the entries load (FIX-11)', async () => {
-    const html = await render(components.SceneList, { scenes: ['evening'] });
+  it('never shows a loading line above scenes the shell already supplies (M1)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'loading' });
+    assert.doesNotMatch(html, /Loading scenes/);
+    assert.match(html, /evening/);
+  });
+
+  it('holds a scene card in a loading shape until its entries arrive (M2)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'ready' });
+    assert.match(html, /Loading entries/);
+    assert.doesNotMatch(html, />Run</);
+    assert.doesNotMatch(html, />Edit</);
+    assert.doesNotMatch(html, />Remove</);
+  });
+
+  it('reads a scene entry in words, never as JSON', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp', payload: { brightness: 180 } });
+    assert.equal(described.identifier, 'living_floor_lamp');
+    assert.equal(described.parts.map((part) => `${part.key} ${part.value}`.trim()).join(' · '), 'brightness 180');
+  });
+
+  it('names a preset payload instead of dropping it', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp', payload: 'turn_on' });
+    assert.equal(described.parts[0].value, 'turn on');
+  });
+
+  it('describes a scene entry with no payload as the entity alone', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp' });
+    assert.equal(described.identifier, 'living_floor_lamp');
+    assert.equal(described.parts.length, 0);
+  });
+
+  it('says the extension has not published anything yet (list-state waiting)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'waiting' });
+    assert.match(html, /has not published the automations yet/);
+    assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('shows a stale copy as last known, and still shows it (list-state stale)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'stale' });
+    assert.match(html, /has not republished since the connection dropped\. Last known\./);
+    assert.match(html, /evening/);
+  });
+
+  it('says it is loading only while there is nothing to show (list-state loading)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'loading' });
     assert.match(html, /Loading scenes/);
     assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('says the console is not connected (list-state offline)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'offline' });
+    assert.match(html, /not connected to the broker/);
+  });
+
+  it('says scenes.yaml has no scene yet (list-state empty)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'empty' });
+    assert.match(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('renders the scenes without a page-level message (list-state ready)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'ready' });
+    assert.doesNotMatch(html, /data-testid="scene-list-state"/);
+    assert.match(html, /evening/);
   });
 
   it('names both dialogs it can open (FIX-30)', async () => {
