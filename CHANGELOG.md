@@ -6,6 +6,24 @@ This file carries two independent version lines: the extension, which follows up
 (`3.0.1`), and the console and add-on, which carry their own (`0.1.0`). Each section names the
 component it belongs to.
 
+## [Unreleased]
+
+### Fixed
+
+- [extension]: A time trigger that a suspend or a frozen process carried past its time is no longer
+  dropped silently. The clock watch settles it: under 10 minutes overdue it runs once, late; later
+  than that it is skipped and recorded as a `missed` event. Both leave a warning in the log and the
+  automation's `last_error`. One occurrence has one outcome, so a clock stepped backward across a
+  time that already ran does not run it a second time.
+- [extension]: The zone watch now reads `/etc/localtime` on every tick and makes the process adopt a
+  change. A running Node process cannot observe the host zone otherwise: a zone changed any other
+  way (a copied zoneinfo file, another process's `TZ`) needs a restart of zigbee2mqtt.
+
+### Added
+
+- [extension]: The retained state carries `timezone`, the IANA zone the schedule is written in.
+- [console]: The automation page names that zone when it differs from the browser's.
+
 ## [0.1.0] - 2026-11-16
 
 ### Added

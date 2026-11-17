@@ -12,7 +12,7 @@ import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
-import { formatTime, nextFireView, zoneLabel } from '../src/format.js';
+import { engineZone, formatTime, nextFireView, zoneLabel } from '../src/format.js';
 
 let server;
 let components;
@@ -86,6 +86,37 @@ describe('a viewer in another zone from the host', () => {
     assert.match(html, /7:47:00 AM/);
     assert.match(html, /times shown in America\/New_York/);
     assert.match(html, /in 47 min/);
+  });
+
+  it('names the zone the schedule is written in when it is not the viewer zone', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'evening lights',
+      summary: ROW,
+      engineZone: 'Europe/Berlin',
+      definition: { trigger: [{ time: '13:47:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
+    });
+    assert.match(html, /the schedule is written in Europe\/Berlin/);
+  });
+
+  it('says nothing extra when the engine zone matches the viewer or is unpublished', async () => {
+    for (const zone of ['America/New_York', '']) {
+      const html = await render(components.AutomationDetail, {
+        name: 'evening lights',
+        summary: ROW,
+        engineZone: zone,
+        definition: { trigger: [{ time: '13:47:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+        now: NOW,
+      });
+      assert.doesNotMatch(html, /the schedule is written in/, JSON.stringify(zone));
+    }
+  });
+
+  it('reads the engine zone from the retained state', () => {
+    assert.equal(engineZone({ timezone: 'Europe/Berlin' }), 'Europe/Berlin');
+    assert.equal(engineZone({}), '');
+    assert.equal(engineZone(undefined), '');
+    assert.equal(engineZone({ timezone: 5 }), '');
   });
 
   it('never renders the host-zone reading of the trigger text', async () => {

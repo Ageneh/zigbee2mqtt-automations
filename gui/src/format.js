@@ -161,6 +161,19 @@ export function zoneLabel() {
 }
 
 /**
+ * The IANA zone the engine's schedule is written in, as the extension publishes it in its retained
+ * state. A time trigger such as `08:00:00` is a clock time in this zone, which is not necessarily
+ * the zone the console renders times in.
+ *
+ * @param {Record<string, any>|undefined} state the retained state the extension published
+ * @returns {string} the zone name, or an empty string when the extension did not publish one
+ */
+export function engineZone(state) {
+  const zone = state?.timezone;
+  return typeof zone === 'string' ? zone.trim() : '';
+}
+
+/**
  * Resolve the ids a device list knows to friendly names.
  *
  * @param {Array<{friendly_name?: string, ieee_address?: string}>} devices discovery devices

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, subscribe } from './api.js';
+import { engineZone } from './format.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
@@ -52,6 +53,7 @@ let clockTimer;
 
 const automations = computed(() => state.value?.automations ?? []);
 const scenes = computed(() => state.value?.scenes ?? []);
+const engineZoneName = computed(() => engineZone(state.value));
 const loaded = computed(() => state.value !== undefined);
 const devices = computed(() => discovery.value?.devices ?? []);
 const summary = computed(() => automations.value.find((automation) => automation.name === selected.value));
@@ -227,6 +229,7 @@ onBeforeUnmount(() => {
           :discovery="discovery"
           :scene-names="scenes"
           :summary="summary"
+          :engine-zone="engineZoneName"
           :reload-token="reloadToken"
           @back="back"
           @changed="loadState"

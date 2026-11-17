@@ -35,6 +35,7 @@
 
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
+import { readlinkSync } from 'node:fs';
 
 import type Zigbee from 'zigbee2mqtt/dist/zigbee.d.ts';
 import type MQTT from 'zigbee2mqtt/dist/mqtt.d.ts';
@@ -78,6 +79,15 @@ const MIDNIGHT_GRACE_MS = 2000;
 // as a jump. A timer is a delay: nothing re-derives it when the zone changes.
 const CLOCK_WATCH_MS = 30 * 1000;
 const CLOCK_JUMP_MS = 60 * 1000;
+
+// A time trigger the watch finds already past, because a suspend or a frozen process carried the
+// clock beyond it, runs late when it is less than this overdue and is recorded as missed when it
+// is more. A light switched on at 07:00 is still welcome at 07:09 and is not at 11:00.
+const LATE_FIRE_MS = 10 * 60 * 1000;
+
+// Where the host keeps its zone. A running Node process never notices this file change by itself:
+// the zone is read once, and V8 caches the offset. The watch reads the link on every tick.
+const LOCALTIME_PATH = '/etc/localtime';
 
 type TimeSpan = { start: number; end: number };
 
@@ -362,7 +372,7 @@ type AutomationRuntime = {
   last_error?: { at: string; message: string };
 };
 
-type AutomationEventType = 'triggered' | 'conditions_failed' | 'ran' | 'error';
+type AutomationEventType = 'triggered' | 'conditions_failed' | 'ran' | 'error' | 'missed';
 
 type AutomationEventRecord = {
   at: string;
@@ -459,6 +469,14 @@ class AutomationsExtension {
   private midnightTimeout: NodeJS.Timeout | undefined;
   private clockWatchTimeout: NodeJS.Timeout | undefined;
   private watchedZone = '';
+  // The zone /etc/localtime named when the watch last looked; undefined when the host has no such link.
+  private watchedLocaltime: string | undefined;
+  // The absolute instant each armed time trigger is due, so the watch can tell one the clock
+  // jumped past from one that is still ahead.
+  private readonly armedFires = new Map<TimeAutomation, { key: TimeId; dueAt: number }>();
+  // The occurrence (local date and time key) each time trigger last ran or was settled as missed.
+  // One occurrence has one outcome: a clock stepped back across a fired time must not fire it again.
+  private readonly settledOccurrences = new Map<TimeAutomation, string>();
   private watchedAt = 0;
   private readonly log: InternalLogger;
 
@@ -952,6 +970,8 @@ class AutomationsExtension {
     const payload = {
       version: 1,
       loaded_at: this.loadedAt,
+      // The IANA zone the schedule is written in: time triggers are local clock times in this zone.
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       automations: Object.keys(this.definitions)
         .sort()
         .map((name) => this.summaryFor(name)),
@@ -1082,6 +1102,8 @@ class AutomationsExtension {
     this.triggerForTimeouts.clear();
     for (const timeout of this.timeTriggerTimeouts.values()) clearTimeout(timeout);
     this.timeTriggerTimeouts.clear();
+    this.armedFires.clear();
+    this.settledOccurrences.clear();
     for (const key of Object.keys(this.turnOffAfterTimeouts)) {
       clearTimeout(this.turnOffAfterTimeouts[key]);
       delete this.turnOffAfterTimeouts[key];
@@ -1723,12 +1745,36 @@ class AutomationsExtension {
    * zone and the clock at the moment it was armed, so a zone change leaves it firing at the old
    * absolute instant and the nightly reload then arms the same local day again. The check is
    * periodic because Node offers no event for either change.
+   *
+   * What the watch can see, honestly:
+   * - A wall clock that jumped (suspend, NTP step, manual set): yes, by comparing the elapsed
+   *   wall time with the tick cadence.
+   * - A host zone change: only through `/etc/localtime` (read on every tick) or through
+   *   `process.env.TZ` changing inside this process. A running Node process does not observe the
+   *   host's zone otherwise, and `Intl` and `getTimezoneOffset()` are fixed at start. When the
+   *   link changes the watch assigns it to `process.env.TZ`, which is what makes Node and V8 drop
+   *   their cached zone. A host that changes its zone some other way (an environment variable of
+   *   another process, a copied zoneinfo file instead of a link) needs a restart of zigbee2mqtt.
    */
   private startClockWatch(): void {
     const now = new Date();
+    this.watchedLocaltime = this.readLocaltimeZone();
     this.watchedZone = zoneKey(now);
     this.watchedAt = now.getTime();
     this.scheduleClockWatch();
+  }
+
+  /**
+   * @returns {string | undefined} the IANA zone /etc/localtime points at, or undefined when the host has no such link
+   */
+  private readLocaltimeZone(): string | undefined {
+    try {
+      const target = readlinkSync(LOCALTIME_PATH);
+      const match = /zoneinfo\/(.+)$/.exec(target);
+      return match ? match[1] : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private scheduleClockWatch(): void {
@@ -1743,6 +1789,13 @@ class AutomationsExtension {
 
   private checkClock(): void {
     const now = new Date();
+    // Make the process adopt a zone change the host made to /etc/localtime; without this Node keeps
+    // its cached zone and zoneKey below would never differ.
+    const localtime = this.readLocaltimeZone();
+    if (localtime !== undefined && localtime !== this.watchedLocaltime) {
+      if (this.watchedLocaltime !== undefined) process.env.TZ = localtime;
+      this.watchedLocaltime = localtime;
+    }
     const zone = zoneKey(now);
     const zoneMoved = zone !== this.watchedZone;
     const jumped = Math.abs(now.getTime() - this.watchedAt - CLOCK_WATCH_MS) > CLOCK_JUMP_MS;
@@ -1751,10 +1804,46 @@ class AutomationsExtension {
     this.watchedAt = now.getTime();
     if (!zoneMoved && !jumped) return;
     this.logger.info(`[z2auto] Host ${zoneMoved ? `timezone changed (${previousZone} -> ${zone})` : 'clock jumped'}, re-arming time triggers`);
-    // Grace 0: only a trigger whose local time is still ahead may fire, so nothing runs twice.
+    // A trigger the clock jumped past has no timer that will ever run it: settle it before re-arming.
+    this.settleOverdueTriggers(now.getTime());
+    // Grace 0: from here only a trigger whose local time is still ahead is armed, and a trigger
+    // whose occurrence was already settled is never armed again, so nothing runs twice.
     this.reloadTimeAutomations(0);
     this.startMidnightTimeout();
     this.publishState();
+  }
+
+  /**
+   * Settle every armed trigger whose time passed while its timer did not run: fire it once, late,
+   * when it is less than LATE_FIRE_MS overdue, otherwise record it as missed. Both outcomes are
+   * logged at warning level and leave an event, so a skipped trigger is never silent.
+   *
+   * @param nowMs the instant the watch noticed, in epoch milliseconds
+   */
+  private settleOverdueTriggers(nowMs: number): void {
+    for (const [automation, armed] of [...this.armedFires]) {
+      if (armed.dueAt > nowMs) continue;
+      const overdueMs = nowMs - armed.dueAt;
+      const timeout = this.timeTriggerTimeouts.get(automation);
+      if (timeout) clearTimeout(timeout);
+      this.timeTriggerTimeouts.delete(automation);
+      this.armedFires.delete(automation);
+      const should = new Date(armed.dueAt).toISOString();
+      this.guard(`Overdue time trigger [${automation.name}]`, automation.name, () => {
+        this.markSettled(automation, armed.dueAt, armed.key);
+        if (overdueMs < LATE_FIRE_MS) {
+          const message = `time trigger ${armed.key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 1000)} s; running it late`;
+          this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
+          this.recordError(automation.name, message);
+          this.fireTimeTrigger(automation, armed.key, overdueMs);
+        } else {
+          const message = `time trigger ${armed.key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 60000)} min; skipped as missed`;
+          this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
+          this.recordError(automation.name, message);
+          this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'missed', trigger: { kind: 'time', time: armed.key, due_at: should }, error: message });
+        }
+      });
+    }
   }
 
   /**
@@ -1800,6 +1889,21 @@ class AutomationsExtension {
     this.timeAutomations = newTimeAutomations;
   }
 
+  private occurrenceOf(at: Date, key: TimeId): string {
+    return `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()} ${key}`;
+  }
+
+  private markSettled(automation: TimeAutomation, dueAt: number, key: TimeId): void {
+    this.settledOccurrences.set(automation, this.occurrenceOf(new Date(dueAt), key));
+  }
+
+  private fireTimeTrigger(automation: TimeAutomation, key: TimeId, lateMs?: number): void {
+    const trigger: Record<string, unknown> = { kind: 'time', time: key };
+    if (lateMs !== undefined) trigger.late_ms = lateMs;
+    this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'triggered', trigger });
+    this.runActionsWithConditions(automation, automation.condition, automation.action);
+  }
+
   /**
    * Take the key of TimeAutomations that is a string like hh:mm:ss, convert it in a Date object of today
    * and set the timer if not already passed for today.
@@ -1817,21 +1921,31 @@ class AutomationsExtension {
     const previous = this.timeTriggerTimeouts.get(automation);
     if (previous) clearTimeout(previous);
 
+    this.armedFires.delete(automation);
+
     const timeEvent = this.matchTimeString(key);
     if (timeEvent !== undefined) {
       const delta = timeEvent.getTime() - now.getTime();
       // The nightly reload runs just after 00:00:01, so the two earliest times of the day are
       // already a moment past. Inside the grace window they fire now instead of never (FIX-16).
       const due = delta > 0 || (graceMs > 0 && delta >= -graceMs);
+      // A clock stepped back lands before a time that already ran today. The occurrence is the
+      // local date plus the time key, so it has one outcome and is not armed a second time.
+      if (due && this.settledOccurrences.get(automation) === this.occurrenceOf(timeEvent, key)) {
+        this.logger.debug(`[z2auto] Timeout at ${timeEvent.toLocaleString()} already ran for [${automation.name}], not armed again`);
+        return;
+      }
       if (due) {
         this.logger.debug(`[z2auto] Set timeout at ${timeEvent.toLocaleString()} for [${automation.name}]`);
+        const dueAt = timeEvent.getTime();
         const timeout = setTimeout(
           () => {
             this.timeTriggerTimeouts.delete(automation);
+            this.armedFires.delete(automation);
             this.guard(`Time trigger [${automation.name}]`, automation.name, () => {
               this.logger.debug(`[z2auto] Timeout for [${automation.name}]`);
-              this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'triggered', trigger: { kind: 'time', time: key } });
-              this.runActionsWithConditions(automation, automation.condition, automation.action);
+              this.markSettled(automation, dueAt, key);
+              this.fireTimeTrigger(automation, key);
             });
           },
           delta > 0 ? delta : 0,
@@ -1839,6 +1953,7 @@ class AutomationsExtension {
         timeout.unref();
         // One handle per time trigger: two time triggers of one automation used to share a slot (T-15).
         this.timeTriggerTimeouts.set(automation, timeout);
+        this.armedFires.set(automation, { key, dueAt });
       } else {
         this.logger.debug(`[z2auto] Timeout at ${timeEvent.toLocaleString()} is passed for [${automation.name}]`);
       }
@@ -2077,6 +2192,7 @@ class AutomationsExtension {
       clearTimeout(timeout);
       this.timeTriggerTimeouts.delete(automation);
     }
+    this.armedFires.delete(automation);
   }
 
   // Stop the turn_off_after timeout
@@ -2307,6 +2423,7 @@ class AutomationsExtension {
       clearTimeout(timeout);
     }
     this.timeTriggerTimeouts.clear();
+    this.armedFires.clear();
     for (const key of Object.keys(this.turnOffAfterTimeouts)) {
       this.logger.debug(`[z2auto] Clearing timeout ${key}`);
       clearTimeout(this.turnOffAfterTimeouts[key]);

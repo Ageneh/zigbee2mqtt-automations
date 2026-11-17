@@ -82,6 +82,9 @@ const props = defineProps({
   // The names the engine validates against, so the scene picker offers the ones a save accepts.
   sceneNames: { type: Array, default: () => [] },
   summary: { type: Object, default: undefined },
+  // The zone the engine's schedule is written in, from the retained state. Empty when the extension
+  // has not published one (an older extension).
+  engineZone: { type: String, default: '' },
   // Bumped by the console after a reload from disk: the open automation is then re-read, so the
   // page never shows a definition that is no longer on disk.
   reloadToken: { type: Number, default: 0 },
@@ -566,6 +569,7 @@ onMounted(load);
         <span class="fd-mono">{{ formatTime(nextFire.at) }}</span>
         <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+        <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
         <span v-if="nextFire.past" class="fd-muted">· this fire has already passed; the extension has not published a newer one</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
