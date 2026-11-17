@@ -244,6 +244,32 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     assert.doesNotMatch(html, /Validate and save/);
   });
 
+  // W10b: the engine never removes a one-shot definition. It unregisters the triggers and writes
+  // automations-once.yaml; the definition stays in automations.yaml, shown as spent. The label said
+  // the opposite, so it promises the behaviour the engine actually has.
+  it('promises a stop, not a removal, on the execute-once checkbox (W10b)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP, execute_once: true },
+    });
+    assert.match(html, /Run once, then stop until re-armed/);
+    assert.doesNotMatch(html, /remove itself/);
+  });
+
+  it('keeps the execute-once checkbox working, and unchecked when the definition is not one-shot (positive control)', async () => {
+    const off = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP },
+    });
+    assert.match(off, /<input[^>]*class="fd-check"[^>]*> Run once, then stop until re-armed/);
+    assert.doesNotMatch(off, /<input[^>]*checked[^>]*> Run once/);
+    const on = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], action: LAMP, execute_once: true },
+    });
+    assert.match(on, /<input[^>]*checked[^>]*class="fd-check"[^>]*> Run once, then stop until re-armed/);
+  });
+
   it('uses the shared checkbox class for its checkboxes', async () => {
     const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
     assert.match(html, /class="fd-check"/);
@@ -251,7 +277,7 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
 
   it('does not write active: the detail page owns it', async () => {
     const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
-    // One checkbox for "Run once, then remove itself", one per card for the reveal, and none for
+    // One checkbox for the execute-once behaviour, one per card for the reveal, and none for
     // active — the state is shown, not offered.
     const boxes = html.match(/class="fd-check"/g) ?? [];
     assert.equal(boxes.length, 3);

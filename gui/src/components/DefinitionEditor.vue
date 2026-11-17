@@ -364,7 +364,7 @@ function save() {
         <div class="fd-row fd-row-wrap">
           <span class="fd-note">{{ active ? 'Active' : 'Inactive' }}</span>
           <label class="fd-note">
-            <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then remove itself
+            <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then stop until re-armed
           </label>
         </div>
       </div>
