@@ -103,3 +103,35 @@ npm test
 The suite starts an in-process broker (`aedes`, a dev dependency of this package only) and a stub
 that answers the topic contract, then exercises every REST route, the error and timeout mapping,
 the event stream, static serving, the path prefix, and the security policy.
+
+## Visual gate
+
+`npm test` checks that the source says the right thing; it cannot see whether the page looks right.
+`scripts/visual-gate.mjs` renders the built console in a real browser and measures facts instead.
+
+```sh
+cd gui
+npm run build
+node scripts/visual-gate.mjs
+```
+
+It starts a stub broker on loopback carrying plausible retained topics, serves `gui/dist` on
+loopback, drives it at 390 px and prints one line per fact:
+
+1. a checked `.fd-check` paints a non-zero area (checked and unchecked screenshots of the same
+   region are compared pixel by pixel; when the page has no such element yet, the gate injects a
+   probe carrying the class and says so in its output);
+2. no table column is clipped or hidden at 390 px without its information appearing somewhere
+   visible in the row;
+3. the humanised last error is present on the list at 390 px;
+4. a toast, when one is present, does not intersect the list's bounding box.
+
+Facts 3 and 4 report `PENDING` while the element they measure is not in the console yet, so the
+gate starts enforcing them automatically once those packages land. Any `FAIL` makes the command
+exit non-zero. It is deliberately not part of `npm test`: it opens a browser and is run by hand
+per wave.
+
+No dependency is added for it. `playwright` is resolved from this package when present and
+otherwise from the newest `~/.npm/_npx/*` cache entry, and the browser is the installed Google
+Chrome (`channel: 'chrome'`), falling back to Playwright's bundled Chromium. It only ever talks to
+loopback and to the broker it starts itself.

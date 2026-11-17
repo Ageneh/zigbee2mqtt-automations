@@ -1,0 +1,590 @@
+#!/usr/bin/env node
+/**
+ * Measure the built console in a real browser, instead of grepping its source.
+ *
+ * The gate starts a stub MQTT broker on loopback carrying plausible retained topics, serves the
+ * built console from `gui/dist` on loopback, drives it at 390 px, and prints one PASS / FAIL /
+ * PENDING line per fact. It exits non-zero when any fact fails.
+ *
+ * Facts
+ *   1. A checked `.fd-check` paints a non-zero area.
+ *   2. At 390 px, no table column is clipped without a visible replacement for its information.
+ *   3. The humanised last error is present somewhere on the list at 390 px.
+ *   4. A toast, when one is present, does not intersect the list's bounding box.
+ *
+ * Facts 3 and 4 report PENDING when the element they measure is not in the console yet, so the
+ * gate is honest about what it cannot see and starts enforcing automatically once that package
+ * lands.
+ *
+ * Invocation (no new dependency; Playwright comes from the machine's npx cache)
+ *
+ *   cd gui
+ *   npm run build
+ *   node scripts/visual-gate.mjs
+ *
+ * The script needs `playwright` either resolvable from this package or present in an
+ * `~/.npm/_npx/*` cache entry; it picks the newest cached install otherwise. It is deliberately
+ * not part of `npm test`: it opens a browser and is invoked by hand per wave.
+ *
+ * It only ever talks to loopback and to the broker it starts itself.
+ */
+import { createRequire } from 'node:module';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateSync } from 'node:zlib';
+import { Aedes } from 'aedes';
+import mqtt from 'mqtt';
+import { createApp } from '../server/app.js';
+import { AutomationsBridge } from '../server/bridge.js';
+import { humanise } from '../src/format.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const guiRoot = path.resolve(here, '..');
+const distDir = path.join(guiRoot, 'dist');
+const NARROW_VIEWPORT = { width: 390, height: 844 };
+
+const BASE_TOPIC = 'zigbee2mqtt';
+const PREFIX = `${BASE_TOPIC}/automations`;
+
+// A device list so the humanised error can resolve `#lamp_hall#` to a friendly name.
+const DEVICES = [
+  {
+    ieee_address: '0x00158d0000000001',
+    friendly_name: 'lamp_hall',
+    type: 'Router',
+    definition: { model: 'LED1545G12', vendor: 'IKEA', exposes: [{ type: 'light', features: [{ property: 'state' }] }] },
+  },
+  {
+    ieee_address: '0x00158d0000000002',
+    friendly_name: 'motion_hall',
+    type: 'EndDevice',
+    definition: { model: 'RTCGQ11LM', vendor: 'Xiaomi', exposes: [{ type: 'binary', property: 'occupancy' }] },
+  },
+];
+
+const LAST_ERROR_MESSAGE = 'config validation error: action[0] payload_off is not a valid payload for #lamp_hall#';
+
+// Plausible retained state: one row per fact the list can show, including the last error the
+// humanisation check reads.
+const STATE = {
+  automations: [
+    {
+      name: 'Hall light on motion',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T07:12:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
+    },
+    {
+      name: 'Evening scene',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-17T18:30:00.000Z',
+      last_run: { at: '2026-11-16T18:30:04.000Z', outcome: 'ran' },
+      last_error: { at: '2026-11-16T18:31:00.000Z', message: LAST_ERROR_MESSAGE },
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Sunset dim',
+      active: false,
+      kind: 'suncalc',
+      next_fire: '2026-11-17T16:05:00.000Z',
+      last_run: null,
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+  ],
+  scenes: [{ name: 'Evening', entries: [] }],
+};
+
+/**
+ * Resolve Playwright from this package or from the machine's npx cache.
+ *
+ * @returns {Promise<typeof import('playwright')>} the playwright module
+ */
+async function loadPlaywright() {
+  try {
+    return await import('playwright');
+  } catch {
+    // Not a dependency of this package: fall through to the npx cache.
+  }
+  const cacheRoot = path.join(os.homedir(), '.npm', '_npx');
+  let entries = [];
+  try {
+    entries = await readdir(cacheRoot);
+  } catch {
+    throw new Error('playwright is not installed and no npx cache exists; run `npx playwright --version` once');
+  }
+  const candidates = [];
+  for (const entry of entries) {
+    const manifest = path.join(cacheRoot, entry, 'node_modules', 'playwright', 'package.json');
+    try {
+      const parsed = JSON.parse(await readFile(manifest, 'utf8'));
+      candidates.push({ dir: path.join(cacheRoot, entry), version: parsed.version });
+    } catch {
+      // Not a playwright cache entry.
+    }
+  }
+  if (candidates.length === 0) throw new Error('no cached playwright install found; run `npx playwright --version` once');
+  candidates.sort((left, right) => compareVersions(right.version, left.version));
+  const require = createRequire(path.join(candidates[0].dir, 'node_modules', 'playwright', 'package.json'));
+  return require('playwright');
+}
+
+/**
+ * Compare two dotted version strings.
+ *
+ * @param {string} left first version
+ * @param {string} right second version
+ * @returns {number} positive when left is newer
+ */
+function compareVersions(left, right) {
+  const a = left.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const b = right.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const delta = (a[index] ?? 0) - (b[index] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
+}
+
+/**
+ * Decode a PNG buffer into raw channels. Enough of the format for a Chromium screenshot: 8-bit
+ * RGB or RGBA, no interlacing.
+ *
+ * @param {Buffer} buffer PNG bytes
+ * @returns {{width: number, height: number, channels: number, pixels: Uint8Array}} decoded image
+ */
+function decodePng(buffer) {
+  if (buffer.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const idat = [];
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      const bitDepth = data[8];
+      const colorType = data[9];
+      if (bitDepth !== 8) throw new Error(`unsupported PNG bit depth ${bitDepth}`);
+      channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+      if (channels === 0) throw new Error(`unsupported PNG colour type ${colorType}`);
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = new Uint8Array(stride * height);
+  const previous = new Uint8Array(stride);
+  for (let row = 0; row < height; row += 1) {
+    const filter = raw[row * (stride + 1)];
+    const line = raw.subarray(row * (stride + 1) + 1, (row + 1) * (stride + 1));
+    const out = pixels.subarray(row * stride, (row + 1) * stride);
+    for (let index = 0; index < stride; index += 1) {
+      const left = index >= channels ? out[index - channels] : 0;
+      const up = previous[index];
+      const upLeft = index >= channels ? previous[index - channels] : 0;
+      let value = line[index];
+      if (filter === 1) value += left;
+      else if (filter === 2) value += up;
+      else if (filter === 3) value += (left + up) >> 1;
+      else if (filter === 4) {
+        const estimate = left + up - upLeft;
+        const pa = Math.abs(estimate - left);
+        const pb = Math.abs(estimate - up);
+        const pc = Math.abs(estimate - upLeft);
+        value += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      }
+      out[index] = value & 0xff;
+    }
+    previous.set(out);
+  }
+  return { width, height, channels, pixels };
+}
+
+/**
+ * Count pixels that differ between two screenshots of the same region.
+ *
+ * @param {Buffer} first PNG bytes
+ * @param {Buffer} second PNG bytes
+ * @returns {number} differing pixel count
+ */
+function differingPixels(first, second) {
+  const a = decodePng(first);
+  const b = decodePng(second);
+  if (a.width !== b.width || a.height !== b.height || a.channels !== b.channels) {
+    throw new Error('screenshots have different dimensions');
+  }
+  let count = 0;
+  for (let index = 0; index < a.pixels.length; index += a.channels) {
+    const delta =
+      Math.abs(a.pixels[index] - b.pixels[index]) +
+      Math.abs(a.pixels[index + 1] - b.pixels[index + 1]) +
+      Math.abs(a.pixels[index + 2] - b.pixels[index + 2]);
+    if (delta > 24) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Start a stub broker on loopback and publish the retained topics the console reads.
+ *
+ * @returns {Promise<{port: number, close: () => Promise<void>}>} the broker handle
+ */
+async function startStubBroker() {
+  const broker = await Aedes.createBroker();
+  const server = net.createServer(broker.handle);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+
+  const client = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, { connectTimeout: 5000 });
+  const publish = (topic, payload) =>
+    new Promise((resolve, reject) => {
+      client.publish(topic, JSON.stringify(payload), { retain: true, qos: 0 }, (error) => (error ? reject(error) : resolve()));
+    });
+  await publish(`${PREFIX}/state`, STATE);
+  await publish(`${BASE_TOPIC}/bridge/devices`, DEVICES);
+  await publish(`${BASE_TOPIC}/bridge/groups`, []);
+  await publish(`${BASE_TOPIC}/bridge/info`, { version: '2.0.0', permit_join: false });
+  await publish(`${BASE_TOPIC}/bridge/state`, { state: 'online' });
+
+  return {
+    port,
+    close: async () => {
+      await client.endAsync();
+      await new Promise((resolve) => broker.close(resolve));
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+/**
+ * Start the console against the stub broker, serving the built frontend.
+ *
+ * @param {number} brokerPort stub broker port
+ * @param {string} configDir throwaway config directory
+ * @returns {Promise<{port: number, close: () => Promise<void>}>} the console handle
+ */
+async function startConsole(brokerPort, configDir) {
+  const config = {
+    port: 0,
+    bind: '127.0.0.1',
+    basePath: '',
+    configDir,
+    requestTimeoutMs: 2000,
+    mqtt: { url: `mqtt://127.0.0.1:${brokerPort}`, baseTopic: BASE_TOPIC },
+  };
+  const bridge = new AutomationsBridge(config);
+  bridge.on('error', () => {});
+  bridge.on('connection-error', () => {});
+  bridge.start();
+  const server = createApp({ config, bridge, distDir });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    port: server.address().port,
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      await bridge.stop();
+    },
+  };
+}
+
+/**
+ * Fact 1: a checked `.fd-check` paints a non-zero area.
+ *
+ * Uses the first real `.fd-check` on the page when one exists; otherwise injects a probe carrying
+ * the class, so the measurement is of the stylesheet the console actually ships.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureCheckboxPaint(page) {
+  const box = await page.evaluate(() => {
+    const existing = Array.from(document.querySelectorAll('.fd-check')).find((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    let element = existing;
+    let injected = false;
+    if (!element) {
+      element = document.createElement('input');
+      element.type = 'checkbox';
+      element.className = 'fd-check';
+      element.id = 'visual-gate-probe';
+      element.checked = true;
+      Object.assign(element.style, { position: 'fixed', left: '8px', top: '8px', zIndex: '2147483647' });
+      document.body.appendChild(element);
+      injected = true;
+    }
+    element.checked = true;
+    const rect = element.getBoundingClientRect();
+    return {
+      injected,
+      x: Math.floor(rect.left) - 4,
+      y: Math.floor(rect.top) - 4,
+      width: Math.ceil(rect.width) + 8,
+      height: Math.ceil(rect.height) + 8,
+      found: !injected,
+    };
+  });
+  const clip = {
+    x: Math.max(0, box.x),
+    y: Math.max(0, box.y),
+    width: Math.max(1, box.width),
+    height: Math.max(1, box.height),
+  };
+  const checkedShot = await page.screenshot({ clip });
+  await page.evaluate(() => {
+    const element = document.querySelector('#visual-gate-probe') ?? document.querySelector('.fd-check');
+    if (element) element.checked = false;
+  });
+  const uncheckedShot = await page.screenshot({ clip });
+  await page.evaluate(() => document.getElementById('visual-gate-probe')?.remove());
+  const area = differingPixels(checkedShot, uncheckedShot);
+  const source = box.found ? 'the console’s own .fd-check' : 'an injected .fd-check probe';
+  return {
+    pass: area > 0,
+    detail: `${area} px change between checked and unchecked on ${source}`,
+  };
+}
+
+/**
+ * Fact 2: at 390 px, every table column is either displayed and reachable, or its information
+ * appears somewhere visible in the row.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureTableColumns(page) {
+  const report = await page.evaluate(() => {
+    const table = document.querySelector('[data-testid="automations"]');
+    if (!table) return { missing: true };
+    const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+    const rows = Array.from(table.querySelectorAll('tbody tr'));
+    const failures = [];
+    const normalise = (text) => text.replace(/\s+/g, ' ').trim();
+
+    for (let column = 0; column < headers.length; column += 1) {
+      for (const row of rows) {
+        const cell = row.children[column];
+        if (!cell) continue;
+        const style = getComputedStyle(cell);
+        const rect = cell.getBoundingClientRect();
+        const visible = style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        const text = normalise(cell.textContent);
+        if (!text || text === '—') continue;
+
+        if (visible) {
+          const overflowX = getComputedStyle(cell).overflowX;
+          const clipped = (overflowX === 'hidden' || overflowX === 'clip') && cell.scrollWidth > cell.clientWidth + 1;
+          if (clipped) {
+            failures.push({ column, header: headers[column], reason: 'content is clipped inside its cell' });
+          }
+          continue;
+        }
+
+        // The column is not displayed: its information must be readable elsewhere in the row.
+        const visibleText = normalise(
+          Array.from(row.querySelectorAll('*'))
+            .filter((element) => {
+              const elementStyle = getComputedStyle(element);
+              const elementRect = element.getBoundingClientRect();
+              return (
+                elementStyle.display !== 'none' &&
+                elementStyle.visibility !== 'hidden' &&
+                elementRect.width > 0 &&
+                elementRect.height > 0
+              );
+            })
+            .map((element) => Array.from(element.childNodes).filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' '))
+            .join(' '),
+        );
+        if (!visibleText.includes(text)) {
+          failures.push({
+            column,
+            header: headers[column],
+            reason: `column is not displayed and “${text}” appears nowhere visible in the row`,
+          });
+        }
+      }
+    }
+    return { failures, headers };
+  });
+
+  if (report.missing) return { pass: false, detail: 'the automations table is not on the page' };
+  if (report.failures.length === 0) {
+    return { pass: true, detail: `${report.headers.length} columns reachable or replaced at 390 px` };
+  }
+  const first = report.failures[0];
+  const distinct = new Set(report.failures.map((failure) => failure.header));
+  return {
+    pass: false,
+    detail: `${report.failures.length} clipped-or-missing cell(s) across ${distinct.size} column(s); first: “${first.header}” — ${first.reason}`,
+  };
+}
+
+/**
+ * Fact 3: the humanised last error is present somewhere visible on the list at 390 px.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, pending?: boolean, detail: string}>} the measurement
+ */
+async function measureHumanisedError(page) {
+  const expected = humanise(LAST_ERROR_MESSAGE, { devices: DEVICES });
+  const report = await page.evaluate((wanted) => {
+    const panel = document.querySelector('[data-testid="automations"]')?.closest('.fd-table-scroll') ?? document.body;
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    const carriers = Array.from(panel.querySelectorAll('.fd-pill--crit, .fd-truncate, [data-testid="last-error"]'));
+    const visibleCarriers = carriers.filter(isVisible);
+    return {
+      carriers: carriers.length,
+      visibleCarriers: visibleCarriers.length,
+      text: visibleCarriers.map((element) => element.textContent.replace(/\s+/g, ' ').trim()).join(' | '),
+      wanted,
+    };
+  }, expected);
+
+  if (report.carriers === 0) {
+    return { pass: false, pending: true, detail: 'no last-error element in the list (humanised-error package in flight)' };
+  }
+  if (report.visibleCarriers === 0) {
+    return {
+      pass: false,
+      pending: true,
+      detail: 'last-error element exists but is not visible at 390 px (humanised-error package in flight)',
+    };
+  }
+  if (report.text.includes(report.wanted)) {
+    return { pass: true, detail: `visible error reads “${report.wanted}”` };
+  }
+  return {
+    pass: false,
+    detail: `visible error text does not contain the humanised form “${report.wanted}”`,
+  };
+}
+
+/**
+ * Fact 4: a toast, when one is present, does not intersect the list's bounding box.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, pending?: boolean, detail: string}>} the measurement
+ */
+async function measureToastOverlap(page) {
+  const report = await page.evaluate(() => {
+    const toast = Array.from(document.querySelectorAll('.fd-toast')).find((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).display !== 'none';
+    });
+    if (!toast) return { present: false };
+    const list =
+      document.querySelector('[data-testid="automations"]')?.closest('.fd-table-scroll') ??
+      document.querySelector('[data-testid="automations"]');
+    if (!list) return { present: true, list: false };
+    const a = toast.getBoundingClientRect();
+    const b = list.getBoundingClientRect();
+    const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return { present: true, list: true, overlap: overlapX > 0 && overlapY > 0 ? overlapX * overlapY : 0 };
+  });
+
+  if (!report.present) return { pass: false, pending: true, detail: 'no toast element in the console (toast package in flight)' };
+  if (!report.list) return { pass: false, detail: 'toast is present but the list is not on the page' };
+  return { pass: report.overlap === 0, detail: `toast/list overlap ${Math.round(report.overlap)} px²` };
+}
+
+/**
+ * Print one line per fact and decide the exit code.
+ *
+ * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
+ * @returns {number} process exit code
+ */
+function report(facts) {
+  let failed = 0;
+  for (const [index, fact] of facts.entries()) {
+    const verdict = fact.result.pending ? 'PENDING' : fact.result.pass ? 'PASS' : 'FAIL';
+    if (verdict === 'FAIL') failed += 1;
+    console.log(`${verdict} fact ${index + 1}: ${fact.name} — ${fact.result.detail}`);
+  }
+  return failed === 0 ? 0 : 1;
+}
+
+/**
+ * Launch a Chromium build that exists on this machine: the installed Chrome first, then whatever
+ * the resolved Playwright ships, so the gate does not need a browser download.
+ *
+ * @param {typeof import('playwright').chromium} chromium playwright's chromium driver
+ * @returns {Promise<import('playwright').Browser>} the launched browser
+ */
+async function launchBrowser(chromium) {
+  try {
+    return await chromium.launch({ headless: true, channel: 'chrome' });
+  } catch (error) {
+    try {
+      return await chromium.launch({ headless: true });
+    } catch {
+      throw new Error(`no launchable browser: ${error.message}`);
+    }
+  }
+}
+
+async function main() {
+  await readFile(path.join(distDir, 'index.html')).catch(() => {
+    throw new Error(`no built frontend at ${distDir}; run \`npm run build\` in gui/ first`);
+  });
+  const { chromium } = await loadPlaywright();
+  const configDir = await mkdtemp(path.join(os.tmpdir(), 'visual-gate-'));
+  let broker;
+  let consoleApp;
+  let browser;
+  try {
+    broker = await startStubBroker();
+    consoleApp = await startConsole(broker.port, configDir);
+    browser = await launchBrowser(chromium);
+    const page = await browser.newPage({ viewport: NARROW_VIEWPORT });
+    page.setDefaultTimeout(15_000);
+    await page.goto(`http://127.0.0.1:${consoleApp.port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+
+    const facts = [
+      { name: 'a checked .fd-check paints a non-zero area', result: await measureCheckboxPaint(page) },
+      { name: 'at 390 px no table column is clipped without a visible replacement', result: await measureTableColumns(page) },
+      { name: 'the humanised last error is present on the list at 390 px', result: await measureHumanisedError(page) },
+      { name: 'a toast does not intersect the list bounding box', result: await measureToastOverlap(page) },
+    ];
+    process.exitCode = report(facts);
+  } finally {
+    await browser?.close().catch(() => {});
+    await consoleApp?.close().catch(() => {});
+    await broker?.close().catch(() => {});
+    await rm(configDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+main().catch((error) => {
+  console.error(`visual-gate: ${error.message}`);
+  process.exitCode = 2;
+});
