@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
-import { formatTime, kindLabel } from '../format.js';
+import { formatTime, humanise, kindLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -23,6 +23,12 @@ const props = defineProps({
   // Whether the raw JSON starts open. The escape hatch exists for the person who wants the
   // definition exactly as the engine holds it.
   showJson: { type: Boolean, default: false },
+  // The three results the page shows, given by a caller that already holds them. Same seam as
+  // `definition`: a server render never clicks Test or Run, so this is how the rendered result
+  // rows can be inspected without a browser. Left out, the page fills them itself.
+  testResult: { type: Object, default: undefined },
+  runResult: { type: Object, default: undefined },
+  history: { type: Array, default: undefined },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
@@ -33,9 +39,9 @@ const BLANK = { trigger: [{}], action: [{}] };
 const creating = computed(() => props.name === '');
 const definition = ref(props.definition ?? (creating.value ? BLANK : undefined));
 const hash = ref(undefined);
-const testResult = ref(undefined);
-const runResult = ref(undefined);
-const history = ref([]);
+const testResult = ref(props.testResult);
+const runResult = ref(props.runResult);
+const history = ref(props.history ?? []);
 const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
@@ -91,8 +97,42 @@ function partsText(described) {
  * @returns {string} the row label
  */
 function triggerLabel(trigger, index, total) {
-  const kind = kindLabel(trigger?.kind).replace(/^./, (first) => first.toUpperCase());
+  const kind = kindWord(trigger?.kind);
   return total > 1 ? `${kind} ${index + 1}` : kind;
+}
+
+/**
+ * The trigger kind as a capitalised word: `event`, `time` or `sun`, never the engine's spelling.
+ *
+ * @param {string|undefined} kind trigger kind as the extension reports it
+ * @returns {string} the word a person reads
+ */
+function kindWord(kind) {
+  return kindLabel(kind).replace(/^./, (first) => first.toUpperCase());
+}
+
+/**
+ * Engine text as a person reads it, with the known devices resolved.
+ *
+ * @param {string|undefined} text detail as the engine wrote it
+ * @returns {string} the same text, readable
+ */
+function readable(text) {
+  return humanise(text, { devices: props.discovery?.devices });
+}
+
+/**
+ * The pill colour for an event type, matching the event feed's vocabulary so the history below a
+ * feed reads in the same colours.
+ *
+ * @param {string} type event type as the extension records it
+ * @returns {string} pill modifier
+ */
+function pill(type) {
+  if (type === 'error') return 'fd-pill--crit';
+  if (type === 'conditions_failed') return 'fd-pill--warn';
+  if (type === 'ran') return 'fd-pill--ok';
+  return '';
 }
 
 /**
@@ -127,7 +167,9 @@ async function act(label, work) {
     emit('changed');
     error.value = undefined;
   } catch (failure) {
-    error.value = failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+    // The message, never the structured details: a person cannot read a JSON dump, and the
+    // server already puts what it wants said into the message.
+    error.value = failure.message;
   } finally {
     busy.value = undefined;
   }
@@ -171,7 +213,10 @@ function run() {
 }
 
 function askRemove() {
-  confirming.value = { title: `Remove “${props.name}”?`, body: 'The automation is deleted from automations.yaml and unregistered now.' };
+  confirming.value = {
+    title: `Remove “${props.name}”?`,
+    body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',
+  };
 }
 
 async function confirmRemove() {
@@ -309,7 +354,14 @@ onMounted(load);
           {{ active ? 'Disable' : 'Enable' }}
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="run">Run now</button>
+        <button
+          class="fd-btn fd-btn--sm"
+          :disabled="busy || !active"
+          :title="active ? undefined : 'Enable this automation first: an inactive one is not registered, so there is nothing to run.'"
+          @click="run"
+        >
+          Run now
+        </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="editing = true">Edit</button>
         <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove">Remove</button>
       </template>
@@ -323,9 +375,9 @@ onMounted(load);
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
     <div v-if="pendingFor" class="fd-card fd-row fd-row-wrap" data-testid="pending-for">
-      <span class="fd-label">for timer</span>
-      <span class="fd-mono">fires at {{ formatTime(pendingFor.fires_at) }}</span>
-      <span class="fd-muted">started {{ formatTime(pendingFor.started) }}</span>
+      <span class="fd-label">waiting to fire</span>
+      <span class="fd-mono">runs at {{ formatTime(pendingFor.fires_at) }}</span>
+      <span class="fd-muted">countdown started {{ formatTime(pendingFor.started) }}</span>
     </div>
 
     <div v-if="definition && !creating" class="fd-panel fd-stack">
@@ -375,12 +427,12 @@ onMounted(load);
       </div>
 
       <pre v-if="showJson" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
-    </div>
 
-    <template v-if="!creating">
-      <div class="fd-panel fd-stack" data-testid="test-panel">
+      <!-- Test, Run and History are the same automation seen three ways, so they are sections of
+           the Definition panel rather than panels of their own: one subject, one box. -->
+      <div class="fd-section fd-stack" data-testid="test-panel">
         <div class="fd-row">
-          <h2 class="fd-subtitle">Test</h2>
+          <h3 class="fd-subtitle">Test</h3>
           <span class="fd-spacer" />
           <span class="fd-note">Evaluates the trigger and every condition against current state. Runs nothing.</span>
         </div>
@@ -393,20 +445,20 @@ onMounted(load);
             </span>
           </div>
           <div v-for="trigger in testResult.triggers" :key="`tt${trigger.index}`" class="fd-card fd-mono">
-            [{{ trigger.kind }}] {{ trigger.detail }}
+            [{{ kindWord(trigger.kind) }}] {{ readable(trigger.detail) }}
           </div>
           <div v-for="condition in testResult.conditions" :key="`tc${condition.index}`" class="fd-card fd-mono">
-            <span class="fd-pill" :class="condition.result ? 'fd-pill--ok' : 'fd-pill--crit'" style="margin-right: var(--fd-2)">
-              {{ condition.result ? 'pass' : 'fail' }}
+            <span class="fd-pill" :class="condition.result ? 'fd-pill--ok' : 'fd-pill--warn'" style="margin-right: var(--fd-2)">
+              {{ condition.result ? 'met' : 'not met' }}
             </span>
-            {{ condition.detail }}
+            {{ readable(condition.detail) }}
           </div>
         </template>
       </div>
 
-      <div class="fd-panel fd-stack" data-testid="run-panel">
+      <div class="fd-section fd-stack" data-testid="run-panel">
         <div class="fd-row">
-          <h2 class="fd-subtitle">Run</h2>
+          <h3 class="fd-subtitle">Run</h3>
           <span class="fd-spacer" />
           <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
         </div>
@@ -415,6 +467,7 @@ onMounted(load);
           <div class="fd-row">
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
+          <div v-if="!runResult.ran" class="fd-note">The conditions did not pass, so nothing ran.</div>
           <div v-for="(described, index) in describedRun" :key="`ra${index}`" class="fd-row--entry">
             <span class="fd-entry-label">{{ actionLabel(index) }}</span>
             <div>
@@ -426,18 +479,18 @@ onMounted(load);
         </template>
       </div>
 
-      <div class="fd-panel fd-stack">
-        <h2 class="fd-subtitle">History</h2>
+      <div class="fd-section fd-stack" data-testid="history-panel">
+        <h3 class="fd-subtitle">History</h3>
         <div v-if="history.length === 0" class="fd-note">No event recorded for this automation yet.</div>
         <div v-else class="fd-feed">
           <div v-for="(event, index) in history.slice().reverse()" :key="`h${index}`" class="fd-feed-item">
             <span class="fd-muted">{{ formatTime(event.at) }}</span>
-            <span class="fd-tag">{{ eventTypeLabel(event.type) }}</span>
+            <span class="fd-pill" :class="pill(event.type)">{{ eventTypeLabel(event.type) }}</span>
             <span class="fd-mono">{{ describeEvent(event, { devices: discovery?.devices }) }}</span>
           </div>
         </div>
       </div>
-    </template>
+    </div>
 
     <div v-if="confirming" class="fd-scrim">
       <div
