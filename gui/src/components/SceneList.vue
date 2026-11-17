@@ -46,10 +46,35 @@ export function describeEntry(entry) {
   if (preset === '') return described;
   return { identifier: described.identifier, parts: [{ key: '', value: preset }, ...described.parts] };
 }
+
+/** What a scene card says when the read failed. It never claims the scene has no entries. */
+export const ENTRIES_FAILED_TEXT =
+  'The entries could not be read, so this card cannot say what the scene holds. The error above says why.';
+
+/** What a scene card says when the read is still in flight after the console's own patience. */
+export const ENTRIES_SLOW_TEXT = 'Still reading the entries: the z2auto extension has not answered yet.';
+
+/**
+ * The sentence a scene card owes its entries block, or undefined when the entries themselves are
+ * what the block should show.
+ *
+ * The read has three outcomes and only one of them is "this scene is empty". A card that prints the
+ * empty sentence for the other two tells a person their scenes lost their contents when nothing was
+ * read at all.
+ *
+ * @param {'loading'|'loaded'|'failed'} state what the entries read settled on
+ * @param {boolean} [slow] whether the read has outlasted the console's patience
+ * @returns {string|undefined} display text
+ */
+export function entriesNote(state, slow = false) {
+  if (state === 'failed') return ENTRIES_FAILED_TEXT;
+  if (state !== 'loading') return undefined;
+  return slow ? ENTRIES_SLOW_TEXT : 'Loading entries…';
+}
 </script>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
@@ -72,6 +97,9 @@ const props = defineProps({
   // The last Run answer. Same reason again: pressing Run needs a click, so a server render is given
   // the result it would have shown.
   runResult: { type: Object, default: undefined },
+  // What the entries read settled on. Same reason as `draft`: the read happens in `onMounted`, which
+  // a server render never runs, so this is how the failed and the in-flight cards can be inspected.
+  entriesState: { type: String, default: undefined },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
@@ -127,7 +155,18 @@ function partsText(described) {
 }
 
 const entries = ref({});
-const loaded = ref(false);
+// Three answers, because two of them are not "no entries". A read that failed says nothing about
+// what a scene holds; a read still in flight says even less. Collapsing both into an empty list made
+// the card state that a scene was empty while the extension was simply not answering.
+const readState = ref('loading');
+// What the card renders. The prop wins when a caller supplies it, which is how a server render
+// reaches the failed and in-flight cards without a mounted hook to run the read.
+const entriesState = computed(() => props.entriesState ?? readState.value);
+// A read that has not answered by now is reported as slow rather than left on a spinner forever:
+// the console says which side it is waiting on instead of implying there is nothing to show.
+const entriesSlow = ref(false);
+const ENTRIES_TIMEOUT_MS = 10_000;
+let entriesTimer;
 const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
@@ -156,15 +195,27 @@ const CARD_SUFFIX_STYLE = {
 };
 
 async function load() {
+  // Every read starts the clock again: a card that says "still reading" must stop saying it the
+  // moment a fresh answer arrives.
+  clearTimeout(entriesTimer);
+  entriesSlow.value = false;
+  readState.value = 'loading';
+  entriesTimer = setTimeout(() => {
+    if (readState.value === 'loading') entriesSlow.value = true;
+  }, ENTRIES_TIMEOUT_MS);
+  entriesTimer.unref?.();
   try {
     entries.value = await api.scenes();
     error.value = undefined;
+    readState.value = 'loaded';
   } catch (failure) {
+    // The list is unknown, not empty: the card says the entries could not be read and points at
+    // the error above, instead of claiming the scene has none.
     error.value = failure.message;
+    readState.value = 'failed';
   } finally {
-    // Either way the panel stops claiming to be loading: an unreadable scene list is reported,
-    // not rendered blank.
-    loaded.value = true;
+    clearTimeout(entriesTimer);
+    entriesTimer = undefined;
   }
 }
 
@@ -315,6 +366,8 @@ watch(confirming, async (value) => {
 });
 
 onMounted(load);
+
+onBeforeUnmount(() => clearTimeout(entriesTimer));
 </script>
 
 <template>
@@ -338,13 +391,21 @@ onMounted(load);
           <span class="fd-spacer" />
           <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
                name, three buttons and nothing inside is a scene the person cannot recognise. -->
-          <template v-if="loaded">
+          <template v-if="entriesState === 'loaded'">
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Run', name)" @click="run(name)">Run</button>
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
         </div>
-        <div v-if="!loaded" class="fd-empty" data-testid="scene-entries-loading">Loading entries…</div>
+        <!-- A failed read is not an empty scene. The card says which of the two it is, because a
+             person who reads "no entries" re-creates scenes that were never missing. -->
+        <div
+          v-if="entriesNote(entriesState, entriesSlow)"
+          class="fd-empty"
+          :data-testid="entriesState === 'failed' ? 'scene-entries-failed' : 'scene-entries-loading'"
+        >
+          {{ entriesNote(entriesState, entriesSlow) }}
+        </div>
         <template v-else>
           <div v-for="(described, index) in describedEntries(name)" :key="index" class="fd-row--entry" data-testid="scene-entry">
             <span class="fd-entry-label">Entry {{ index + 1 }}</span>
