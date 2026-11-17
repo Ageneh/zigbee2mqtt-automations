@@ -15,6 +15,11 @@
   /* Hairlines. Panels are separated by light, not by shadow. */
   --fd-line: rgba(255, 255, 255, 0.07);
   --fd-line-strong: rgba(255, 255, 255, 0.14);
+  /* A control's own edge. 1.4.11 asks 3:1 of a control's boundary; the 14 % white above composites
+     to 1.50:1 on surface-1 and 1.55:1 on surface-2, so a text input had no visible edge at all.
+     This opaque grey measures 4.13:1 on surface-1, 3.74:1 on surface-2 and 3.23:1 on the
+     --fd-surface-3 a button sits on. Panels keep the hairline; only form controls take this. */
+  --fd-control-line: #6f7884;
 
   /* Text: three steps only. */
   --fd-text: #eceff3;
@@ -24,10 +29,16 @@
 
   /* Accent: one, meaning "selected" or "press this". */
   --fd-accent: #266aea;
-  --fd-accent-hover: #3878ee;
+  /* 4.80:1 for the white label, above the 4.5:1 the 12 px button text needs. The old #3878ee
+     measured 4.13:1. Lighter than --fd-accent, so the hover still reads as a lift. */
+  --fd-accent-hover: #326ce2;
   --fd-accent-press: #1d58c7;
   --fd-accent-soft: rgba(38, 106, 234, 0.16);
-  --fd-accent-line: rgba(56, 120, 238, 0.55);
+  /* The focus ring is non-text: 1.4.11 asks 3:1 against the surface behind it. This opaque blue
+     measures 3.72:1 on --fd-surface-4 (the darkest surface) and 4.47:1 on --fd-surface-3. The
+     translucent 55 % form it replaces measured 1.8–2.2:1, and a solid --fd-accent only reaches
+     2.91:1 on surface-4, so the ring needs its own, lighter value rather than more alpha. */
+  --fd-accent-line: #5b8def;
   --fd-accent-ink: #cfe0ff;
 
   /* Semantic status: machine state only. */
@@ -136,7 +147,9 @@ a {
 .fd-shell {
   display: grid;
   grid-template-columns: var(--fd-side-w) 1fr;
-  grid-template-rows: var(--fd-topbar-h) 1fr;
+  /* `auto`, not the topbar height: the bar wraps at 320 px, and a fixed row would clip the
+     second line instead of growing. The bar keeps its height through min-height. */
+  grid-template-rows: auto 1fr;
   min-height: 100vh;
 }
 
@@ -144,8 +157,13 @@ a {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
+  /* The bar's min-content (logo + status pill + reload button) used to set the page's floor at
+     375 px. Wrapping lets the controls take a second line so the document fits 320 px. */
+  flex-wrap: wrap;
   gap: var(--fd-4);
-  padding: 0 var(--fd-6);
+  row-gap: var(--fd-2);
+  min-height: var(--fd-topbar-h);
+  padding: var(--fd-2) var(--fd-6);
   border-bottom: var(--fd-bw) solid var(--fd-line);
   background: var(--fd-surface-1);
 }
@@ -214,9 +232,13 @@ a {
   color: var(--fd-accent-ink);
 }
 
+/* A grid item's automatic minimum size is its min-content, which is what let a wide table push the
+   whole document past the viewport. Zero lets the cell shrink and the table scroll inside its
+   panel, as .fd-table-scroll already intends. */
 .fd-main {
   padding: var(--fd-6);
   overflow: auto;
+  min-width: 0;
 }
 
 /* --- primitives -------------------------------------------------------------------------- */
@@ -296,11 +318,26 @@ a {
   font-size: var(--fd-size-sm);
 }
 
+/* Visible to a screen reader, invisible on screen: the table's caption names the list without
+   adding a line above a heading that already says the same word. Same technique the card layout
+   uses for its hidden header row. */
+.fd-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .fd-btn {
   height: var(--fd-ctl-h);
   padding: 0 var(--fd-4);
   border-radius: var(--fd-r-control);
-  border: var(--fd-bw) solid var(--fd-line-strong);
+  border: var(--fd-bw) solid var(--fd-control-line);
   background: var(--fd-surface-3);
   color: var(--fd-text);
   cursor: pointer;
@@ -414,7 +451,7 @@ a {
   height: var(--fd-ctl-h);
   padding: 0 var(--fd-3);
   border-radius: var(--fd-r-control);
-  border: var(--fd-bw) solid var(--fd-line-strong);
+  border: var(--fd-bw) solid var(--fd-control-line);
   background: var(--fd-surface-2);
   color: var(--fd-text);
   min-width: 0;
@@ -448,7 +485,7 @@ a {
   width: 16px;
   height: 16px;
   margin: 0;
-  border: var(--fd-bw) solid var(--fd-line-strong);
+  border: var(--fd-bw) solid var(--fd-control-line);
   border-radius: var(--fd-r-seg);
   background: var(--fd-surface-3);
   cursor: pointer;
@@ -586,6 +623,9 @@ a {
   text-align: left;
   cursor: pointer;
   border-radius: var(--fd-r-seg);
+  /* A 20 px name was the only way into a row. 24 px is the smallest target 2.5.8 accepts without
+     leaning on its spacing exception; the row's 63 px pitch means the extra 4 px costs nothing. */
+  min-height: 24px;
 }
 
 .fd-linkish:hover {
@@ -597,12 +637,29 @@ a {
   box-shadow: var(--fd-focus-ring);
 }
 
+/* Narrow widths keep the single line: the column is hidden below 900 px and the row's sub-line
+   carries the text instead. */
 .fd-truncate {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fd-size-sm);
+}
+
+/* At 900 px and up the last-error column is on screen, so the 220 px cap is what made a long error
+   unreadable — it clipped to a tooltip. Lifting the cap alone would be worse: `nowrap` would size
+   the cell to one unbreakable line and the table would outgrow its panel. So the cap becomes a
+   wrapping measure instead: the text breaks, `anywhere` lets a 320-character error with no spaces
+   break too, and 40ch keeps the column from dominating the row. */
+@media (min-width: 900px) {
+  .fd-truncate {
+    max-width: 40ch;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* A wide table scrolls inside its panel instead of pushing the page sideways. */
@@ -742,7 +799,7 @@ a {
 @media (max-width: 720px) {
   .fd-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: var(--fd-topbar-h) auto 1fr;
+    grid-template-rows: auto auto 1fr;
   }
 
   .fd-side {
@@ -758,7 +815,7 @@ a {
   }
 
   .fd-topbar {
-    padding: 0 var(--fd-4);
+    padding: var(--fd-2) var(--fd-4);
     gap: var(--fd-3);
   }
 
