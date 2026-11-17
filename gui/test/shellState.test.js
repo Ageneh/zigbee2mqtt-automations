@@ -39,6 +39,19 @@ describe('listState', () => {
     assert.equal(state, 'loading');
   });
 
+  it('says loading, not waiting, when a slow link has not said yet whether the extension published', () => {
+    // The connection frame reaches the console long before the discovery body that carries
+    // `state_loaded`. Unknown is not the extension's "never published" verdict.
+    const state = listState({ connected: true, loaded: false, stateLoaded: undefined, stateStale: false, count: 0 });
+    assert.equal(state, 'loading');
+  });
+
+  it('says empty, not waiting, when a state body is held but the published flag is still in flight', () => {
+    // A state body is itself the extension's publish, so holding one settles the question.
+    const state = listState({ connected: true, loaded: true, stateLoaded: undefined, stateStale: false, count: 0 });
+    assert.equal(state, 'empty');
+  });
+
   it('says empty when the extension published an empty list', () => {
     const state = listState({ connected: true, loaded: true, stateLoaded: true, stateStale: false, count: 0 });
     assert.equal(state, 'empty');
@@ -102,8 +115,17 @@ describe('listStateText', () => {
     assert.match(listStateText('stale'), /has not republished since the connection dropped\. Last known\./);
   });
 
+  it('names the console, not the extension, while a slow link is still delivering the state', () => {
+    const text = listStateText('loading', { baseTopic: 'home/zigbee2mqtt' });
+    assert.match(text, /The console is connected and has not received the automations state from home\/zigbee2mqtt\/automations yet\./);
+    // A link that is merely slow must never accuse the extension of not publishing.
+    assert.doesNotMatch(text, /has not published/);
+    assert.doesNotMatch(text, /check that the extension is installed/i);
+    assert.doesNotMatch(text, /broker/i);
+  });
+
   it('says nothing for the states the screen already shows', () => {
-    for (const state of ['offline', 'loading', 'empty', 'ready']) {
+    for (const state of ['offline', 'empty', 'ready']) {
       assert.equal(listStateText(state), undefined);
     }
   });

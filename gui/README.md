@@ -138,12 +138,15 @@ loopback, drives it at 390 px and prints one line per fact:
 2. no table column is clipped or hidden at 390 px without its information appearing somewhere
    visible in the row;
 3. the humanised last error is present on the list at 390 px;
-4. a toast, when one is present, does not intersect the list's bounding box.
+4. the transient feedback the console has is visible at 390 px, and the reload result covers none of
+   the list's controls: the gate presses Reload and reads the reply, then opens an automation,
+   opens its editor and presses Save so the refusal lands in the editor's error slot.
 
-Facts 3 and 4 report `PENDING` while the element they measure is not in the console yet, so the
-gate starts enforcing them automatically once those packages land. Any `FAIL` makes the command
-exit non-zero. It is deliberately not part of `npm test`: it opens a browser and is run by hand
-per wave.
+Fact 3 reports `PENDING` while the element it measures is not in the console yet, so the gate
+starts enforcing it automatically once that package lands. Fact 4 drives the controls that produce
+its elements, so it always has something to measure and can always fail: a gate fact that can never
+fail is worse than three facts. Any `FAIL` makes the command exit non-zero. It is deliberately not
+part of `npm test`: it opens a browser and is run by hand per wave.
 
 No dependency is added for it. `playwright` is resolved from this package when present and
 otherwise from the newest `~/.npm/_npx/*` cache entry, and the browser is the installed Google

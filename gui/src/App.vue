@@ -62,7 +62,9 @@ const listState = computed(() =>
   computeListState({
     connected: connected.value,
     loaded: loaded.value,
-    stateLoaded: discovery.value?.state_loaded === true,
+    // Left as `undefined` until discovery answers: `false` is the extension's own "I have never
+    // published", and a slow link must not be mistaken for that verdict.
+    stateLoaded: discovery.value?.state_loaded,
     stateStale: discovery.value?.state_stale === true,
     count: automations.value.length,
   }),

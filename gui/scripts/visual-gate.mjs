@@ -10,11 +10,12 @@
  *   1. A checked `.fd-check` paints a non-zero area.
  *   2. At 390 px, no table column is clipped without a visible replacement for its information.
  *   3. The humanised last error is present somewhere on the list at 390 px.
- *   4. A toast, when one is present, does not intersect the list's bounding box.
+ *   4. The transient feedback the console really has is visible at 390 px, and the reload result
+ *      covers none of the list's controls: the reload reply and the editor's refusal slot.
  *
- * Facts 3 and 4 report PENDING when the element they measure is not in the console yet, so the
- * gate is honest about what it cannot see and starts enforcing automatically once that package
- * lands.
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Fact 4 drives the
+ * controls that produce its elements, so it always has something to measure and can always fail:
+ * a gate fact that can never fail is worse than no fact at all.
  *
  * Invocation (no new dependency; Playwright comes from the machine's npx cache)
  *
@@ -67,6 +68,16 @@ const DEVICES = [
 
 const LAST_ERROR_MESSAGE = 'config validation error: action[0] payload_off is not a valid payload for #lamp_hall#';
 
+// The definition the editor opens for a row. Only its shape matters: the stub answers validation
+// itself, so the editor needs rows to build and nothing more.
+const DEFINITION = {
+  trigger: [{ time: '07:00' }],
+  action: [{ entity: 'lamp_hall', payload: { state: 'ON' } }],
+};
+
+// What the stub answers a save with. A refusal is the editor's error slot, which fact 4 measures.
+const SAVE_REFUSAL = 'The extension refused the write: “lamp_hall” is not in its device list.';
+
 // Plausible retained state: one row per fact the list can show, including the last error the
 // humanisation check reads.
 const STATE = {
@@ -100,6 +111,18 @@ const STATE = {
     },
   ],
   scenes: [{ name: 'Evening', entries: [] }],
+};
+
+// The stub's answers, by operation. Everything the gate drives is listed; the rest is a bare `ok`
+// so an unvisited route cannot fail the gate by timeout.
+const ANSWERS = {
+  reload: { status: 'ok', data: { automations: STATE.automations.length, scenes: STATE.scenes.length, errors: [] } },
+  read: { status: 'ok', data: { hash: 'hash-evening-scene', definition: DEFINITION } },
+  // The history op answers with the list itself, not a wrapper: the detail page assigns it straight
+  // to the array it renders.
+  history: { status: 'ok', data: [] },
+  validate: { status: 'ok', data: { valid: true } },
+  save: { status: 'error', error: SAVE_REFUSAL },
 };
 
 /**
@@ -264,6 +287,22 @@ async function startStubBroker() {
   await publish(`${BASE_TOPIC}/bridge/groups`, []);
   await publish(`${BASE_TOPIC}/bridge/info`, { version: '2.0.0', permit_join: false });
   await publish(`${BASE_TOPIC}/bridge/state`, { state: 'online' });
+
+  // Fact 4 presses the controls that produce transient feedback, so the stub answers the requests
+  // behind them: a reload that succeeds, a read and a history the editor page needs, and a save
+  // the extension refuses — the refusal is what lands in the editor's error slot.
+  await client.subscribeAsync(`${PREFIX}/request/+`);
+  client.on('message', (topic, payload) => {
+    const op = topic.slice(`${PREFIX}/request/`.length);
+    let transaction;
+    try {
+      transaction = JSON.parse(payload.toString()).transaction;
+    } catch {
+      return;
+    }
+    const answer = ANSWERS[op] ?? { status: 'ok', data: {} };
+    client.publish(`${PREFIX}/response/${op}`, JSON.stringify({ ...answer, transaction }), { qos: 1 });
+  });
 
   return {
     port,
@@ -488,32 +527,87 @@ async function measureHumanisedError(page) {
 }
 
 /**
- * Fact 4: a toast, when one is present, does not intersect the list's bounding box.
+ * Fact 4: the transient feedback the console really has is visible at 390 px, and the reload result
+ * covers none of the list's controls.
+ *
+ * Both halves are driven, not waited for: the gate presses Reload and reads the reply, then opens an
+ * automation, opens its editor and presses Save so the stub's refusal lands in the editor's error
+ * slot. The reload result is an overlay, so it is the one that can hide a control; the editor's slot
+ * lives inside a dialog and only has to be visible.
  *
  * @param {import('playwright').Page} page driven page
- * @returns {Promise<{pass: boolean, pending?: boolean, detail: string}>} the measurement
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
  */
-async function measureToastOverlap(page) {
-  const report = await page.evaluate(() => {
-    const toast = Array.from(document.querySelectorAll('.fd-toast')).find((element) => {
+async function measureTransientFeedback(page) {
+  await page.getByRole('button', { name: 'Reload from disk' }).click();
+  await page.locator('[data-testid="reload-result"]').waitFor({ state: 'visible', timeout: 15_000 });
+
+  const reload = await page.evaluate(() => {
+    const toast = document.querySelector('[data-testid="reload-result"]');
+    const table = document.querySelector('[data-testid="automations"]');
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
       const rect = element.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).display !== 'none';
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    if (!toast || !table) return { toast: false, table: Boolean(table) };
+    const box = toast.getBoundingClientRect();
+    // The list's interactive area is every control a person can press inside the table: the row
+    // buttons that open an automation, and anything else focusable beside them.
+    const controls = Array.from(table.querySelectorAll('button, a, input, select, textarea')).filter(isVisible);
+    const covered = controls.filter((element) => {
+      const control = element.getBoundingClientRect();
+      const overlapX = Math.min(box.right, control.right) - Math.max(box.left, control.left);
+      const overlapY = Math.min(box.bottom, control.bottom) - Math.max(box.top, control.top);
+      return overlapX > 0 && overlapY > 0;
     });
-    if (!toast) return { present: false };
-    const list =
-      document.querySelector('[data-testid="automations"]')?.closest('.fd-table-scroll') ??
-      document.querySelector('[data-testid="automations"]');
-    if (!list) return { present: true, list: false };
-    const a = toast.getBoundingClientRect();
-    const b = list.getBoundingClientRect();
-    const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-    const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-    return { present: true, list: true, overlap: overlapX > 0 && overlapY > 0 ? overlapX * overlapY : 0 };
+    return {
+      toast: isVisible(toast),
+      table: true,
+      text: toast.textContent.replace(/\s+/g, ' ').trim(),
+      controls: controls.length,
+      covered: covered.map((element) => element.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)),
+    };
   });
 
-  if (!report.present) return { pass: false, pending: true, detail: 'no toast element in the console (toast package in flight)' };
-  if (!report.list) return { pass: false, detail: 'toast is present but the list is not on the page' };
-  return { pass: report.overlap === 0, detail: `toast/list overlap ${Math.round(report.overlap)} px²` };
+  if (!reload.table) return { pass: false, detail: 'the list is not on the page when the reload result appears' };
+  if (!reload.toast) return { pass: false, detail: 'pressing Reload produced no visible reload result at 390 px' };
+  if (reload.covered.length > 0) {
+    return {
+      pass: false,
+      detail: `the reload result covers ${reload.covered.length} list control(s): ${reload.covered.join(', ')}`,
+    };
+  }
+
+  await page.locator('[data-testid="automations"] tbody tr button').first().click();
+  // The detail page reads the definition and its history before it settles, and every render
+  // replaces its header buttons: wait for the definition panel so the click lands on a stable one.
+  await page.getByRole('heading', { name: 'Definition' }).waitFor({ state: 'visible', timeout: 15_000 });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('.fd-scrim .fd-error').waitFor({ state: 'visible', timeout: 15_000 });
+
+  const editor = await page.evaluate(() => {
+    const slot = document.querySelector('.fd-scrim .fd-error');
+    if (!slot) return { present: false };
+    const style = getComputedStyle(slot);
+    const rect = slot.getBoundingClientRect();
+    return {
+      present: true,
+      visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+      text: slot.textContent.replace(/\s+/g, ' ').trim(),
+    };
+  });
+
+  if (!editor.present) return { pass: false, detail: 'the refused save left no editor error slot' };
+  if (!editor.visible) return { pass: false, detail: 'the editor error slot is not visible at 390 px' };
+
+  return {
+    pass: true,
+    detail:
+      `the reload result is visible (“${reload.text}”) and covers none of the list's ${reload.controls} control(s); ` +
+      `the editor error slot is visible (“${editor.text.slice(0, 60)}”)`,
+  };
 }
 
 /**
@@ -573,7 +667,10 @@ async function main() {
       { name: 'a checked .fd-check paints a non-zero area', result: await measureCheckboxPaint(page) },
       { name: 'at 390 px no table column is clipped without a visible replacement', result: await measureTableColumns(page) },
       { name: 'the humanised last error is present on the list at 390 px', result: await measureHumanisedError(page) },
-      { name: 'a toast does not intersect the list bounding box', result: await measureToastOverlap(page) },
+      {
+        name: 'the transient feedback is visible and the reload result covers no list control',
+        result: await measureTransientFeedback(page),
+      },
     ];
     process.exitCode = report(facts);
   } finally {

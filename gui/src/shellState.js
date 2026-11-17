@@ -20,18 +20,25 @@ export const FEED_LIMIT = 200;
  * fact, a missing connection the next, and only then does the console distinguish "the extension
  * never published" (waiting) from "we have not received what it published yet" (loading).
  *
+ * The distinction between waiting and loading rests on `stateLoaded`, and "we do not know yet" is
+ * not "never published". On a throttled link the connection frame arrives long before the body that
+ * says whether the extension has published, so an unknown `stateLoaded` while the console is
+ * connected is loading — the console has not received its own service's answer — never waiting. A
+ * console that accused the extension on every slow link would be wrong exactly when it is slowest.
+ *
  * @param {{connected?: boolean, loaded?: boolean, stateLoaded?: boolean, stateStale?: boolean, count?: number}} input
  *   `connected` is the broker connection, `loaded` whether the console holds a state body,
- *   `stateLoaded` whether the extension has ever published one, `stateStale` whether that
- *   published copy predates a dropped connection, `count` how many automations the console holds
+ *   `stateLoaded` whether the extension has ever published one, or undefined when the console has
+ *   not been told yet, `stateStale` whether that published copy predates a dropped connection,
+ *   `count` how many automations the console holds
  * @returns {'offline'|'waiting'|'loading'|'stale'|'empty'|'ready'} the one state
  */
 export function listState({ connected, loaded, stateLoaded, stateStale, count } = {}) {
   if (stateStale === true) return 'stale';
   if (connected !== true) return 'offline';
-  if (loaded !== true) return stateLoaded === true ? 'loading' : 'waiting';
+  if (loaded !== true) return stateLoaded === false ? 'waiting' : 'loading';
   if ((count ?? 0) > 0) return 'ready';
-  return stateLoaded === true ? 'empty' : 'waiting';
+  return stateLoaded === false ? 'waiting' : 'empty';
 }
 
 /**
@@ -61,6 +68,13 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
       return `${first} Zigbee2MQTT is not answering either, so check that it is running and that the extension is installed.`;
     }
     return `${first} It publishes on start and when its files change. Check that the extension is installed.`;
+  }
+  if (state === 'loading') {
+    // The console is connected and the extension has either published or not been heard from yet:
+    // what is missing is the state body, and it is missing on this side of the link. The sentence
+    // names the console as the one still waiting, so a slow link never reads as an accusation.
+    const topic = `${baseTopic}/automations`;
+    return `The console is connected and has not received the automations state from ${topic} yet.`;
   }
   if (state === 'stale') return `${baseTopic} has not republished since the connection dropped. Last known.`;
   return undefined;
