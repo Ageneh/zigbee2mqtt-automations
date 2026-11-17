@@ -55,10 +55,10 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
     const first = `The automations extension has not published on ${topic} yet.`;
     if (reachable === true) {
       const devices = plural(deviceCount ?? 0, 'device', 'devices');
-      return `${first} zigbee2mqtt is answering (${devices}), so check that the extension is installed.`;
+      return `${first} Zigbee2MQTT is answering (${devices}), so check that the extension is installed.`;
     }
     if (reachable === false) {
-      return `${first} zigbee2mqtt is not answering either, so check that it is running and that the extension is installed.`;
+      return `${first} Zigbee2MQTT is not answering either, so check that it is running and that the extension is installed.`;
     }
     return `${first} It publishes on start and when its files change. Check that the extension is installed.`;
   }

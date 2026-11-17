@@ -44,8 +44,8 @@ describe('entityGroups', () => {
     const groups = entityGroups(withDevice('Mystery', { supported: false }));
     const option = byValue(groups[0].items).Mystery;
     assert.equal(option.disabled, true);
-    assert.equal(option.hint, 'not supported by zigbee2mqtt');
-    assert.match(option.label, /\(not supported by zigbee2mqtt\)$/);
+    assert.equal(option.hint, 'not supported by Zigbee2MQTT');
+    assert.match(option.label, /\(not supported by Zigbee2MQTT\)$/);
   });
 
   it('marks a disabled device and makes it unselectable', () => {
@@ -96,19 +96,19 @@ describe('entityGroups when the picker would be empty (M3)', () => {
     return groups[0];
   }
 
-  it('says zigbee2mqtt has not reported anything yet', () => {
-    assert.match(noticeGroup(undefined).label, /^zigbee2mqtt has not reported anything yet\./);
+  it('says Zigbee2MQTT has not reported anything yet', () => {
+    assert.match(noticeGroup(undefined).label, /^Zigbee2MQTT has not reported anything yet\./);
   });
 
   it('says the bridge is not answering when it is not reachable', () => {
     const label = noticeGroup({ reachable: false, devices: [], groups: [], config_entities: [] }).label;
-    assert.match(label, /^zigbee2mqtt isn't answering/);
+    assert.match(label, /^Zigbee2MQTT isn't answering/);
     assert.match(label, /Discovery page/);
   });
 
-  it('says a fresh zigbee2mqtt is not reporting devices yet', () => {
+  it('says a fresh Zigbee2MQTT is not reporting devices yet', () => {
     const label = noticeGroup({ reachable: true, devices: [], groups: [], config_entities: [] }).label;
-    assert.match(label, /^zigbee2mqtt is not reporting devices yet\./);
+    assert.match(label, /^Zigbee2MQTT is not reporting devices yet\./);
     assert.match(label, /pair the device on the Discovery page/);
   });
 
@@ -124,7 +124,7 @@ describe('entityGroups when the picker would be empty (M3)', () => {
     assert.match(two, /2 devices without a name yet/);
   });
 
-  it('keeps the vocabulary zigbee2mqtt, never z2m', () => {
+  it('keeps the vocabulary Zigbee2MQTT, never z2m', () => {
     for (const discovery of [undefined, { reachable: false }, { reachable: true, devices: [] }]) {
       assert.doesNotMatch(noticeGroup(discovery).label, /z2m/);
     }

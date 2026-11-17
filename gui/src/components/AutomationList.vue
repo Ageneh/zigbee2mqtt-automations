@@ -68,7 +68,7 @@ function errorText(automation) {
          are the two sentences only the list can say. Each is a narrow live region of its own, so a
          change of state is announced without re-reading the table. -->
     <div v-if="state === 'offline'" class="fd-empty" role="status">
-      The console hasn't heard from zigbee2mqtt yet. The list appears as soon as it publishes the
+      The console hasn't heard from Zigbee2MQTT yet. The list appears as soon as it publishes the
       automations.
     </div>
     <div v-else-if="state === 'loading'" class="fd-empty" role="status">Loading automations…</div>

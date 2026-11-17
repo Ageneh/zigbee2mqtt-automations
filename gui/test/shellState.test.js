@@ -78,18 +78,18 @@ describe('listStateText', () => {
     assert.match(listStateText('waiting'), /The automations extension has not published on zigbee2mqtt\/automations yet\./);
   });
 
-  it('says which half is missing: zigbee2mqtt answers, the extension does not', () => {
+  it('says which half is missing: Zigbee2MQTT answers, the extension does not', () => {
     const text = listStateText('waiting', { baseTopic: 'zigbee2mqtt', reachable: true, deviceCount: 3 });
-    assert.match(text, /zigbee2mqtt is answering \(3 devices\)/);
+    assert.match(text, /Zigbee2MQTT is answering \(3 devices\)/);
     assert.match(text, /so check that the extension is installed/);
-    // One component per sentence: the extension publishes, zigbee2mqtt answers.
-    assert.doesNotMatch(text, /zigbee2mqtt has not published/);
+    // One component per sentence: the extension publishes, Zigbee2MQTT answers.
+    assert.doesNotMatch(text, /Zigbee2MQTT has not published/);
     assert.match(listStateText('waiting', { reachable: true, deviceCount: 1 }), /answering \(1 device\)/);
   });
 
-  it('does not claim zigbee2mqtt is answering when it is not', () => {
+  it('does not claim Zigbee2MQTT is answering when it is not', () => {
     const text = listStateText('waiting', { baseTopic: 'zigbee2mqtt', reachable: false });
-    assert.match(text, /zigbee2mqtt is not answering either/);
+    assert.match(text, /Zigbee2MQTT is not answering either/);
     assert.doesNotMatch(text, /is answering/);
   });
 

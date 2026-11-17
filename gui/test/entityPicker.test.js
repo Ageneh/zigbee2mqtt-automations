@@ -38,7 +38,7 @@ describe('EntityPicker', () => {
     const html = await render({ options: entityGroups({ reachable: true, devices: [], groups: [], config_entities: [] }) });
     const notice = html.slice(html.indexOf('data-testid="entity-picker-notice"'));
     assert.notEqual(notice, '', 'the notice is rendered');
-    assert.match(notice, /zigbee2mqtt is not reporting devices yet/);
+    assert.match(notice, /Zigbee2MQTT is not reporting devices yet/);
     assert.doesNotMatch(html, /<optgroup/, 'a notice is not an option group');
     assert.match(html, /Type a name/, 'the manual escape hatch stays');
   });

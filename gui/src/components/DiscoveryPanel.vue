@@ -113,9 +113,9 @@ function capabilityList(device) {
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">Discovery</h1>
       <span class="fd-pill" :class="reachable ? 'fd-pill--ok' : 'fd-pill--warn'">
-        {{ reachable ? 'zigbee2mqtt answering' : 'zigbee2mqtt not answering' }}
+        {{ reachable ? 'Zigbee2MQTT answering' : 'Zigbee2MQTT not answering' }}
       </span>
-      <span class="fd-mono fd-muted" data-testid="bridge-state">zigbee2mqtt: {{ discovery?.bridge_state ?? 'unknown' }}</span>
+      <span class="fd-mono fd-muted" data-testid="bridge-state">Zigbee2MQTT: {{ discovery?.bridge_state ?? 'unknown' }}</span>
       <span class="fd-spacer" />
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="emit('changed')">Refresh</button>
     </div>
@@ -124,14 +124,14 @@ function capabilityList(device) {
 
     <div v-if="discovery?.rejections?.length" class="fd-panel fd-panel--warn" data-testid="discovery-rejections" role="alert">
       <div v-for="rejection in discovery.rejections" :key="rejection.topic">
-        zigbee2mqtt sent data the console couldn't read
+        Zigbee2MQTT sent data the console couldn't read
         ({{ rejectionSubject(rejection.topic) }}, {{ clock(rejection.at) }}). The list below is the last
         version that arrived intact, so it may be out of date.
       </div>
     </div>
 
     <div v-if="!reachable" class="fd-panel fd-panel--warn" data-testid="discovery-banner">
-      zigbee2mqtt isn't answering, so this is not the live network. The lists below come from
+      Zigbee2MQTT isn't answering, so this is not the live network. The lists below come from
       automations.yaml.
       <template v-if="discovery?.last_read">Last successful read: {{ formatTime(discovery.last_read) }}.</template>
       <template v-else>No bridge read has succeeded yet.</template>
@@ -158,7 +158,7 @@ function capabilityList(device) {
           class="fd-btn fd-btn--sm fd-btn--primary"
           data-testid="pairing-open"
           :disabled="busy || !reachable || permitActive"
-          :title="!connected ? 'The broker is not connected' : !reachable ? 'zigbee2mqtt is not answering' : ''"
+          :title="!connected ? 'The broker is not connected' : !reachable ? 'Zigbee2MQTT is not answering' : ''"
           @click="openPairing"
         >
           Open pairing (4 min)
@@ -176,7 +176,7 @@ function capabilityList(device) {
         Not connected to the broker, so pairing is off.
       </div>
       <div v-else-if="!reachable" class="fd-note" data-testid="pairing-disabled-reason">
-        zigbee2mqtt isn't answering, so the pairing window is unknown and can't be changed.
+        Zigbee2MQTT isn't answering, so the pairing window is unknown and can't be changed.
       </div>
       <!-- W2-14: while the window is open the person is holding the device, so the note is the
            procedure, not a description of the button that started it. -->
@@ -186,7 +186,7 @@ function capabilityList(device) {
         now if you press Close now.
       </div>
       <div v-else class="fd-note" data-testid="pairing-guidance">
-        Opens zigbee2mqtt's pairing window for four minutes. Nothing happens until you press this.
+        Opens Zigbee2MQTT's pairing window for four minutes. Nothing happens until you press this.
       </div>
     </div>
 
@@ -196,7 +196,7 @@ function capabilityList(device) {
         <span v-if="!reachable" class="fd-pill fd-pill--warn" data-testid="devices-stale">last known — not current</span>
       </h2>
       <div v-if="!discovery?.devices?.length" class="fd-note">
-        {{ reachable ? 'zigbee2mqtt reports no devices.' : 'No live devices; see the config-file names below.' }}
+        {{ reachable ? 'Zigbee2MQTT reports no devices.' : 'No live devices; see the config-file names below.' }}
       </div>
       <div v-for="device in discovery?.devices ?? []" :key="device.ieee_address" class="fd-card fd-stack">
         <div class="fd-row fd-row-wrap">
@@ -204,7 +204,7 @@ function capabilityList(device) {
           <span class="fd-mono fd-muted">{{ device.ieee_address }}</span>
           <span v-if="device.model" class="fd-tag">{{ device.model }}</span>
           <span v-if="device.supported === false" class="fd-pill fd-pill--warn" data-testid="device-unsupported">
-            not supported by zigbee2mqtt
+            not supported by Zigbee2MQTT
           </span>
           <span v-if="device.disabled === true" class="fd-pill" data-testid="device-disabled">disabled</span>
         </div>
@@ -234,10 +234,10 @@ function capabilityList(device) {
       <!-- M3: these are zigbee2mqtt's own device and group scenes, not the scenes.yaml entries the
            Scenes page lists and the engine validates. Same word, different list; the title says so. -->
       <h2 class="fd-subtitle" data-testid="discovery-scenes-title">
-        Scenes in zigbee2mqtt (not usable in automations)
+        Scenes in Zigbee2MQTT (not usable in automations)
         <span class="fd-pill">{{ scenes.length }}</span>
       </h2>
-      <div v-if="!scenes.length" class="fd-note">No scenes reported by zigbee2mqtt.</div>
+      <div v-if="!scenes.length" class="fd-note">No scenes reported by Zigbee2MQTT.</div>
       <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
         <strong>{{ scene.name }}</strong>
         <span class="fd-pill">{{ scene.source }}</span>

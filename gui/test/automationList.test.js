@@ -120,7 +120,7 @@ describe('AutomationList', () => {
 
   it('renders each list state the shell hands it', async () => {
     const offline = await render(components.AutomationList, { automations: [], listState: 'offline' });
-    assert.match(offline, /hasn&#39;t heard from zigbee2mqtt yet/);
+    assert.match(offline, /hasn&#39;t heard from Zigbee2MQTT yet/);
     assert.match(offline, /appears as soon as it publishes the automations/);
 
     const loading = await render(components.AutomationList, { automations: [], listState: 'loading' });

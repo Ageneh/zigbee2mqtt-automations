@@ -88,12 +88,12 @@ describe('DiscoveryPanel', () => {
     assert.doesNotMatch(tag, /style=|#b26b00|var\(--fd-warn,/);
   });
 
-  // M3: the panel's scene list is zigbee2mqtt's own, not the scenes.yaml list the Scenes page
+  // M3: the panel's scene list is Zigbee2MQTT's own, not the scenes.yaml list the Scenes page
   // shows. A title that just says "Scenes 0" reads as "your scenes are gone".
-  it('names the scene block as zigbee2mqtt\'s own, not the automation scenes', async () => {
+  it('names the scene block as Zigbee2MQTT\'s own, not the automation scenes', async () => {
     const html = await render(components.DiscoveryPanel, { discovery: model() });
-    assert.match(html, /Scenes in zigbee2mqtt \(not usable in automations\)/);
-    assert.match(html, /No scenes reported by zigbee2mqtt\./);
+    assert.match(html, /Scenes in Zigbee2MQTT \(not usable in automations\)/);
+    assert.match(html, /No scenes reported by Zigbee2MQTT\./);
   });
 
   // WP-11: `1 members` is what a template, not a person, writes.
@@ -124,10 +124,10 @@ describe('DiscoveryPanel', () => {
         ],
       }),
     });
-    assert.match(html, /data-testid="device-unsupported"[^>]*>[\s\S]*?not supported by zigbee2mqtt/);
+    assert.match(html, /data-testid="device-unsupported"[^>]*>[\s\S]*?not supported by Zigbee2MQTT/);
     assert.match(html, /data-testid="device-disabled"/);
     const lamp = html.slice(html.indexOf('Lamp</strong>'));
-    assert.doesNotMatch(lamp.slice(0, lamp.indexOf('</div>')), /not supported by zigbee2mqtt|device-disabled/);
+    assert.doesNotMatch(lamp.slice(0, lamp.indexOf('</div>')), /not supported by Zigbee2MQTT|device-disabled/);
   });
 
   // WP-11: the panel held a raw ISO stamp and printed it. The formatter owns the shape.
@@ -140,7 +140,7 @@ describe('DiscoveryPanel', () => {
     );
     assert.doesNotMatch(html, /2026-11-17T22:41:03\.000Z/);
     assert.ok(html.includes(formatTime(read)), 'the banner shows the formatted read time');
-    assert.match(html, /zigbee2mqtt isn't answering/);
+    assert.match(html, /Zigbee2MQTT isn't answering/);
   });
 
   // WP-11: the rejection banner names the payload and the time, not the parser exception and the
@@ -156,7 +156,7 @@ describe('DiscoveryPanel', () => {
         }),
       }),
     );
-    assert.match(html, /zigbee2mqtt sent data the console couldn't read/);
+    assert.match(html, /Zigbee2MQTT sent data the console couldn't read/);
     assert.match(html, /\(devices, \d{1,2}:\d{2}\)/);
     assert.doesNotMatch(html, /Unexpected token/);
     assert.doesNotMatch(html, /bridge\/devices/);
@@ -184,15 +184,15 @@ describe('DiscoveryPanel', () => {
       }),
     );
     const guidance = html.slice(html.indexOf('data-testid="pairing-guidance"'));
-    assert.match(guidance, /Opens zigbee2mqtt's pairing window for four minutes/);
+    assert.match(guidance, /Opens Zigbee2MQTT's pairing window for four minutes/);
     assert.doesNotMatch(guidance, /hold the device's pairing button/);
   });
 
-  // WP-11: the vocabulary is zigbee2mqtt in copy; `broker` stays in the connection indicator only.
-  it('calls it zigbee2mqtt, not z2m', async () => {
+  // WP-11: the vocabulary is Zigbee2MQTT in copy; `broker` stays in the connection indicator only.
+  it('calls it Zigbee2MQTT, not z2m', async () => {
     const html = await render(components.DiscoveryPanel, { discovery: model() });
-    assert.match(html, /zigbee2mqtt answering/);
-    assert.match(html, /zigbee2mqtt: online/);
+    assert.match(html, /Zigbee2MQTT answering/);
+    assert.match(html, /Zigbee2MQTT: online/);
     assert.doesNotMatch(html, /z2m/);
   });
 

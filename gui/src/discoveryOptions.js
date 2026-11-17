@@ -23,15 +23,15 @@ function marker(hint) {
  * @returns {string} one sentence naming the reason and the escape hatch
  */
 export function entityGroupsNotice(discovery) {
-  if (!discovery) return 'zigbee2mqtt has not reported anything yet. You can type a name.';
+  if (!discovery) return 'Zigbee2MQTT has not reported anything yet. You can type a name.';
   if (discovery.reachable !== true) {
-    return "zigbee2mqtt isn't answering, so there is no live list. You can type a name, or pair the device on the Discovery page.";
+    return "Zigbee2MQTT isn't answering, so there is no live list. You can type a name, or pair the device on the Discovery page.";
   }
   const unnamed = (discovery.devices ?? []).filter((device) => !device?.friendly_name).length;
   if (unnamed > 0) {
-    return `zigbee2mqtt reports ${unnamed} device${unnamed === 1 ? '' : 's'} without a name yet, so nothing can be picked. You can type a name.`;
+    return `Zigbee2MQTT reports ${unnamed} device${unnamed === 1 ? '' : 's'} without a name yet, so nothing can be picked. You can type a name.`;
   }
-  return 'zigbee2mqtt is not reporting devices yet. You can type a name, or pair the device on the Discovery page.';
+  return 'Zigbee2MQTT is not reporting devices yet. You can type a name, or pair the device on the Discovery page.';
 }
 
 /**
@@ -53,7 +53,7 @@ export function entityGroups(discovery) {
         const model = device.model ? ` — ${device.model}` : '';
         let hint;
         if (stale) hint = 'not current';
-        else if (device.supported === false) hint = 'not supported by zigbee2mqtt';
+        else if (device.supported === false) hint = 'not supported by Zigbee2MQTT';
         else if (device.disabled === true) hint = 'disabled';
         return {
           value: device.friendly_name,
@@ -87,7 +87,7 @@ export function entityGroups(discovery) {
   const fallback = (discovery.config_entities ?? []).filter((name) => !seen.has(name));
   if (fallback.length > 0) {
     groups.push({
-      label: discovery.reachable ? 'From config file (not in live state)' : 'From config file (z2m not reachable)',
+      label: discovery.reachable ? 'From config file (not in live state)' : 'From config file (Zigbee2MQTT not reachable)',
       items: fallback.map((name) => ({ value: name, label: name, disabled: false })),
     });
   }
