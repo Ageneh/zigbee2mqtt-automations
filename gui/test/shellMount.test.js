@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { listState, listStateText, mergeHistory, startShell } from '../src/shellState.js';
+
+// The shell's mount order, exercised through the function App.vue's `onMounted` calls. The bug this
+// guards was an ordering bug, so a unit test of `listState` alone cannot catch it: what matters is
+// whether the connection frame can arrive while the initial bodies are still in flight.
+
+const LOADING = 'The console is connected and has not received the automations state from zigbee2mqtt/automations yet.';
+
+/**
+ * A promise whose settlement the test controls.
+ *
+ * @returns {{promise: Promise<unknown>, resolve: (value?: unknown) => void, reject: (reason?: unknown) => void}} the deferred
+ */
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/**
+ * A shell whose state, discovery and history answers are the test's to settle.
+ *
+ * @param {{state?: Promise<unknown>, discovery?: Promise<unknown>, history?: Promise<unknown>}} [bodies] the answers
+ * @returns {object} the shell's refs, the fake api, and the fake stream
+ */
+function makeShell(bodies = {}) {
+  const shell = {
+    state: { value: undefined },
+    discovery: { value: undefined },
+    events: { value: [] },
+    connected: { value: false },
+    error: { value: undefined },
+    liveError: { value: undefined },
+  };
+  const calls = [];
+  const api = {
+    state: () => {
+      calls.push('state');
+      return bodies.state ?? Promise.resolve({ automations: [], scenes: [] });
+    },
+    discovery: () => {
+      calls.push('discovery');
+      return bodies.discovery ?? Promise.resolve({ devices: [], reachable: true, state_loaded: false });
+    },
+    history: () => {
+      calls.push('history');
+      return bodies.history ?? Promise.resolve([]);
+    },
+  };
+  const stream = { handlers: undefined, closed: false, close() { this.closed = true; } };
+  let subscriptions = 0;
+  const subscribe = (handlers) => {
+    subscriptions += 1;
+    calls.push('subscribe');
+    stream.handlers = handlers;
+    return stream;
+  };
+  return { shell, api, subscribe, stream, calls, subscriptions: () => subscriptions };
+}
+
+/**
+ * The sentence the screen would show for the shell's current refs.
+ *
+ * @param {object} refs the shell's refs
+ * @returns {string|undefined} display text
+ */
+function sentence({ state, discovery, connected, events }) {
+  const automations = state.value?.automations ?? [];
+  return listStateText(
+    listState({
+      connected: connected.value,
+      loaded: state.value !== undefined,
+      stateLoaded: discovery.value?.state_loaded,
+      stateStale: discovery.value?.state_stale === true,
+      count: automations.length,
+    }),
+    {
+      baseTopic: discovery.value?.base_topic,
+      reachable: discovery.value?.reachable,
+      deviceCount: (discovery.value?.devices ?? []).length,
+    },
+  );
+}
+
+describe('startShell mount order', () => {
+  it('opens the live stream before it asks for the initial bodies', async () => {
+    const { api, subscribe, calls } = makeShell();
+    const refs = makeShellRefs();
+    startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    assert.deepEqual(calls, ['subscribe', 'state', 'discovery', 'history']);
+  });
+
+  it('says loading, not offline, while a slow link still owes the initial bodies', async () => {
+    const state = deferred();
+    const discovery = deferred();
+    const { api, subscribe, stream } = makeShell({ state: state.promise, discovery: discovery.promise });
+    const refs = makeShellRefs();
+    const { ready } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+
+    // The connection frame arrives first, as it does on a slow link; the bodies are still pending.
+    stream.handlers.onConnection({ connected: true });
+
+    const during = sentence(refs);
+    assert.equal(during, LOADING);
+    assert.doesNotMatch(during, /hasn't heard from|has not published/);
+
+    state.resolve({ automations: [], scenes: [] });
+    discovery.resolve({ devices: [], reachable: true, state_loaded: false });
+    await ready;
+
+    // Once the bodies land and the extension genuinely has not published, the honest sentence is
+    // the waiting one. The slow window itself must never have read as an accusation.
+    assert.match(sentence(refs), /has not published/);
+  });
+
+  it('lets a live frame that arrives first survive the initial bodies landing', async () => {
+    const state = deferred();
+    const discovery = deferred();
+    const { api, subscribe, stream } = makeShell({ state: state.promise, discovery: discovery.promise });
+    const refs = makeShellRefs();
+    const { ready } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+
+    const liveState = { automations: [{ name: 'live' }], scenes: [] };
+    stream.handlers.onState(liveState);
+    stream.handlers.onDiscovery({ devices: [], reachable: true, state_loaded: true });
+
+    // The bodies that were in flight land after the live frame; they must not clobber it.
+    state.resolve({ automations: [{ name: 'stale' }], scenes: [] });
+    discovery.resolve({ devices: [], reachable: true, state_loaded: false });
+    await ready;
+
+    assert.deepEqual(refs.state.value, liveState);
+    assert.equal(refs.discovery.value.state_loaded, true);
+  });
+
+  it('merges a live event that arrived first with the history that lands after it', async () => {
+    const history = deferred();
+    const { api, subscribe, stream } = makeShell({ history: history.promise });
+    const refs = makeShellRefs();
+    const { ready } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+
+    const live = { at: '2026-11-17T10:00:01.000Z', name: 'live', type: 'run' };
+    stream.handlers.onEvent(live);
+    history.resolve([{ at: '2026-11-17T10:00:00.000Z', name: 'old', type: 'run' }]);
+    await ready;
+
+    assert.deepEqual(
+      refs.events.value.map((event) => event.name),
+      ['live', 'old'],
+    );
+  });
+
+  it('subscribes exactly once, so a reconnect cannot duplicate listeners', async () => {
+    const { api, subscribe, subscriptions } = makeShell();
+    const refs = makeShellRefs();
+    const { ready } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(subscriptions(), 1);
+  });
+});
+
+/**
+ * The refs `startShell` writes, in the shape App.vue passes them.
+ *
+ * @returns {object} fresh refs
+ */
+function makeShellRefs() {
+  return {
+    state: { value: undefined },
+    discovery: { value: undefined },
+    events: { value: [] },
+    connected: { value: false },
+    error: { value: undefined },
+    liveError: { value: undefined },
+  };
+}

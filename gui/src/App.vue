@@ -8,11 +8,11 @@ import EventFeed from './components/EventFeed.vue';
 import ReloadResult from './components/ReloadResult.vue';
 import SceneList from './components/SceneList.vue';
 import {
-  FEED_LIMIT,
   listState as computeListState,
   listStateText,
   mergeHistory,
   reloadSummary,
+  startShell,
   viewChangeClears,
 } from './shellState.js';
 
@@ -77,40 +77,16 @@ const listStateMessage = computed(() =>
   }),
 );
 
-function onEvent(event) {
-  events.value = mergeHistory(events.value, [event], FEED_LIMIT);
+// The mount sequence lives in shellState.js so its ordering can be tested without a browser. A
+// request that arrives before the shell has started (a child asking for a refresh) is a no-op.
+let shell;
+
+function loadState() {
+  return shell?.loadState();
 }
 
-async function loadState() {
-  try {
-    state.value = await api.state();
-    error.value = undefined;
-  } catch (failure) {
-    // 503 means the extension has not published yet: not an error worth a red banner. The list
-    // state says so in words instead.
-    if (failure.status !== 503) error.value = failure.message;
-  }
-}
-
-async function loadDiscovery() {
-  try {
-    discovery.value = await api.discovery();
-  } catch (failure) {
-    // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
-    error.value = failure.message;
-  }
-}
-
-async function loadHistory() {
-  try {
-    // The extension keeps a history; the console used to start empty on every load and lose it.
-    // An extension that has none is not an error, so a failure here is deliberately silent.
-    // The feed keeps what the extension keeps: asking for fifty of the two hundred it holds left a
-    // whole error burst unreachable. `mergeHistory` caps at the same number.
-    events.value = mergeHistory(await api.history(undefined, FEED_LIMIT), events.value, FEED_LIMIT);
-  } catch {
-    // nothing to show, nothing to report
-  }
+function loadDiscovery() {
+  return shell?.loadDiscovery();
 }
 
 async function reload() {
@@ -175,31 +151,23 @@ function refreshClockWhenVisible() {
 
 watch(view, clearTransientOnViewChange);
 
-onMounted(async () => {
+onMounted(() => {
   clockTimer = setInterval(refreshClock, CLOCK_TICK_MS);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshClockWhenVisible);
-  await Promise.all([loadState(), loadDiscovery(), loadHistory()]);
-  source = subscribe({
-    onState: (next) => {
-      state.value = next;
-    },
-    onDiscovery: (next) => {
-      discovery.value = next;
-    },
-    onEvent,
-    onConnection: (status) => {
-      connected.value = status.connected;
-      // The banners state a condition, so they go away when the condition does.
-      if (status.connected) {
-        error.value = undefined;
-        liveError.value = undefined;
-      }
-    },
-    onError: () => {
-      // EventSource retries on its own; only surface a first failure.
-      if (!connected.value) liveError.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
-    },
+  // `startShell` opens the live stream before it awaits the initial bodies, so a slow link resolves
+  // to the loading sentence instead of "broker offline" and then "has not published".
+  shell = startShell({
+    state,
+    discovery,
+    events,
+    connected,
+    error,
+    liveError,
+    api,
+    subscribe,
+    mergeEvents: mergeHistory,
   });
+  source = shell.source;
 });
 
 onBeforeUnmount(() => {

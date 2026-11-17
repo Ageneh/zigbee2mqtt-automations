@@ -59,9 +59,11 @@ describe('App', () => {
   it('asks the extension for the whole history it keeps (W2-07)', async () => {
     // `loadHistory` runs from `onMounted`, which a server render never reaches, so the request
     // cannot be observed by rendering. The assertion is on the source: the shell must hand the
-    // feed's own limit to `api.history`, and must no longer carry a second, smaller constant.
-    const source = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8');
-    assert.match(source, /api\.history\(undefined, FEED_LIMIT\)/);
+    // feed's own limit to `api.history`, and must no longer carry a second, smaller constant. The
+    // request moved into `startShell`, so that is where the limit is checked.
+    const source = await readFile(new URL('../src/shellState.js', import.meta.url), 'utf8');
+    assert.match(source, /api\.history\(undefined, limit\)/);
+    assert.match(source, /limit = FEED_LIMIT/);
     assert.doesNotMatch(source, /HISTORY_LIMIT\s*=\s*\d+/);
     assert.equal(FEED_LIMIT, 200);
   });

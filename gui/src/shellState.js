@@ -81,6 +81,104 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
 }
 
 /**
+ * The shell's mount sequence: open the live stream first, then fetch the initial bodies.
+ *
+ * The order is the whole point. A slow link delivers the connection frame in milliseconds while the
+ * state, discovery and history bodies can take seconds, so a shell that awaits the bodies before
+ * subscribing sits at `connected:false` for the whole slow window and tells the operator the broker
+ * is offline — then, once the bodies land, that the extension has not published. Opening the stream
+ * first makes the slow window resolve to `loading`: connected, no state body yet, and nothing said
+ * yet about whether the extension published.
+ *
+ * A body that was in flight when a live frame arrived must not overwrite that frame. The stream is
+ * the fresher source, so each live frame bumps a counter and a body only lands when its counter is
+ * unchanged. History is merged rather than assigned, so a live event that arrived first survives
+ * the initial history landing.
+ *
+ * @param {object} shell the shell's writable state and its two side-effectful dependencies
+ * @param {{value: unknown}} shell.state the automations state body
+ * @param {{value: unknown}} shell.discovery the discovery model
+ * @param {{value: Array<unknown>}} shell.events the event feed
+ * @param {{value: boolean}} shell.connected whether the live stream is connected
+ * @param {{value: string|undefined}} shell.error the current request failure
+ * @param {{value: string|undefined}} shell.liveError a stopped live stream
+ * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>}} shell.api the console's requests
+ * @param {(handlers: object) => {close: () => void}} shell.subscribe opens the live stream
+ * @param {(history: Array<unknown>, live: Array<unknown>, limit: number) => Array<unknown>} shell.mergeEvents folds history into the feed
+ * @param {number} [limit] how many events to keep
+ * @returns {{source: {close: () => void}, ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>}} the stream, the first load, and the refresh entry points
+ */
+export function startShell({ state, discovery, events, connected, error, liveError, api, subscribe, mergeEvents, limit = FEED_LIMIT }) {
+  // How many live frames of each kind have arrived. A body captured a count when it started; if the
+  // count has moved by the time it lands, a live frame is newer and the body is stale.
+  let stateFrames = 0;
+  let discoveryFrames = 0;
+
+  async function loadState() {
+    const frames = stateFrames;
+    try {
+      const next = await api.state();
+      if (frames === stateFrames) state.value = next;
+      error.value = undefined;
+    } catch (failure) {
+      // 503 means the extension has not published yet: not an error worth a red banner. The list
+      // state says so in words instead.
+      if (failure.status !== 503) error.value = failure.message;
+    }
+  }
+
+  async function loadDiscovery() {
+    const frames = discoveryFrames;
+    try {
+      const next = await api.discovery();
+      if (frames === discoveryFrames) discovery.value = next;
+    } catch (failure) {
+      // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
+      error.value = failure.message;
+    }
+  }
+
+  async function loadHistory() {
+    try {
+      // An extension that keeps no history is not an error, so a failure here is deliberately silent.
+      events.value = mergeEvents(await api.history(undefined, limit), events.value, limit);
+    } catch {
+      // nothing to show, nothing to report
+    }
+  }
+
+  // Before any body is awaited: the connection frame must be able to arrive first.
+  const source = subscribe({
+    onState: (next) => {
+      stateFrames += 1;
+      state.value = next;
+    },
+    onDiscovery: (next) => {
+      discoveryFrames += 1;
+      discovery.value = next;
+    },
+    onEvent: (event) => {
+      events.value = mergeEvents(events.value, [event], limit);
+    },
+    onConnection: (status) => {
+      connected.value = status.connected;
+      // The banners state a condition, so they go away when the condition does.
+      if (status.connected) {
+        error.value = undefined;
+        liveError.value = undefined;
+      }
+    },
+    onError: () => {
+      // EventSource retries on its own; only surface a first failure.
+      if (!connected.value) liveError.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
+    },
+  });
+
+  const ready = Promise.all([loadState(), loadDiscovery(), loadHistory()]);
+  return { source, ready, loadState, loadDiscovery };
+}
+
+/**
  * A count with its noun in the right number: "1 automation", "2 automations".
  *
  * @param {number} count how many
