@@ -7,6 +7,10 @@ import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { createApp } from '../server/app.js';
 import { AutomationsBridge } from '../server/bridge.js';
+import { TEST_TOKEN, withAdminToken } from './adminAccess.js';
+
+// Every request in this file is an authorized caller's unless it says otherwise.
+const fetch = withAdminToken(globalThis.fetch);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '..', 'dist');
@@ -121,7 +125,7 @@ describe('discovery and pairing', () => {
     broker = await startBroker();
     stub = await startZ2mStub(broker.url);
     bridge = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
-    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${server.address().port}`;
     await waitFor(async () => (await discovery()).reachable === true, 'discovery to become reachable');
@@ -352,7 +356,7 @@ describe('discovery and pairing', () => {
   it('disables the control and says why when the broker is not connected', async () => {
     const offline = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
     offline.on('error', () => {});
-    const offlineServer = createApp({ config: { basePath: '', requestTimeoutMs: 300 }, bridge: offline, distDir });
+    const offlineServer = createApp({ config: { basePath: '', requestTimeoutMs: 300, token: TEST_TOKEN }, bridge: offline, distDir });
     await new Promise((resolve) => offlineServer.listen(0, '127.0.0.1', resolve));
     const offlineOrigin = `http://127.0.0.1:${offlineServer.address().port}`;
     try {

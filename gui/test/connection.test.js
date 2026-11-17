@@ -7,6 +7,10 @@ import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { createApp } from '../server/app.js';
 import { AutomationsBridge } from '../server/bridge.js';
+import { TEST_TOKEN, withAdminToken } from './adminAccess.js';
+
+// Every request in this file is an authorized caller's unless it says otherwise.
+const fetch = withAdminToken(globalThis.fetch);
 
 // The connection lifecycle is where the console is most tempted to lie: a stopped z2m keeps its
 // retained payloads, and a reconnect keeps the cache. Every test here runs against a broker on
@@ -113,7 +117,7 @@ async function harness(port) {
   const bridge = new AutomationsBridge({ mqtt: { url: broker.url, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
   // The service logs bridge errors; the test only cares that they do not go unhandled.
   bridge.on('error', () => {});
-  const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+  const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const discovery = async () => (await fetch(`${origin}/api/discovery`)).json();
@@ -169,7 +173,7 @@ describe('connection honesty', () => {
     const publisher = await startPublisher(broker.url);
     const bridge = new AutomationsBridge({ mqtt: { url: `mqtt://127.0.0.1:${port}`, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
     bridge.on('error', () => {});
-    const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     const discovery = async () => (await fetch(`${origin}/api/discovery`)).json();
@@ -276,7 +280,7 @@ describe('extension state freshness', () => {
     let broker = await startBroker(port);
     const bridge = new AutomationsBridge({ mqtt: { url: `mqtt://127.0.0.1:${port}`, baseTopic: BASE_TOPIC }, requestTimeoutMs: 1500 }).start();
     bridge.on('error', () => {});
-    const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     const publishers = [];
@@ -409,7 +413,7 @@ describe('extension state freshness', () => {
     const bridge = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
     bridge.on('error', () => {});
     bridge.on('connection-error', () => {});
-    const server = createApp({ config: { basePath: '', requestTimeoutMs: 300 }, bridge, distDir });
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 300, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     try {

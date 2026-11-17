@@ -62,6 +62,8 @@ Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is re
 | MQTT username | `Z2M_GUI_MQTT_USERNAME` | `mqtt.username` | none |
 | MQTT password | `Z2M_GUI_MQTT_PASSWORD` | `mqtt.password` | none |
 | Request timeout | `Z2M_GUI_REQUEST_TIMEOUT_MS` | `requestTimeoutMs` | `5000` |
+| Bearer token for changes | `Z2M_GUI_TOKEN` | `token` | none (changes refused) |
+| Ingress gateway addresses | `Z2M_GUI_INGRESS_PEERS` | `ingressPeers` | `172.30.32.2` |
 
 ```json
 {
@@ -73,10 +75,29 @@ Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is re
 
 ## Access control
 
-zigbee2mqtt has no permission model, so this service has none either. It binds `127.0.0.1` by
-default and offers no login: it is meant to be reached through a reverse proxy, a VPN or Home
-Assistant ingress. Exposing it to a network you do not trust is the host's decision, and the host's
-job to put authentication in front of it.
+Reading is open; changing is not. Every route that changes something — create, overwrite, delete,
+enable, disable, run and test on automations; create, run and delete on scenes;
+`POST /api/discovery/permit_join`; `POST /api/reload` — answers `403` unless the request is
+authorized. `POST /api/automations/validate` writes nothing and stays open. Two things authorize a
+request, and nothing else does:
+
+1. **Home Assistant ingress.** The request comes from an address in `Z2M_GUI_INGRESS_PEERS` (default
+   `172.30.32.2`, the Supervisor) and carries `X-Remote-User-Name: <user>` and
+   `X-Remote-User-Is-Admin: true`. The address matters: any container can write those headers.
+2. **A bearer token.** `Authorization: Bearer <value of Z2M_GUI_TOKEN>`. The token is at least 16
+   characters; the service refuses to start with a shorter one.
+
+**Deployment outside Home Assistant.** With no `Z2M_GUI_TOKEN` the default is to refuse: a plain
+`npm start` or `docker run` serves the read routes and nothing else. For development run
+`Z2M_GUI_TOKEN=$(openssl rand -hex 24) npm start` and call with
+`curl -H "Authorization: Bearer $Z2M_GUI_TOKEN" -X POST localhost:8099/api/reload`. The browser page
+cannot attach a token, so to use the UI put a reverse proxy in front that authenticates your users
+and adds that header. There is no loopback opt-out: a switch that turns the check off is one
+misconfiguration away from an open console.
+
+A refused request gets `403` and: "This request is not allowed to change anything. Open the console
+from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer <token>" with
+the token set in Z2M_GUI_TOKEN."
 
 ## Home Assistant add-on
 

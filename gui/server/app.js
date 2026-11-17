@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { normalizeBasePath, stripPrefix } from './config.js';
+import { DEFAULT_INGRESS_PEERS, normalizeBasePath, stripPrefix } from './config.js';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -24,6 +24,13 @@ const MAX_BODY_BYTES = 1024 * 1024;
 
 // Headers a reverse proxy adds to a request it forwards.
 const PROXY_MARKERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded'];
+
+// What a refused mutation says. It names both ways in, so the person reading it knows what to do
+// without opening the source: an administrator signs in through Home Assistant, anything else
+// presents the configured token.
+const MUTATION_REFUSAL =
+  'This request is not allowed to change anything. Open the console from the Home Assistant sidebar as an administrator, ' +
+  'or send "Authorization: Bearer <token>" with the token set in Z2M_GUI_TOKEN.';
 
 // The longest single path segment the console answers. A name it serves is a person's own, so the
 // limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
@@ -52,7 +59,7 @@ class BadRequestError extends Error {
 
 /**
  * @typedef {object} AppOptions
- * @property {{basePath: string, requestTimeoutMs: number}} config service configuration
+ * @property {{basePath: string, requestTimeoutMs: number, token?: string, ingressPeers?: string[]}} config service configuration
  * @property {import('./bridge.js').AutomationsBridge} bridge the MQTT bridge
  * @property {string} distDir directory holding the built frontend
  */
@@ -128,6 +135,27 @@ export function createApp({ config, bridge, distDir }) {
   }
 
   /**
+   * Whether the caller may change anything. Two ways in, and nothing else:
+   *
+   * 1. Home Assistant ingress: the request came from the Supervisor's address and carries both
+   *    `X-Remote-User-Name` (non-empty) and `X-Remote-User-Is-Admin: true`. The address check is
+   *    what makes the headers evidence; a container on the add-on network can write them too.
+   * 2. A configured token: `Authorization: Bearer <Z2M_GUI_TOKEN>`, for a plain container, a reverse
+   *    proxy that authenticates its own users, or a script.
+   *
+   * @param {http.IncomingMessage} request incoming request
+   * @returns {boolean} true when the request may mutate
+   */
+  function mayMutate(request) {
+    if (config.token && bearerMatches(request.headers.authorization, config.token)) return true;
+    const peers = config.ingressPeers ?? DEFAULT_INGRESS_PEERS;
+    if (!peers.includes(peerAddress(request))) return false;
+    const name = request.headers['x-remote-user-name'];
+    const admin = request.headers['x-remote-user-is-admin'];
+    return typeof name === 'string' && name.trim() !== '' && typeof admin === 'string' && admin.trim().toLowerCase() === 'true';
+  }
+
+  /**
    * @param {http.IncomingMessage} request incoming request
    * @param {http.ServerResponse} response outgoing response
    * @param {string} route path below /api
@@ -142,6 +170,12 @@ export function createApp({ config, bridge, distDir }) {
       const segments = route.split('/').filter((segment) => segment.length > 0).map((segment) => decodeURIComponent(segment));
       if (segments.length === 0) {
         sendJson(response, 404, { error: 'unknown endpoint' });
+        return;
+      }
+      if (isMutation(method, segments) && !mayMutate(request)) {
+        // Refused before the body is read, so a refused caller never reaches the bridge.
+        request.resume();
+        sendJson(response, 403, { error: MUTATION_REFUSAL });
         return;
       }
       if (segments[0] === 'health' && method === 'GET') {
@@ -476,6 +510,44 @@ export function createApp({ config, bridge, distDir }) {
   }
 
   return server;
+}
+
+/**
+ * Whether an API call changes state: every non-GET route except `validate`, which only checks a
+ * definition and writes nothing. The read routes (`state`, `history`, `health`, `ready`,
+ * `automations`, `scenes`, `discovery`) are GET. Deciding on the method rather than a list of
+ * names means a route added later is gated unless someone deliberately exempts it.
+ *
+ * @param {string} method HTTP method
+ * @param {string[]} segments decoded path segments below /api
+ * @returns {boolean} true when the call needs authorization
+ */
+function isMutation(method, segments) {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+  return !(method === 'POST' && segments.length === 2 && segments[0] === 'automations' && segments[1] === 'validate');
+}
+
+/**
+ * @param {http.IncomingMessage} request incoming request
+ * @returns {string} the peer's IP, with an IPv4-mapped IPv6 prefix removed
+ */
+function peerAddress(request) {
+  return String(request.socket?.remoteAddress ?? '').replace(/^::ffff:/i, '');
+}
+
+/**
+ * Compare an Authorization header with the token without leaking where they differ.
+ *
+ * @param {string|undefined} header the Authorization header
+ * @param {string} token the configured token
+ * @returns {boolean} true when the header is `Bearer <token>`
+ */
+function bearerMatches(header, token) {
+  const match = typeof header === 'string' ? /^Bearer +(.+)$/i.exec(header.trim()) : null;
+  if (!match) return false;
+  const given = createHash('sha256').update(match[1]).digest();
+  const expected = createHash('sha256').update(token).digest();
+  return timingSafeEqual(given, expected);
 }
 
 /**

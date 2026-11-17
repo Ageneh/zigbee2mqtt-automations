@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../server/app.js';
+import { loadConfig } from '../server/config.js';
+
+// Every route that changes something must refuse a caller that is not a Home Assistant
+// administrator, and must refuse it before the bridge hears about it. The server under test sees
+// the test's own loopback address as the Supervisor, so the ingress headers count as evidence here
+// the way they do behind the real ingress gateway.
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(here, '..', 'dist');
+const TOKEN = 'authorization-test-token-0123456789';
+
+const ADMIN = { 'x-remote-user-name': 'henock', 'x-remote-user-is-admin': 'true' };
+const NON_ADMIN = { 'x-remote-user-name': 'guest', 'x-remote-user-is-admin': 'false' };
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+
+// The mutating routes, one row each. `body` is what a valid call sends.
+const MUTATING_ROUTES = [
+  { name: 'create an automation', method: 'POST', path: '/api/automations', body: { name: 'New', definition: { trigger: {} } } },
+  { name: 'overwrite an automation', method: 'POST', path: '/api/automations', body: { name: 'Motion on', definition: { trigger: {} }, expected_hash: 'abc' } },
+  { name: 'delete an automation', method: 'DELETE', path: '/api/automations/Motion%20on', body: { expected_hash: 'abc' } },
+  { name: 'enable an automation', method: 'POST', path: '/api/automations/Motion%20on/enable', body: {} },
+  { name: 'disable an automation', method: 'POST', path: '/api/automations/Motion%20on/disable', body: {} },
+  { name: 'run an automation', method: 'POST', path: '/api/automations/Motion%20on/run', body: {} },
+  { name: 'test an automation', method: 'POST', path: '/api/automations/Motion%20on/test', body: {} },
+  { name: 'create a scene', method: 'POST', path: '/api/scenes', body: { name: 'Morning', entries: [] } },
+  { name: 'run a scene', method: 'POST', path: '/api/scenes/Morning/run', body: {} },
+  { name: 'delete a scene', method: 'DELETE', path: '/api/scenes/Morning', body: {} },
+  { name: 'open the pairing window', method: 'POST', path: '/api/discovery/permit_join', body: { time: 60 } },
+  { name: 'reload from disk', method: 'POST', path: '/api/reload', body: {} },
+];
+
+const READ_ROUTES = ['/api/health', '/api/ready', '/api/state', '/api/automations', '/api/discovery', '/api/scenes', '/api/history?limit=1'];
+
+let server;
+let origin;
+let calls;
+
+/** A bridge that answers every request and writes down that it was asked. */
+function recordingBridge() {
+  return {
+    connected: true,
+    state: { automations: [] },
+    on() {},
+    off() {},
+    discovery: () => ({ devices: [] }),
+    permitJoin: async (time) => {
+      calls.push(`permit_join:${time}`);
+      return { permit_join: time > 0 };
+    },
+    request: async (op) => {
+      calls.push(op);
+      return { op };
+    },
+  };
+}
+
+/**
+ * @param {typeof MUTATING_ROUTES[number]} route route under test
+ * @param {Record<string, string>} headers extra request headers
+ * @returns {Promise<Response>} the response
+ */
+function call(route, headers) {
+  return fetch(`${origin}${route.path}`, {
+    method: route.method,
+    headers: { ...JSON_HEADERS, ...headers },
+    body: JSON.stringify(route.body),
+  });
+}
+
+before(async () => {
+  calls = [];
+  server = createApp({
+    config: { basePath: '', requestTimeoutMs: 1000, token: TOKEN, ingressPeers: ['127.0.0.1'] },
+    bridge: recordingBridge(),
+    distDir,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+describe('mutating routes need a Home Assistant administrator', () => {
+  for (const route of MUTATING_ROUTES) {
+    it(`${route.name}: refused for a non-admin, accepted for an admin`, async () => {
+      calls.length = 0;
+      const refused = await call(route, NON_ADMIN);
+      assert.equal(refused.status, 403, `${route.method} ${route.path} must refuse a non-admin`);
+      assert.match((await refused.json()).error, /Home Assistant sidebar as an administrator/);
+      assert.deepEqual(calls, [], 'a refused request must not reach the bridge');
+
+      const accepted = await call(route, ADMIN);
+      assert.equal(accepted.status, 200, `${route.method} ${route.path} must accept an admin`);
+      assert.equal(calls.length, 1, 'an accepted request reaches the bridge once');
+    });
+  }
+});
+
+describe('a direct call without ingress markers', () => {
+  it('is refused on every mutating route, with a sentence that says what to do', async () => {
+    calls.length = 0;
+    for (const route of MUTATING_ROUTES) {
+      const response = await call(route, {});
+      assert.equal(response.status, 403, `${route.method} ${route.path} must refuse a direct call`);
+      const { error } = await response.json();
+      assert.match(error, /Authorization: Bearer <token>/);
+      assert.match(error, /Z2M_GUI_TOKEN/);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('is refused when only one of the two markers is present', async () => {
+    const route = MUTATING_ROUTES[11];
+    assert.equal((await call(route, { 'x-remote-user-is-admin': 'true' })).status, 403, 'admin flag without a user name');
+    assert.equal((await call(route, { 'x-remote-user-name': 'henock' })).status, 403, 'user name without the admin flag');
+    assert.equal((await call(route, { 'x-remote-user-name': ' ', 'x-remote-user-is-admin': 'true' })).status, 403, 'blank user name');
+  });
+
+  it('is refused when the markers come from an address that is not the ingress gateway', async () => {
+    // The default peer is the Supervisor's 172.30.32.2; this test's loopback caller is not it, so
+    // headers a container wrote itself prove nothing.
+    const strict = createApp({ config: { basePath: '', requestTimeoutMs: 1000 }, bridge: recordingBridge(), distDir });
+    await new Promise((resolve) => strict.listen(0, '127.0.0.1', resolve));
+    try {
+      const response = await fetch(`http://127.0.0.1:${strict.address().port}/api/reload`, { method: 'POST', headers: { ...JSON_HEADERS, ...ADMIN }, body: '{}' });
+      assert.equal(response.status, 403);
+    } finally {
+      await new Promise((resolve) => strict.close(resolve));
+    }
+  });
+
+  it('is accepted with the configured bearer token, and refused with a wrong one', async () => {
+    const route = MUTATING_ROUTES[11];
+    assert.equal((await call(route, { authorization: `Bearer ${TOKEN}` })).status, 200);
+    assert.equal((await call(route, { authorization: 'Bearer wrong-token-wrong-token' })).status, 403);
+    assert.equal((await call(route, { authorization: `Basic ${TOKEN}` })).status, 403);
+  });
+
+  it('ignores a bearer token when none is configured', async () => {
+    const open = createApp({ config: { basePath: '', requestTimeoutMs: 1000 }, bridge: recordingBridge(), distDir });
+    await new Promise((resolve) => open.listen(0, '127.0.0.1', resolve));
+    try {
+      const response = await fetch(`http://127.0.0.1:${open.address().port}/api/reload`, { method: 'POST', headers: { ...JSON_HEADERS, authorization: 'Bearer ' }, body: '{}' });
+      assert.equal(response.status, 403);
+    } finally {
+      await new Promise((resolve) => open.close(resolve));
+    }
+  });
+});
+
+describe('read routes stay open', () => {
+  for (const route of READ_ROUTES) {
+    it(`GET ${route} answers with no credentials at all`, async () => {
+      const response = await fetch(`${origin}${route}`);
+      assert.equal(response.status, 200, `GET ${route}`);
+    });
+  }
+
+  it('POST /api/automations/validate writes nothing and stays open', async () => {
+    const response = await fetch(`${origin}/api/automations/validate`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name: 'x', definition: {} }) });
+    assert.equal(response.status, 200);
+  });
+});
+
+describe('configuration', () => {
+  it('reads the token and the ingress peers from the environment', () => {
+    const config = loadConfig({ Z2M_GUI_CONFIG_DIR: '/nonexistent', Z2M_GUI_TOKEN: TOKEN, Z2M_GUI_INGRESS_PEERS: '10.0.0.5, 10.0.0.6' });
+    assert.equal(config.token, TOKEN);
+    assert.deepEqual(config.ingressPeers, ['10.0.0.5', '10.0.0.6']);
+  });
+
+  it('defaults to no token and the Supervisor as the only ingress peer', () => {
+    const config = loadConfig({ Z2M_GUI_CONFIG_DIR: '/nonexistent' });
+    assert.equal(config.token, undefined);
+    assert.deepEqual(config.ingressPeers, ['172.30.32.2']);
+  });
+
+  it('refuses to start with a token too short to resist guessing', () => {
+    assert.throws(() => loadConfig({ Z2M_GUI_CONFIG_DIR: '/nonexistent', Z2M_GUI_TOKEN: 'short' }), /at least 16 characters/);
+  });
+});

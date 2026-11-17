@@ -10,10 +10,38 @@ repository root as its Docker context.
    **Repositories**, and add the URL of this repository.
 2. Install **z2auto console** and open it from the sidebar.
 
-The add-on is ingress-only. It publishes no host port, and `panel_admin: false` means every Home
-Assistant user, not only administrators, can reach a console that can create, edit and delete
-automations and open the pairing window. Home Assistant's login is the only guard; keep the console
-for trusted users or raise `panel_admin` to `true`.
+The add-on is ingress-only. It publishes no host port.
+
+## Who can change things
+
+Only Home Assistant administrators can change anything, and the console enforces that twice.
+
+- **The panel.** `panel_admin: true` in `config.yaml` shows the sidebar entry to administrators
+  only. A non-administrator account does not see it.
+- **The API.** Hiding the panel is not a guard, because any container on the add-on network can call
+  port 8099 directly. So every route that changes something refuses a caller that is not an
+  administrator: create, overwrite, delete, enable, disable, run and test on automations; create,
+  run and delete on scenes; open the pairing window (`permit_join`); and `reload`. The read routes
+  (`health`, `ready`, `state`, `history`, the lists, discovery) and `automations/validate`, which
+  only checks a definition and writes nothing, stay open.
+
+A request may change something in exactly one of two ways.
+
+1. **Home Assistant ingress.** It arrives from the Supervisor's ingress gateway (`172.30.32.2`) and
+   carries `X-Remote-User-Name: <non-empty user name>` and `X-Remote-User-Is-Admin: true`. Home
+   Assistant adds both headers to every ingress request. The address is checked as well because a
+   container can write those headers itself; only the Supervisor's own address makes them evidence.
+   Set `Z2M_GUI_INGRESS_PEERS` (comma-separated) if your gateway address differs.
+2. **A bearer token.** `Authorization: Bearer <token>`, where the token is the value of
+   `Z2M_GUI_TOKEN` (at least 16 characters; `openssl rand -hex 24` makes one). This is how a plain
+   `docker run`, a local development server, a script, or a reverse proxy that authenticates its own
+   users reaches the mutating routes. With no `Z2M_GUI_TOKEN` set, nothing but ingress can mutate:
+   the default is to refuse.
+
+Anything else gets `403` with this sentence: *This request is not allowed to change anything. Open
+the console from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer
+<token>" with the token set in Z2M_GUI_TOKEN.* The add-on itself sets no token, so inside Home
+Assistant ingress is the only way in.
 
 ## Options
 
@@ -48,6 +76,11 @@ bodies, so either one tells you what is wrong.
 docker build -t z2auto-console .
 docker run --rm -p 8099:8099 -v "$PWD/data:/data" z2auto-console
 ```
+
+A plain container has no ingress, so its mutating routes are refused until you set a token: add
+`-e Z2M_GUI_TOKEN=<token>` and send it as a bearer token (see "Who can change things"). The page
+itself cannot attach a token, so for the browser UI put a reverse proxy in front that authenticates
+your users and adds the `Authorization` header.
 
 With no `/data/options.json` the console falls back to its development defaults, including
 `mqtt://127.0.0.1:1883`. To point a plain container at a broker, write `/data/options.json` containing

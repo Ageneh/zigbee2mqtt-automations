@@ -47,6 +47,7 @@ const guiRoot = path.resolve(here, '..');
 const distDir = path.join(guiRoot, 'dist');
 const NARROW_VIEWPORT = { width: 390, height: 844 };
 
+const GATE_TOKEN = 'visual-gate-token-0123456789';
 const BASE_TOPIC = 'zigbee2mqtt';
 const PREFIX = `${BASE_TOPIC}/automations`;
 
@@ -329,6 +330,9 @@ async function startConsole(brokerPort, configDir) {
     configDir,
     requestTimeoutMs: 2000,
     mqtt: { url: `mqtt://127.0.0.1:${brokerPort}`, baseTopic: BASE_TOPIC },
+    // The gate presses Reload and Save, which the console refuses unless the caller is authorized.
+    // The browser presents the same bearer token a script would.
+    token: GATE_TOKEN,
   };
   const bridge = new AutomationsBridge(config);
   bridge.on('error', () => {});
@@ -658,7 +662,7 @@ async function main() {
     broker = await startStubBroker();
     consoleApp = await startConsole(broker.port, configDir);
     browser = await launchBrowser(chromium);
-    const page = await browser.newPage({ viewport: NARROW_VIEWPORT });
+    const page = await browser.newPage({ viewport: NARROW_VIEWPORT, extraHTTPHeaders: { authorization: `Bearer ${GATE_TOKEN}` } });
     page.setDefaultTimeout(15_000);
     await page.goto(`http://127.0.0.1:${consoleApp.port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });

@@ -14,6 +14,26 @@ export function normalizeBasePath(value) {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 
+// The address Home Assistant's Supervisor forwards ingress requests from. Only a request that
+// arrives from here may vouch for a Home Assistant user, because any other container on the add-on
+// network can write the same headers itself.
+export const DEFAULT_INGRESS_PEERS = ['172.30.32.2'];
+
+// A bearer token shorter than this is a guess waiting to happen, so it is refused at start-up.
+export const MIN_TOKEN_LENGTH = 16;
+
+/**
+ * Split a comma-separated peer list into trimmed, non-empty addresses.
+ *
+ * @param {unknown} value raw list: a string, an array, or nothing
+ * @returns {string[]|undefined} the addresses, or `undefined` when nothing usable was given
+ */
+function parsePeers(value) {
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const peers = raw.map((peer) => String(peer).trim()).filter((peer) => peer !== '');
+  return peers.length > 0 ? peers : undefined;
+}
+
 /**
  * Read the service configuration.
  *
@@ -22,7 +42,7 @@ export function normalizeBasePath(value) {
  * baked in and nothing depends on the working directory beyond the documented default.
  *
  * @param {NodeJS.ProcessEnv} env process environment
- * @returns {{port: number, bind: string, basePath: string, configDir: string, requestTimeoutMs: number, mqtt: {url: string, baseTopic: string, username?: string, password?: string}}}
+ * @returns {{port: number, bind: string, basePath: string, configDir: string, requestTimeoutMs: number, token?: string, ingressPeers: string[], mqtt: {url: string, baseTopic: string, username?: string, password?: string}}}
  */
 export function loadConfig(env = process.env) {
   const configDir = path.resolve(env.Z2M_GUI_CONFIG_DIR ?? './data');
@@ -36,12 +56,18 @@ export function loadConfig(env = process.env) {
     }
   }
   const fileMqtt = fileConfig.mqtt ?? {};
+  const token = env.Z2M_GUI_TOKEN ?? fileConfig.token;
+  if (token !== undefined && token !== '' && (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH)) {
+    throw new Error(`Z2M_GUI_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters; generate one with: openssl rand -hex 24`);
+  }
   return {
     port: Number(env.Z2M_GUI_PORT ?? fileConfig.port ?? 8099),
     bind: env.Z2M_GUI_BIND ?? fileConfig.bind ?? '127.0.0.1',
     basePath: normalizeBasePath(env.Z2M_GUI_BASE_PATH ?? fileConfig.basePath ?? ''),
     configDir,
     requestTimeoutMs: Number(env.Z2M_GUI_REQUEST_TIMEOUT_MS ?? fileConfig.requestTimeoutMs ?? 5000),
+    token: token === '' ? undefined : token,
+    ingressPeers: parsePeers(env.Z2M_GUI_INGRESS_PEERS ?? fileConfig.ingressPeers) ?? DEFAULT_INGRESS_PEERS,
     mqtt: {
       url: env.Z2M_GUI_MQTT_URL ?? fileMqtt.url ?? 'mqtt://127.0.0.1:1883',
       baseTopic: env.Z2M_GUI_MQTT_BASE_TOPIC ?? fileMqtt.baseTopic ?? 'zigbee2mqtt',

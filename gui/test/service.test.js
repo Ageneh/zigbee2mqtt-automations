@@ -9,6 +9,10 @@ import mqtt from 'mqtt';
 import { createApp } from '../server/app.js';
 import { AutomationsBridge } from '../server/bridge.js';
 import { normalizeBasePath, stripPrefix } from '../server/config.js';
+import { TEST_TOKEN, withAdminToken } from './adminAccess.js';
+
+// Every request in this file is an authorized caller's unless it says otherwise.
+const fetch = withAdminToken(globalThis.fetch);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '..', 'dist');
@@ -168,7 +172,7 @@ describe('service', () => {
       requestTimeoutMs: 1500,
     }).start();
     await new Promise((resolve) => bridge.once('connection', resolve));
-    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500 }, bridge, distDir });
+    server = createApp({ config: { basePath: '', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${server.address().port}`;
     stub.publish('state', { version: 1, loaded_at: '2026-11-15T00:00:00Z', automations: [{ name: 'Motion on', active: true, kind: 'event' }], scenes: ['Evening'] });
@@ -414,7 +418,7 @@ describe('service', () => {
 
   // FIX-40: with a prefix configured, the API is not answered outside it.
   it('answers only below a configured base path', async () => {
-    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
     const prefixedOrigin = `http://127.0.0.1:${prefixed.address().port}`;
     try {
@@ -433,7 +437,7 @@ describe('service', () => {
   // honoured on its own when it names the configured base path, which is the proxy the README
   // documents; and a request carrying a proxy marker gets it honoured whatever it names.
   it('does not let a bare X-Forwarded-Prefix naming another prefix skip the base-path guard (F5)', async () => {
-    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${prefixed.address().port}`;
     try {
@@ -449,7 +453,7 @@ describe('service', () => {
   // The documented proxy: it strips the path and sends only X-Forwarded-Prefix. Before this fix the
   // marker requirement answered it 404 even though the header named the configured base path.
   it('answers a proxy that sends only X-Forwarded-Prefix naming the configured base path', async () => {
-    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500 }, bridge, distDir });
+    const prefixed = createApp({ config: { basePath: '/ui', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${prefixed.address().port}`;
     try {
@@ -523,7 +527,7 @@ describe('service', () => {
   // or the X-Forwarded-Prefix header", with both a stripping and a non-stripping proxy. The guard
   // must refuse only a request that arrived with no prefix at all.
   it('answers below the prefix whichever way the proxy presents it', async () => {
-    const prefixed = createApp({ config: { basePath: '/z2auto', requestTimeoutMs: 1500 }, bridge, distDir });
+    const prefixed = createApp({ config: { basePath: '/z2auto', requestTimeoutMs: 1500, token: TEST_TOKEN }, bridge, distDir });
     await new Promise((resolve) => prefixed.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${prefixed.address().port}`;
     try {
