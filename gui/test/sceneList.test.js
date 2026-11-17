@@ -158,9 +158,20 @@ describe('SceneList', () => {
     assert.doesNotMatch(html, /<input[^>]*disabled/);
   });
 
-  it('warns that automations running the scene will fail when it is removed (WP-10)', async () => {
+  // W10b: a removed scene does not make the automations that run it fail. The action is skipped,
+  // an error is recorded, and the rest of each automation still runs — so the dialog says that.
+  it('says a removed scene skips one action and leaves the rest of the automation running (W10b)', async () => {
     const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
-    assert.match(html, /This removes the scene from scenes\.yaml\. Automations that run it will then fail\./);
+    assert.match(html, /This removes the scene from scenes\.yaml\. Automations that run it will skip that action and record an error; the rest of each automation still runs\./);
+    assert.doesNotMatch(html, /Automations that run it will then fail\./);
+  });
+
+  it('still names the file the removal writes, and offers both buttons (positive control)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /Remove “evening”\?/);
+    assert.match(html, /scenes\.yaml/);
+    assert.match(html, />Cancel<\/button>/);
+    assert.match(html, />Remove<\/button>/);
   });
 
   it('saves a preset as its name and an object as the JSON the box holds (WP-10)', () => {

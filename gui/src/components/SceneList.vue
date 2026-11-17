@@ -449,7 +449,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
         @keydown.tab="trapConfirmTab"
       >
         <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ displayText(confirming.name) }}”?</h2>
-        <p class="fd-note">This removes the scene from scenes.yaml. Automations that run it will then fail.</p>
+        <p class="fd-note">This removes the scene from scenes.yaml. Automations that run it will skip that action and record an error; the rest of each automation still runs.</p>
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="confirming = undefined">Cancel</button>
