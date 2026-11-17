@@ -4,25 +4,35 @@
 /**
  * What the permit-join pill may claim.
  *
+ * The pill carries two answers. `label` is what a person reads and what changes every second;
+ * `state` is the same fact without the seconds, so a live region can announce the change of state
+ * once instead of speaking the countdown on every tick.
+ *
  * @param {any} discovery discovery model from the backend
  * @param {number} now current time in milliseconds
- * @returns {{known: boolean, active: boolean, end: number|null, label: string}} the pill state
+ * @returns {{known: boolean, active: boolean, end: number|null, label: string, state: string}} the pill state
  */
 export function permitStatus(discovery, now = Date.now()) {
   const permit = discovery?.permit_join;
   if (!permit || permit.stale === true) {
-    return { known: false, active: false, end: null, label: 'unknown' };
+    return { known: false, active: false, end: null, label: 'unknown', state: 'Pairing window state unknown.' };
   }
   if (permit.active !== true) {
-    return { known: true, active: false, end: null, label: 'closed' };
+    return { known: true, active: false, end: null, label: 'closed', state: 'Pairing window closed.' };
   }
   if (typeof permit.end !== 'number') {
-    return { known: true, active: true, end: null, label: 'open' };
+    return { known: true, active: true, end: null, label: 'open', state: 'Pairing window open.' };
   }
   const seconds = Math.max(0, Math.ceil((permit.end - now) / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-  return { known: true, active: true, end: permit.end, label: `${minutes}:${String(rest).padStart(2, '0')} left` };
+  return {
+    known: true,
+    active: true,
+    end: permit.end,
+    label: `${minutes}:${String(rest).padStart(2, '0')} left`,
+    state: 'Pairing window open.',
+  };
 }
 
 /**

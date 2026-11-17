@@ -178,6 +178,30 @@ describe('SceneList', () => {
   });
 });
 
+describe('SceneList — the Run answer is spoken (W2-08)', () => {
+  // The Run answer is what the person pressed the button for, so the row is its own live region;
+  // the card around it also holds the name and the entry list, which must not be read out again.
+  it('announces the scene Run result', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] } },
+    });
+    const at = html.indexOf('data-testid="scene-run"');
+    assert.notEqual(at, -1, 'the run row is rendered');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="status"/);
+    assert.match(html, /ran[\s\S]*?1 action sent/);
+  });
+
+  it('says nothing ran when the conditions did not pass', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: false, actions: [] } },
+    });
+    assert.match(html, /nothing ran[\s\S]*?0 actions sent/);
+  });
+});
+
 describe('SceneList — a control says which card it belongs to (W2-05)', () => {
   const TWO_ENTRIES = {
     name: 'evening',

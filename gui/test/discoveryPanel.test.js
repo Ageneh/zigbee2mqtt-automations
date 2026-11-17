@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
@@ -193,5 +194,47 @@ describe('DiscoveryPanel', () => {
     assert.match(html, /zigbee2mqtt answering/);
     assert.match(html, /zigbee2mqtt: online/);
     assert.doesNotMatch(html, /z2m/);
+  });
+
+  // W2-08: a banner that appears on its own has to be spoken, not only drawn. The rejection banner
+  // is the console's error surface for data it could not read, so it is an alert like every other
+  // error in the console.
+  it('announces the rejection banner as an alert', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({
+        reachable: false,
+        stale: true,
+        stale_reason: 'rejected-payload',
+        rejections: [{ topic: 'bridge/devices', at: '2026-11-17T22:41:03.000Z', message: 'Unexpected token < in JSON' }],
+      }),
+    });
+    const at = html.indexOf('data-testid="discovery-rejections"');
+    assert.notEqual(at, -1, 'the rejection banner is rendered');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="alert"/);
+  });
+
+  // The request-error slot is filled by a failed action, which a server render cannot reach, so the
+  // one attribute that matters is asserted on the template — the same way the table's markup is.
+  it('announces a failed request in the error slot as an alert', () => {
+    const source = readFileSync(new URL('../src/components/DiscoveryPanel.vue', import.meta.url), 'utf8');
+    assert.match(source, /<div v-if="error" class="fd-error" role="alert">/);
+  });
+
+  // W2-08: the countdown advances every second, so it must not be what a live region says. The pill
+  // is the region, its visible label is hidden from the accessibility tree, and the spoken text is
+  // the state alone — no digits, so no tick is announced.
+  it('announces the pairing window state, not the countdown', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({ permit_join: { active: true, end: Date.now() + 240_000, stale: false } }),
+    });
+    const at = html.indexOf('data-testid="pairing-state"');
+    assert.notEqual(at, -1, 'the pairing pill is rendered');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="status"/);
+    assert.match(html, /<span aria-hidden="true">\d{1,2}:\d{2} left<\/span>/);
+    const spoken = html.match(/<span class="fd-sr-only">([^<]*)<\/span>/g).join('');
+    assert.match(spoken, /Pairing window open\./);
+    assert.doesNotMatch(spoken, /\d/);
   });
 });

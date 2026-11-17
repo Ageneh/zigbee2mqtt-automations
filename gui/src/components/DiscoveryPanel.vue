@@ -120,9 +120,9 @@ function capabilityList(device) {
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="emit('changed')">Refresh</button>
     </div>
 
-    <div v-if="error" class="fd-error">{{ error }}</div>
+    <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
-    <div v-if="discovery?.rejections?.length" class="fd-panel fd-panel--warn" data-testid="discovery-rejections">
+    <div v-if="discovery?.rejections?.length" class="fd-panel fd-panel--warn" data-testid="discovery-rejections" role="alert">
       <div v-for="rejection in discovery.rejections" :key="rejection.topic">
         zigbee2mqtt sent data the console couldn't read
         ({{ rejectionSubject(rejection.topic) }}, {{ clock(rejection.at) }}). The list below is the last
@@ -141,8 +141,17 @@ function capabilityList(device) {
     <div class="fd-panel fd-stack fd-panel--warn" data-testid="pairing-panel">
       <div class="fd-row fd-row-wrap">
         <h2 class="fd-subtitle">Pair a new device</h2>
-        <span class="fd-pill" :class="permitKnown ? (permitActive ? 'fd-pill--ok' : 'fd-pill--warn') : 'fd-pill--warn'" data-testid="pairing-state">
-          {{ permit.label }}
+        <!-- The countdown changes every second, so it must not be the text of a live region: the
+             seconds are hidden from the accessibility tree and the region speaks the state only,
+             which changes when the window opens or closes and at no other moment. -->
+        <span
+          class="fd-pill"
+          :class="permitKnown ? (permitActive ? 'fd-pill--ok' : 'fd-pill--warn') : 'fd-pill--warn'"
+          data-testid="pairing-state"
+          role="status"
+        >
+          <span aria-hidden="true">{{ permit.label }}</span>
+          <span class="fd-sr-only">{{ permit.state }}</span>
         </span>
         <span class="fd-spacer" />
         <button

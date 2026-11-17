@@ -534,7 +534,9 @@ onMounted(load);
           <span class="fd-note">Evaluates the trigger and every condition against current state. Runs nothing.</span>
         </div>
         <div v-if="!testResult" class="fd-note">Press Test to evaluate this automation without running it.</div>
-        <template v-else>
+        <!-- The answer to a press of Test is a result the person is waiting for, so it is its own
+             small live region: the section around it also holds the heading and the explanation. -->
+        <div v-else class="fd-stack" role="status" data-testid="test-result">
           <div class="fd-row fd-row-wrap">
             <span class="fd-label">Trigger match</span>
             <span class="fd-pill" :class="testResult.trigger_match ? 'fd-pill--ok' : 'fd-pill--warn'">
@@ -550,7 +552,7 @@ onMounted(load);
             </span>
             {{ readable(condition.detail) }}
           </div>
-        </template>
+        </div>
       </div>
 
       <div class="fd-section fd-stack" data-testid="run-panel">
@@ -560,7 +562,8 @@ onMounted(load);
           <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
         </div>
         <div v-if="!runResult" class="fd-note">Press Run now to execute this automation immediately.</div>
-        <template v-else>
+        <!-- Same rule as Test: the run's answer is the surface a person is waiting on. -->
+        <div v-else class="fd-stack" role="status" data-testid="run-result">
           <div class="fd-row">
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
@@ -573,7 +576,7 @@ onMounted(load);
               <span>{{ partsText(described) }}</span>
             </div>
           </div>
-        </template>
+        </div>
       </div>
 
       <div class="fd-section fd-stack" data-testid="history-panel">

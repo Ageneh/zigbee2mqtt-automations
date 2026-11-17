@@ -56,6 +56,9 @@ const props = defineProps({
   draft: { type: Object, default: undefined },
   // The scene whose removal dialog is open. Same reason as `draft`: a server render cannot click.
   confirmName: { type: String, default: '' },
+  // The last Run answer. Same reason again: pressing Run needs a click, so a server render is given
+  // the result it would have shown.
+  runResult: { type: Object, default: undefined },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
@@ -117,7 +120,7 @@ const editorError = ref(undefined);
 const busy = ref(undefined);
 const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
 const editor = ref(props.draft);
-const runResult = ref(undefined);
+const runResult = ref(props.runResult);
 const editorRef = ref(undefined);
 const editorErrorRef = ref(undefined);
 const confirmRef = ref(undefined);
@@ -341,7 +344,9 @@ onMounted(load);
           </div>
           <div v-if="describedEntries(name).length === 0" class="fd-muted">This scene has no entries.</div>
         </template>
-        <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run">
+        <!-- The Run answer is what the person pressed the button for, so the row itself is the
+             live region: the card around it also holds the name and the entry list. -->
+        <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run" role="status">
           <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
             {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
           </span>

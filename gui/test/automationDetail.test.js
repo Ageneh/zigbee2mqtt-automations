@@ -194,6 +194,26 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(active, /<button[^>]*disabled[^>]*>\s*Run now\s*<\/button>/);
   });
 
+  // W2-08: a Test or Run answer is what the person pressed the button for, so each is its own small
+  // live region. The section around it also holds a heading and an explanation, which a region on
+  // the whole section would read out again on every result.
+  it('announces the Test and Run results without announcing their sections', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      testResult: { trigger_match: true, triggers: [], conditions: [] },
+      runResult: { ran: true, actions: [] },
+    });
+    assert.match(html, /class="fd-stack" role="status" data-testid="test-result"/);
+    assert.match(html, /class="fd-stack" role="status" data-testid="run-result"/);
+    for (const panel of ['test-panel', 'run-panel']) {
+      const at = html.indexOf(`data-testid="${panel}"`);
+      assert.notEqual(at, -1, `${panel} is rendered`);
+      const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+      assert.doesNotMatch(tag, /role="status"|aria-live/);
+    }
+  });
+
   // WP-06: Test, Run and History describe the same automation as the definition above them, so
   // they are sections of that panel, not panels of their own.
   it('nests Test, Run and History as sections of the Definition panel', async () => {

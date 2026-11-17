@@ -16,7 +16,27 @@ const NOW = 1_800_000_000_000;
 describe('permitStatus', () => {
   it('counts down from z2m\'s absolute end time', () => {
     const status = permitStatus({ permit_join: { active: true, end: NOW + 65_000, stale: false } }, NOW);
-    assert.deepEqual(status, { known: true, active: true, end: NOW + 65_000, label: '1:05 left' });
+    assert.deepEqual(status, {
+      known: true,
+      active: true,
+      end: NOW + 65_000,
+      label: '1:05 left',
+      state: 'Pairing window open.',
+    });
+  });
+
+  // W2-08: the pill's label advances every second, so a live region built on it would speak the
+  // countdown on every tick. `state` is the same fact without the seconds: it holds still while the
+  // label counts down, and changes exactly when the window opens or closes.
+  it('keeps the spoken state still while the label counts down', () => {
+    const permit = { permit_join: { active: true, end: NOW + 240_000, stale: false } };
+    const first = permitStatus(permit, NOW);
+    const later = permitStatus(permit, NOW + 1000);
+    assert.notEqual(first.label, later.label);
+    assert.equal(first.state, later.state);
+    assert.doesNotMatch(first.state, /\d/);
+    const closed = permitStatus({ permit_join: { active: false, end: null, stale: false } }, NOW);
+    assert.notEqual(first.state, closed.state);
   });
 
   it('says closed when z2m holds no window', () => {
@@ -28,7 +48,13 @@ describe('permitStatus', () => {
   // FIX-05: an unknown window is not "open". It is unknown, and the pill says so.
   it('says the window is unknown when the model is stale', () => {
     const status = permitStatus({ permit_join: { active: false, end: null, stale: true } }, NOW);
-    assert.deepEqual(status, { known: false, active: false, end: null, label: 'unknown' });
+    assert.deepEqual(status, {
+      known: false,
+      active: false,
+      end: null,
+      label: 'unknown',
+      state: 'Pairing window state unknown.',
+    });
   });
 
   it('says the window is unknown when there is no model at all', () => {
