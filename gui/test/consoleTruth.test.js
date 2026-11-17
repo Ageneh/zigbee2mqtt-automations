@@ -11,7 +11,9 @@ import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
 import { describeEvent, eventTypeLabel } from '../src/describe.js';
-import { nextFireView } from '../src/format.js';
+import { readFileSync } from 'node:fs';
+
+import { isStaleListState, nextFireView } from '../src/format.js';
 
 let server;
 let components;
@@ -114,6 +116,38 @@ describe('a next fire from a state that went stale is shown as last known (objec
       now: NOW,
     });
     assert.match(text(html), /next fire last known: 12:47:00 PM · in 47 min · times shown in Europe\/Berlin · the extension has not republished since the connection dropped/);
+  });
+
+  it('the list and the detail card agree on staleness from one list state', async () => {
+    for (const [listState, marked] of [
+      ['stale', true],
+      ['ready', false],
+    ]) {
+      // One fixture: the shell's single list state, handed to both surfaces the way App.vue does.
+      const list = text(await render(components.AutomationList, { automations: [FUTURE_ROW], loaded: true, connected: true, listState, now: NOW }));
+      const detail = text(
+        await render(components.AutomationDetail, {
+          name: 'wake up',
+          summary: FUTURE_ROW,
+          definition: TIME_DEFINITION,
+          stale: isStaleListState(listState),
+          now: NOW,
+        }),
+      );
+      assert.equal(/last known: in 47 min/.test(list), marked, `list for ${listState}: ${list}`);
+      assert.equal(/next fire last known: 12:47:00 PM · in 47 min/.test(detail), marked, `detail for ${listState}: ${detail}`);
+      assert.equal(/republished since the connection dropped/.test(detail), marked, `detail sentence for ${listState}`);
+    }
+  });
+
+  it('the shell hands the detail page the same stale answer it hands the list', () => {
+    // App.vue is mounted by a browser only (its work starts in onMounted), so the wiring is checked
+    // at the source: both children take their answer from the shell's one `listState`.
+    const shell = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8');
+    const detailTag = shell.match(/<AutomationDetail[\s\S]*?\/>/)?.[0] ?? '';
+    const listTag = shell.match(/<AutomationList[\s\S]*?\/>/)?.[0] ?? '';
+    assert.match(detailTag, /:stale="isStaleListState\(listState\)"/, 'the detail page is told whether the state is stale');
+    assert.match(listTag, /:list-state="listState"/, 'the list is handed the same list state');
   });
 
   it('keeps a live state unmarked', async () => {

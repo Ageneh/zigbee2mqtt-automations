@@ -564,11 +564,18 @@ class AutomationsExtension {
         } // for (const trigger of triggers)
     }
     /**
-     * The clock key a sun trigger takes today. SunCalc answers for the solar day nearest the instant
-     * it is given. Asked at 00:00:01 it answers for yesterday wherever solar noon falls after 12:00
-     * local, which is every zone on summer time and the western part of every zone all year, so the
-     * question is asked at local noon of today: noon is at most half a day from today's solar noon
-     * and further from any other.
+     * The clock key a sun trigger takes today: the time of the event that lands on today's local
+     * calendar date. SunCalc answers for the solar day nearest the instant it is given. Asked at
+     * 00:00:01 it answers for yesterday wherever solar noon falls after 12:00 local, which is every
+     * zone on summer time and the western part of every zone all year, so the question is asked at
+     * local noon of today: noon is at most half a day from today's solar noon and further from any
+     * other.
+     *
+     * A solar day's event can still land on the next calendar date, for example a sunset after local
+     * midnight in a long summer day. Today's solar day then gives tomorrow's date and the event
+     * that falls on today belongs to yesterday's solar day (or to tomorrow's, when the event runs
+     * early). The three neighbouring solar days are therefore tried, today's first, and the one whose
+     * event lands on today's date wins. None does when the event does not happen on today's date.
      *
      * @param name automation name, for the log
      * @param trigger the sun trigger
@@ -576,12 +583,26 @@ class AutomationsExtension {
      */
     sunKeyFor(name, trigger) {
         const today = new Date();
-        const noon = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12);
         const elevation = trigger.elevation ? trigger.elevation : 0;
-        const times = new SunCalc().getTimes(noon, trigger.latitude, trigger.longitude, elevation);
-        this.logger.debug(`[z2auto] Sun at latitude:${trigger.latitude} longitude:${trigger.longitude} elevation:${elevation}: sunrise ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()}`);
-        const at = times[String(trigger.time)];
-        if (Number.isNaN(at.getTime())) {
+        const sunCalc = new SunCalc();
+        const localDate = (date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+        const todayDate = localDate(today);
+        let at;
+        let logged = false;
+        for (const dayOffset of [0, -1, 1]) {
+            const noon = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset, 12);
+            const times = sunCalc.getTimes(noon, trigger.latitude, trigger.longitude, elevation);
+            if (!logged) {
+                this.logger.debug(`[z2auto] Sun at latitude:${trigger.latitude} longitude:${trigger.longitude} elevation:${elevation}: sunrise ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()}`);
+                logged = true;
+            }
+            const candidate = times[String(trigger.time)];
+            if (!Number.isNaN(candidate.getTime()) && localDate(candidate) === todayDate) {
+                at = candidate;
+                break;
+            }
+        }
+        if (at === undefined) {
             this.logger.warning(`[z2auto] [${name}] ${trigger.time} does not occur today at latitude:${trigger.latitude} longitude:${trigger.longitude}, so it is not armed today`);
             return NO_SUN_TODAY;
         }

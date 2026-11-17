@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, subscribe } from './api.js';
-import { engineZone } from './format.js';
+import { engineZone, isStaleListState } from './format.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
@@ -234,6 +234,7 @@ onBeforeUnmount(() => {
           :scene-names="scenes"
           :summary="summary"
           :engine-zone="engineZoneName"
+          :stale="isStaleListState(listState)"
           :reload-token="reloadToken"
           @back="back"
           @changed="loadState"

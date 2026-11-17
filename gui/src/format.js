@@ -118,6 +118,18 @@ export function outcomeText(outcome) {
 }
 
 /**
+ * Whether a list state means the published next fires are the last ones heard rather than current.
+ * The list and the detail card both ask this one question of the shell's one `listState`, so they
+ * cannot disagree about it.
+ *
+ * @param {string|undefined} listState the shell's list state
+ * @returns {boolean} true when the state is stale
+ */
+export function isStaleListState(listState) {
+  return listState === 'stale';
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the

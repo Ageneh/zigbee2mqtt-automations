@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, kindLabel, nextFireView, outcomeText, relative, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, relative, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -70,7 +70,7 @@ function errorText(automation) {
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
 function nextFireOf(automation) {
-  return nextFireView(automation, props.now, { stale: state.value === 'stale' });
+  return nextFireView(automation, props.now, { stale: isStaleListState(state.value) });
 }
 
 /**

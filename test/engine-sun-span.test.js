@@ -186,6 +186,68 @@ describe('a sun trigger uses the sun of the day it is armed for', () => {
   });
 });
 
+describe('a sun event after local midnight is armed on the date it lands on', () => {
+  // Reykjavik, solar noon about 13:27 UTC: around 16 June the sunset crosses midnight. Solar day
+  // 15 sets on 15 June 23:59, solar day 16 on 17 June 00:01, so 16 June has no sunset at all.
+  const REYKJAVIK = { zone: 'Atlantic/Reykjavik', latitude: 64.13, longitude: -21.9 };
+  const sunset = { trigger: { time: 'sunset', latitude: REYKJAVIK.latitude, longitude: REYKJAVIK.longitude }, action: LAMP_ON };
+  const timeKeys = (fixture) => armedKeys(fixture, 'sun').filter((key) => /^\d{2}:\d{2}:\d{2}$/.test(key));
+
+  it('arms the sunset that lands after midnight on the date it lands on, not the day before', async () => {
+    const key = await sunKeyAt(REYKJAVIK, 'sunset', '2026-06-17T00:00:05');
+    assert.match(key, /^00:0\d:\d{2}$/, `17 June's sunset is just after midnight, got ${key}`);
+  });
+
+  it('arms nothing on the day whose solar-day sunset falls on the next date', async () => {
+    const fixture = setup({ ...REYKJAVIK, start: '2026-06-16T00:00:05', automations: { sun: sunset } });
+    try {
+      await fixture.extension.start();
+      assert.deepEqual(timeKeys(fixture), [], `16 June has no sunset, but ${JSON.stringify(timeKeys(fixture))} is armed`);
+      assert.ok(
+        fixture.host.logLines.some((line) => /sunset/.test(line.message) && /does not occur today/.test(line.message)),
+        'a log line says there is no sunset today',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('fires once per physical sunset across the crossover, never 24 hours early', async () => {
+    const fixture = setup({ ...REYKJAVIK, start: '2026-06-15T12:00:00', automations: { sun: sunset } });
+    try {
+      await fixture.extension.start();
+      const fired = [];
+      const end = new fixture.clock.RealDate('2026-06-19T12:00:00').getTime();
+      while (fixture.clock.now < end) {
+        const before = fixture.host.setMessages.length;
+        fixture.clock.tick(1000);
+        if (fixture.host.setMessages.length > before) fired.push(new fixture.clock.RealDate(fixture.clock.now).toISOString());
+      }
+      assert.deepEqual(
+        fired.map((iso) => iso.slice(0, 13)),
+        ['2026-06-15T23', '2026-06-17T00', '2026-06-18T00', '2026-06-19T00'],
+        `a sunset fires at 15 Jun 23:59, 17 Jun 00:01, 18 Jun 00:02 and 19 Jun 00:03 and nowhere else (16 Jun has none), got ${JSON.stringify(fired)}`,
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('the first sunset after the midnight sun is not armed a day early (Tromsø, 26 July)', async () => {
+    const fixture = setup({
+      zone: 'Europe/Oslo',
+      start: '2026-07-26T00:00:05',
+      automations: { sun: { trigger: { time: 'sunset', latitude: 69.65, longitude: 18.96 }, action: LAMP_ON } },
+    });
+    try {
+      await fixture.extension.start();
+      assert.deepEqual(timeKeys(fixture), [], `26 July has no sunset, the first is 27 July 00:37: ${JSON.stringify(timeKeys(fixture))}`);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 describe('a definition that loaded before the span rule tightened still loads', () => {
   const LEGACY = {
     all_day: { trigger: EVENT_TRIGGER, condition: [{ between: '00:00:00-00:00:00' }], action: LAMP_ON },
