@@ -129,10 +129,10 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
       name: 'x',
       definition: { trigger: [{ entity: 'lamp', state: 'ON' }], action: LAMP },
     });
-    assert.match(html, /<span class="fd-label">Entity<\/span>/);
-    assert.match(html, /<span class="fd-label">Is<\/span>/);
-    assert.doesNotMatch(html, /<span class="fd-label">Latitude<\/span>/);
-    assert.doesNotMatch(html, /<span class="fd-label">Time<\/span>/);
+    assert.match(html, /<span class="fd-label">Entity/);
+    assert.match(html, /<span class="fd-label">Is/);
+    assert.doesNotMatch(html, /<span class="fd-label">Latitude/);
+    assert.doesNotMatch(html, /<span class="fd-label">Time/);
   });
 
   it('shows a time trigger its time fields and not the event ones', async () => {
@@ -142,9 +142,9 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     });
     // The action card legitimately shows Entity, so the trigger card is what is inspected.
     const triggerCard = html.slice(html.indexOf('Trigger 1'), html.indexOf('Conditions'));
-    assert.match(triggerCard, /<span class="fd-label">Time<\/span>/);
-    assert.doesNotMatch(triggerCard, /<span class="fd-label">Attribute<\/span>/);
-    assert.doesNotMatch(triggerCard, /<span class="fd-label">Entity<\/span>/);
+    assert.match(triggerCard, /<span class="fd-label">Time/);
+    assert.doesNotMatch(triggerCard, /<span class="fd-label">Attribute/);
+    assert.doesNotMatch(triggerCard, /<span class="fd-label">Entity/);
   });
 
   it('gives a sun trigger a select of the sun values, not a text box', async () => {
@@ -155,7 +155,7 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     assert.match(html, /<option value="dusk">Dusk<\/option>/);
     assert.match(html, /<option value="goldenHour">Golden hour<\/option>/);
     assert.match(html, /<select class="fd-select" value="dusk"/);
-    assert.doesNotMatch(html, /<span class="fd-label">Time<\/span><input/);
+    assert.match(html, /<span class="fd-label">Time<span[^>]*> for trigger 1<\/span><\/span><select/);
   });
 
   it('offers a reveal control on every card', async () => {
@@ -204,5 +204,56 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     const { labels, controls } = labelCoverage(html);
     assert.ok(controls > 0);
     assert.ok(labels >= controls, `${labels} labels for ${controls} controls`);
+  });
+});
+
+describe('DefinitionEditor — a control says which card it belongs to (W2-03)', () => {
+  // Two cards of the same kind repeat "Kind", "Remove" and "Show all fields", and two actions also
+  // repeat "Payload". The visible label is the same, so the card has to be part of the name.
+  const TWO_TRIGGERS = {
+    trigger: [{ entity: 'lamp' }, { entity: 'strip' }],
+    action: [
+      { entity: 'lamp', payload: 'toggle' },
+      { entity: 'strip', payload: 'toggle' },
+    ],
+  };
+
+  it('names each remove button after its card', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: TWO_TRIGGERS });
+    assert.match(html, /aria-label="Remove trigger 1"/);
+    assert.match(html, /aria-label="Remove trigger 2"/);
+    assert.match(html, /aria-label="Remove action 1"/);
+    assert.match(html, /aria-label="Remove action 2"/);
+  });
+
+  it('gives every repeated field the card suffix as part of its label', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: TWO_TRIGGERS });
+    assert.match(html, /<span class="fd-label">Kind<span[^>]*> for trigger 2<\/span>/);
+    assert.match(html, /<span class="fd-label">Entity<span[^>]*> for action 2<\/span>/);
+    assert.match(html, /<span class="fd-label">Payload<span[^>]*> for action 2<\/span>/);
+    assert.match(html, /Show all fields<span[^>]*> for action 2<\/span>/);
+  });
+});
+
+describe('DefinitionEditor — a blank trigger says what it needs (W2-01 note)', () => {
+  it('tells the person to fill a criterion under the empty trigger card', async () => {
+    const html = await render(components.DefinitionEditor, { name: '', definition: { trigger: [{}], action: [{}] } });
+    assert.match(html, /Fill Action, Attribute or State so the trigger has something to watch\./);
+  });
+
+  it('drops the note once the trigger watches something', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: '',
+      definition: { trigger: [{ entity: 'lamp_hall', state: 'ON' }], action: [{}] },
+    });
+    assert.doesNotMatch(html, /Fill Action, Attribute or State/);
+  });
+
+  it('does not ask a time or sun trigger for a criterion', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: '',
+      definition: { trigger: [{ time: '07:30' }], action: [{}] },
+    });
+    assert.doesNotMatch(html, /Fill Action, Attribute or State/);
   });
 });
