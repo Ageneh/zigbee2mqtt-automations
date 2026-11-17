@@ -221,3 +221,97 @@ describe('the host zone', () => {
     }
   });
 });
+
+describe('a suspend that crosses midnight', () => {
+  /**
+   * The critic's scenario: Berlin, one 08:00:00 automation, process started at 22:00, suspended at
+   * 23:00. The 08:00 of the new day was never armed, because the nightly reload only runs at
+   * midnight and a suspended process does not reach it.
+   *
+   * @param {string} resumeLocal local resume instant
+   * @returns {Promise<object>} the fixture, resumed and ticked once
+   */
+  async function overnight(resumeLocal) {
+    const fixture = setup('2026-06-15T22:00:00');
+    await fixture.extension.start();
+    fixture.clock.tick(HOUR); // 23:00, still the old day
+    suspend(fixture.clock, new fixture.clock.RealDate(resumeLocal).getTime() - fixture.clock.now);
+    assert.equal(fixture.firedAt.length, 0, 'nothing ran during the suspend');
+    fixture.clock.tick(WATCH_MS);
+    return fixture;
+  }
+
+  it('runs the new day trigger late when the resume is under 10 minutes after it', async () => {
+    const fixture = await overnight('2026-06-16T08:05:00');
+    try {
+      assert.equal(fixture.firedAt.length, 1, 'the watch ran the new day trigger');
+      const triggered = events(fixture.host).filter((event) => event.type === 'triggered');
+      assert.equal(triggered.length, 1);
+      assert.ok(triggered[0].trigger.late_ms >= 5 * MINUTE, 'the event says how late it ran');
+      assert.match(latestState(fixture.host).automations[0].last_error.message, /running it late/);
+      fixture.clock.tick(HOUR);
+      assert.equal(fixture.firedAt.length, 1, 'still once');
+      fixture.clock.tick(24 * HOUR);
+      assert.equal(fixture.firedAt.length, 2, 'the next day runs on time');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('records the new day trigger as missed when the resume is 10 minutes or more after it', async () => {
+    const fixture = await overnight('2026-06-16T11:00:00');
+    try {
+      assert.equal(fixture.firedAt.length, 0, 'a trigger three hours late does not run');
+      const missed = events(fixture.host).filter((event) => event.type === 'missed');
+      assert.equal(missed.length, 1, 'one missed event');
+      assert.equal(missed[0].trigger.due_at, '2026-06-16T06:00:00.000Z');
+      assert.match(latestState(fixture.host).automations[0].last_error.message, /skipped as missed/);
+      fixture.clock.tick(2 * HOUR);
+      assert.equal(fixture.firedAt.length, 0, 'it is not run later either');
+      fixture.clock.tick(24 * HOUR);
+      assert.equal(fixture.firedAt.length, 1, 'the next day runs on time');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('settles a 00:10:00 trigger after a short hop from 23:50 to 00:20', async () => {
+    process.env.TZ = 'Europe/Berlin';
+    const clock = new FakeClock('2026-06-15T23:40:00');
+    clock.install();
+    const dir = createConfigDir();
+    writeConfig('automations.yaml', { early: { trigger: { time: '00:10:00' }, action: LAMP_ON } });
+    writeConfig('scenes.yaml', {});
+    const host = createHost({ entities: ENTITIES });
+    const extension = createExtension(host);
+    const fixture = { clock, dir, host, extension };
+    try {
+      await extension.start();
+      clock.tick(10 * MINUTE); // 23:50
+      suspend(clock, 30 * MINUTE); // 00:20
+      clock.tick(WATCH_MS);
+      const settled = events(host).filter((event) => event.type === 'triggered' || event.type === 'missed');
+      assert.equal(settled.length, 1, `one outcome: ${JSON.stringify(settled)}`);
+      assert.equal(settled[0].type, 'missed', 'ten minutes late is a missed event');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('does not settle a trigger that was already past when the process started', async () => {
+    const fixture = setup('2026-06-15T09:00:00');
+    try {
+      await fixture.extension.start();
+      suspend(fixture.clock, 2 * HOUR);
+      fixture.clock.tick(WATCH_MS);
+      assert.deepEqual(
+        events(fixture.host).filter((event) => event.type === 'missed'),
+        [],
+        '08:00 passed before the process ran',
+      );
+      assert.equal(fixture.firedAt.length, 0);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

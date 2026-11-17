@@ -1465,9 +1465,10 @@ class AutomationsExtension {
         if (condition.weekday) {
             // The weekday is the calendar day of the instant, as written: with `20:00:00-06:00:00` and
             // `mon`, Monday 00:00-06:00 and Monday 20:00-24:00 run. Every build before 167e3c3 read it this
-            // way, and 167e3c3 moved the small hours to the previous day, which silently changed when
-            // stored automations run. A definition that wants "the night that began on Monday" cannot say
-            // so in one condition; it takes two (`mon` with 20:00:00-23:59:59, `tue` with 00:00:00-06:00:00).
+            // way, and 167e3c3 moved the small hours to the previous day, which silently changed
+            // when stored automations run. "The night that began on Monday" cannot be said with
+            // conditions: they are a conjunction, so a `mon` condition and a `tue` condition are false at
+            // every instant.
             const day = days[now.getDay()];
             if (!condition.weekday.includes(day)) {
                 return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${day}` };
@@ -1640,6 +1641,7 @@ class AutomationsExtension {
         const zoneMoved = zone !== this.watchedZone;
         const jumped = Math.abs(now.getTime() - this.watchedAt - CLOCK_WATCH_MS) > CLOCK_JUMP_MS;
         const previousZone = this.watchedZone;
+        const lastSeenAt = this.watchedAt;
         this.watchedZone = zone;
         this.watchedAt = now.getTime();
         if (!zoneMoved && !jumped)
@@ -1648,8 +1650,10 @@ class AutomationsExtension {
         // A trigger the clock jumped past has no timer that will ever run it: settle it before re-arming.
         this.settleOverdueTriggers(now.getTime());
         // Grace 0: from here only a trigger whose local time is still ahead is armed, and a trigger
-        // whose occurrence was already settled is never armed again, so nothing runs twice.
-        this.reloadTimeAutomations(0);
+        // whose occurrence was already settled is never armed again, so nothing runs twice. A clock
+        // carried past midnight also skipped the nightly reload, so today's triggers were never armed:
+        // the re-derivation settles those of today that fell between the last tick and now.
+        this.reloadTimeAutomations(0, { sinceMs: lastSeenAt, nowMs: now.getTime() });
         this.startMidnightTimeout();
         this.publishState();
     }
@@ -1664,36 +1668,51 @@ class AutomationsExtension {
         for (const [automation, armed] of [...this.armedFires]) {
             if (armed.dueAt > nowMs)
                 continue;
-            const overdueMs = nowMs - armed.dueAt;
             const timeout = this.timeTriggerTimeouts.get(automation);
             if (timeout)
                 clearTimeout(timeout);
             this.timeTriggerTimeouts.delete(automation);
             this.armedFires.delete(automation);
-            const should = new Date(armed.dueAt).toISOString();
-            this.guard(`Overdue time trigger [${automation.name}]`, automation.name, () => {
-                this.markSettled(automation, armed.dueAt, armed.key);
-                if (overdueMs < LATE_FIRE_MS) {
-                    const message = `time trigger ${armed.key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 1000)} s; running it late`;
-                    this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
-                    this.recordError(automation.name, message);
-                    this.fireTimeTrigger(automation, armed.key, overdueMs);
-                }
-                else {
-                    const message = `time trigger ${armed.key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 60000)} min; skipped as missed`;
-                    this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
-                    this.recordError(automation.name, message);
-                    this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'missed', trigger: { kind: 'time', time: armed.key, due_at: should }, error: message });
-                }
-            });
+            this.settleOccurrence(automation, armed.key, armed.dueAt, nowMs);
         }
+    }
+    /**
+     * Settle one occurrence the clock passed: run it late or record it as missed, and remember that
+     * the occurrence has its one outcome.
+     *
+     * @param automation the automation the trigger belongs to
+     * @param key the trigger's time key
+     * @param dueAt the instant it was due, in epoch milliseconds
+     * @param nowMs the instant the watch noticed, in epoch milliseconds
+     */
+    settleOccurrence(automation, key, dueAt, nowMs) {
+        const overdueMs = nowMs - dueAt;
+        const should = new Date(dueAt).toISOString();
+        this.guard(`Overdue time trigger [${automation.name}]`, automation.name, () => {
+            this.markSettled(automation, dueAt, key);
+            if (overdueMs < LATE_FIRE_MS) {
+                const message = `time trigger ${key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 1000)} s; running it late`;
+                this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
+                this.recordError(automation.name, message);
+                this.fireTimeTrigger(automation, key, overdueMs);
+            }
+            else {
+                const message = `time trigger ${key} should have fired at ${should}, the clock passed it by ${Math.round(overdueMs / 60000)} min; skipped as missed`;
+                this.logger.warning(`[z2auto] [${automation.name}] ${message}`);
+                this.recordError(automation.name, message);
+                this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'missed', trigger: { kind: 'time', time: key, due_at: should }, error: message });
+            }
+        });
     }
     /**
      * Recompute the time automations for the new day and re-arm every time trigger.
      *
      * @param graceMs how far past its time a trigger may be and still fire now, in milliseconds
+     * @param settle when set, a trigger of today that fell after `sinceMs` and up to `nowMs` and has no outcome yet is settled (run late or recorded missed)
+     * @param settle.sinceMs the last instant the clock was observed before it jumped
+     * @param settle.nowMs the instant the watch noticed
      */
-    reloadTimeAutomations(graceMs = MIDNIGHT_GRACE_MS) {
+    reloadTimeAutomations(graceMs = MIDNIGHT_GRACE_MS, settle) {
         this.logger.info(`[z2auto] Run timeout to reload time automations`);
         const newTimeAutomations = {};
         const suncalcs = Object.values(ConfigSunCalc);
@@ -1710,7 +1729,7 @@ class AutomationsExtension {
                     if (!newTimeAutomations[time])
                         newTimeAutomations[time] = [];
                     newTimeAutomations[time].push(timeAutomation);
-                    this.startTimeTriggers(time, timeAutomation, graceMs);
+                    this.startTimeTriggers(time, timeAutomation, graceMs, settle);
                 }
                 else {
                     // this.log.info(`Registering normal time automation at time [${key}] for:`, timeAutomation);
@@ -1718,7 +1737,7 @@ class AutomationsExtension {
                     if (!newTimeAutomations[key])
                         newTimeAutomations[key] = [];
                     newTimeAutomations[key].push(timeAutomation);
-                    this.startTimeTriggers(key, timeAutomation, graceMs);
+                    this.startTimeTriggers(key, timeAutomation, graceMs, settle);
                 }
             });
         });
@@ -1755,8 +1774,11 @@ class AutomationsExtension {
      * @param key
      * @param automation
      * @param graceMs how far past its time a trigger may be and still fire now, in milliseconds
+     * @param settle see reloadTimeAutomations
+     * @param settle.sinceMs the last instant the clock was observed before it jumped
+     * @param settle.nowMs the instant the watch noticed
      */
-    startTimeTriggers(key, automation, graceMs = 0) {
+    startTimeTriggers(key, automation, graceMs = 0, settle) {
         const now = new Date();
         // One handle per instance. Registration arms the instance and the constructor and the nightly
         // reload arm it again, so a stale handle must never survive a re-arm (FIX-01).
@@ -1796,6 +1818,13 @@ class AutomationsExtension {
                 // One handle per time trigger: two time triggers of one automation used to share a slot (T-15).
                 this.timeTriggerTimeouts.set(automation, timeout);
                 this.armedFires.set(automation, { key, dueAt });
+            }
+            else if (settle &&
+                timeEvent.getTime() > settle.sinceMs &&
+                timeEvent.getTime() <= settle.nowMs &&
+                this.settledOccurrences.get(automation) !== this.occurrenceOf(timeEvent, key)) {
+                // Past, never armed, not run: the clock carried us over the time (a suspend across midnight).
+                this.settleOccurrence(automation, key, timeEvent.getTime(), settle.nowMs);
             }
             else {
                 this.logger.debug(`[z2auto] Timeout at ${timeEvent.toLocaleString()} is passed for [${automation.name}]`);
