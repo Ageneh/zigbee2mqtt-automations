@@ -1,15 +1,43 @@
 <script setup>
-import { formatTime, kindLabel } from '../format.js';
+import { computed } from 'vue';
+import { formatTime, humanise, kindLabel, relative } from '../format.js';
 
-defineProps({
+const props = defineProps({
   automations: { type: Array, default: () => [] },
   // Whether the console has received the extension's published state at all. Without it an empty
   // list would claim that nothing is published, which is a different fact from "not loaded yet".
   loaded: { type: Boolean, default: false },
   connected: { type: Boolean, default: false },
+  // The shell's one answer to "what is this list showing", so the list does not have to guess it
+  // from `loaded` and `connected` and disagree with the rest of the console.
+  listState: { type: String, default: undefined },
+  // The devices discovery knows, so an error naming `#lamp_hall#` can say the friendly name.
+  devices: { type: Array, default: () => [] },
+  // The clock relative times are measured against. The shell refreshes it; reading `Date.now()`
+  // here would let a page left open keep saying "in 47 min" an hour after it was true.
+  now: { type: Number, default: () => Date.now() },
 });
 
 const emit = defineEmits(['open', 'create']);
+
+// The shell supplies the state; the fallback keeps the component usable on its own and reads the
+// only two facts it has.
+const state = computed(() => {
+  if (props.listState !== undefined) return props.listState;
+  if (!props.connected) return 'offline';
+  if (!props.loaded) return 'loading';
+  return props.automations.length > 0 ? 'ready' : 'empty';
+});
+
+/**
+ * The engine's own log text, rewritten for a person.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the last error as a reader should see it, or an empty string
+ */
+function errorText(automation) {
+  return humanise(automation.last_error?.message, { devices: props.devices });
+}
 </script>
 
 <template>
@@ -21,22 +49,24 @@ const emit = defineEmits(['open', 'create']);
       <button class="fd-btn fd-btn--sm fd-btn--primary" @click="emit('create')">New automation</button>
     </div>
 
-    <div v-if="!loaded && !connected" class="fd-empty">
-      The console is not connected to the broker yet. The automation list appears once the extension
-      has published its state.
+    <!-- The shell speaks for `waiting` and `stale` (it knows the topic and the connection); these
+         are the two sentences only the list can say. -->
+    <div v-if="state === 'offline'" class="fd-empty">
+      The console hasn't heard from zigbee2mqtt yet. The list appears as soon as it publishes the
+      automations.
     </div>
-    <div v-else-if="!loaded" class="fd-empty">Loading automations…</div>
-    <div v-else-if="automations.length === 0" class="fd-empty">
-      automations.yaml has no automation yet. Press “New automation” to create one.
+    <div v-else-if="state === 'loading'" class="fd-empty">Loading automations…</div>
+    <div v-else-if="state === 'empty'" class="fd-empty">
+      automations.yaml has no automations yet. Press “New automation” to create one.
     </div>
 
-    <div v-else class="fd-panel fd-table-scroll">
+    <div v-else-if="automations.length > 0" class="fd-panel fd-table-scroll">
       <table class="fd-table" data-testid="automations">
         <thead>
           <tr>
             <th>Name</th>
             <th>Active</th>
-            <th>Trigger</th>
+            <th>Type</th>
             <th>Next fire</th>
             <th>Last run</th>
             <th>Last error</th>
@@ -47,6 +77,19 @@ const emit = defineEmits(['open', 'create']);
             <td>
               <button class="fd-linkish" @click="emit('open', automation.name)">{{ automation.name }}</button>
               <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
+              <!-- Below 900 px the next fire, last run and last error columns are hidden; this
+                   line is where their information stays readable, which is the width a person
+                   holds while standing in front of the light that did not come on. -->
+              <div class="fd-row-sub">
+                <span>Next fire</span>
+                <span>{{ relative(automation.next_fire, now) }}</span>
+                <span>· Last run</span>
+                <span>{{ relative(automation.last_run?.at, now) }}</span>
+                <span v-if="automation.last_run?.outcome">· {{ automation.last_run.outcome }}</span>
+              </div>
+              <div v-if="automation.last_error" class="fd-row-sub" data-testid="last-error">
+                <span>Last error {{ relative(automation.last_error.at, now) }} {{ errorText(automation) }}</span>
+              </div>
             </td>
             <td>
               <span class="fd-pill" :class="automation.active ? 'fd-pill--ok' : ''">
@@ -54,18 +97,30 @@ const emit = defineEmits(['open', 'create']);
               </span>
             </td>
             <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
-            <td class="fd-value">{{ formatTime(automation.next_fire) }}</td>
-            <td class="fd-value">
-              {{ formatTime(automation.last_run?.at) }}
+            <td class="fd-value" :title="formatTime(automation.next_fire)">
+              {{ relative(automation.next_fire, now) }}
+            </td>
+            <td class="fd-value" :title="formatTime(automation.last_run?.at)">
+              {{ relative(automation.last_run?.at, now) }}
               <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ automation.last_run.outcome }}</span>
             </td>
             <td>
-              <span v-if="automation.last_error" class="fd-pill fd-pill--crit" :title="automation.last_error.message">
-                {{ formatTime(automation.last_error.at) }}
+              <span
+                v-if="automation.last_error"
+                class="fd-pill fd-pill--crit"
+                :title="formatTime(automation.last_error.at)"
+              >
+                {{ relative(automation.last_error.at, now) }}
               </span>
               <span v-else class="fd-muted">—</span>
-              <div v-if="automation.last_error?.message" class="fd-muted fd-truncate" :title="automation.last_error.message">
-                {{ automation.last_error.message }}
+              <div
+                v-if="automation.last_error?.message"
+                class="fd-muted fd-truncate"
+                :title="errorText(automation)"
+              >
+                <!-- The leading space keeps the pill's time and the message apart in the cell's
+                     text, which is what a screen reader and a copy-paste read. -->
+                {{ ' ' + errorText(automation) }}
               </div>
             </td>
           </tr>

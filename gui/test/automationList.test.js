@@ -39,9 +39,28 @@ function render(component, props) {
   return renderToString(createSSRApp({ render: () => h(component, props) }));
 }
 
+// A fixed clock: every relative time below is measured against this instant, so the assertions do
+// not drift with the machine's own clock.
+const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+
+const LONG_ERROR =
+  'config validation error: action[0] payload_off is not a valid payload for #0x00158d0000000003#';
+
+const DEVICES = [{ ieee_address: '0x00158d0000000003', friendly_name: 'Kitchen Plug' }];
+
+const ROW = {
+  name: 'evening lights',
+  active: true,
+  kind: 'event',
+  next_fire: '2026-11-17T12:47:00.000Z',
+  last_run: { at: '2026-11-17T11:48:00.000Z', outcome: 'ran' },
+  last_error: { at: '2026-11-17T11:49:00.000Z', message: LONG_ERROR },
+  entities: ['kitchen_plug'],
+};
+
 describe('AutomationList', () => {
   it('offers a way to create an automation (FIX-29)', async () => {
-    const html = await render(components.AutomationList, { automations: [], loaded: true });
+    const html = await render(components.AutomationList, { automations: [], loaded: true, listState: 'empty' });
     assert.match(html, />New automation</);
   });
 
@@ -49,25 +68,119 @@ describe('AutomationList', () => {
     const html = await render(components.AutomationList, {
       automations: [{ name: 'evening lights', active: true, kind: 'event' }],
       loaded: true,
+      listState: 'ready',
+      now: NOW,
     });
     assert.match(html, /<button class="fd-linkish"[^>]*>evening lights<\/button>/);
   });
 
-  it('separates not-connected, loading and genuinely empty (FIX-31)', async () => {
-    const offline = await render(components.AutomationList, { automations: [], loaded: false, connected: false });
-    assert.match(offline, /not connected to the broker/);
-    const loading = await render(components.AutomationList, { automations: [], loaded: false, connected: true });
+  it('renders each list state the shell hands it', async () => {
+    const offline = await render(components.AutomationList, { automations: [], listState: 'offline' });
+    assert.match(offline, /hasn&#39;t heard from zigbee2mqtt yet/);
+    assert.match(offline, /appears as soon as it publishes the automations/);
+
+    const loading = await render(components.AutomationList, { automations: [], listState: 'loading' });
     assert.match(loading, /Loading automations/);
-    const empty = await render(components.AutomationList, { automations: [], loaded: true, connected: true });
-    assert.match(empty, /no automation yet/);
+
+    const empty = await render(components.AutomationList, { automations: [], listState: 'empty' });
+    assert.match(empty, /automations\.yaml has no automations yet/);
+    assert.match(empty, /Press “New automation” to create one/);
+
+    // The waiting and stale sentences belong to the shell, which knows the topic and the
+    // connection; the list must not say them a second time.
+    const waiting = await render(components.AutomationList, { automations: [], listState: 'waiting' });
+    assert.doesNotMatch(waiting, /fd-empty/);
+
+    const stale = await render(components.AutomationList, {
+      automations: [ROW],
+      listState: 'stale',
+      devices: DEVICES,
+      now: NOW,
+    });
+    assert.match(stale, /data-testid="automations"/);
   });
 
-  it('shows the last error message, not only its time (FIX-31)', async () => {
+  it('measures relative times against the supplied clock, not the wall clock', async () => {
     const html = await render(components.AutomationList, {
-      automations: [{ name: 'x', active: true, kind: 'event', last_error: { at: '2026-11-16T10:00:00.000Z', message: 'entity not found' } }],
+      automations: [ROW],
       loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
     });
-    assert.match(html, /entity not found/);
-    assert.match(html, /title="entity not found"/);
+    assert.match(html, /in 47 min/);
+    assert.match(html, /12 min ago/);
+    // Seconds are what wrapped the cell onto three lines; no cell shows a clock time any more.
+    // The tooltips keep the full stamp, so they are stripped before the check.
+    const cellText = html.replace(/\stitle="[^"]*"/g, '');
+    assert.doesNotMatch(cellText, /\d{1,2}:\d{2}:\d{2}/);
+    // The absolute stamp survives as the tooltip, so the row still answers "when exactly".
+    assert.match(html, /title="[^"]*\d{1,2}:\d{2}/);
+  });
+
+  it('keeps the last error readable in the narrow layout (O6)', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [ROW],
+      loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
+    });
+    // The sub-line is the element the ≤900 px stylesheet reveals; the columns it replaces are
+    // hidden at that width, so this text is the only error the narrow screen has.
+    const sub = html.match(/<div class="fd-row-sub"[^>]*>[\s\S]*?<\/div>/g) ?? [];
+    assert.ok(sub.length >= 2, 'the row carries a sub-line for the times and one for the error');
+    const errorLine = sub.find((block) => block.includes('Last error'));
+    assert.ok(errorLine, 'the error sub-line is present');
+    assert.match(
+      errorLine,
+      /Last error 11 min ago Action 1 payload off is not a valid payload for “Kitchen Plug”/,
+    );
+    assert.match(errorLine, /data-testid="last-error"/);
+    // The narrow line repeats the times too, in the same order the hidden columns had them.
+    const timeLine = sub.find((block) => block.includes('Next fire'));
+    assert.match(timeLine, /Next fire<\/span><span>in 47 min/);
+    assert.match(timeLine, /12 min ago<\/span><span>· ran/);
+  });
+
+  it('humanises the engine text and never prints its log syntax', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [ROW],
+      loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
+    });
+    assert.match(html, /“Kitchen Plug”/);
+    assert.doesNotMatch(html, /#0x00158d0000000003#/);
+    assert.doesNotMatch(html, /payload_off/);
+    assert.doesNotMatch(html, /config validation error/);
+  });
+
+  it('keeps a long error string inside its cell instead of widening the row', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ ...ROW, last_error: { at: ROW.last_error.at, message: `${LONG_ERROR} ${'x'.repeat(400)}` } }],
+      loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
+    });
+    // `.fd-truncate` caps the cell's width and ellipsises; the full text stays in the title.
+    const cell = html.match(/<div class="fd-muted fd-truncate"[\s\S]*?<\/div>/);
+    assert.ok(cell, 'the long message is rendered inside the truncating cell');
+    assert.match(cell[0], /x{400}/);
+    assert.match(cell[0], /title="Action 1 payload off/);
+  });
+
+  it('labels the kind column by what it is, not what it does', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [ROW],
+      loaded: true,
+      listState: 'ready',
+      devices: DEVICES,
+      now: NOW,
+    });
+    assert.match(html, /<th>Type<\/th>/);
+    assert.doesNotMatch(html, /<th>Trigger<\/th>/);
   });
 });
