@@ -46,9 +46,11 @@ const connected = computed(() => props.discovery?.connected === true);
 
 // The window the console just asked for, until z2m's own `bridge/info` republish confirms it.
 const assumed = ref(undefined);
+// Re-read against the clock so a request z2m never confirms drops out on its own after the grace.
+const shownAssumed = computed(() => reconcilePermit(assumed.value, props.discovery?.permit_join, now.value));
 const permit = computed(() =>
-  assumed.value
-    ? permitStatus({ permit_join: { ...assumed.value, stale: false } }, now.value)
+  shownAssumed.value
+    ? permitStatus({ permit_join: { ...shownAssumed.value, stale: false, requested: shownAssumed.value.active } }, now.value)
     : permitStatus(props.discovery, now.value),
 );
 const permitActive = computed(() => permit.value.active);
@@ -57,7 +59,7 @@ const scenes = computed(() => namedScenes(props.discovery));
 
 // The ticker exists only while there is a countdown to advance.
 watch(
-  () => permit.value.active,
+  () => permit.value.active || assumed.value !== undefined,
   (active) => {
     if (active) startTicker();
     else stopTicker();
@@ -73,6 +75,11 @@ watch(
   },
   { deep: true },
 );
+
+// Once the grace has passed the pill is back on the model; forget the request so it cannot return.
+watch(shownAssumed, (next) => {
+  if (next === undefined) assumed.value = undefined;
+});
 
 async function act(label, work) {
   busy.value = label;
@@ -90,6 +97,7 @@ async function act(label, work) {
 function openPairing() {
   act('open', async () => {
     await api.permitJoin(240);
+    now.value = Date.now();
     // Show the window at once; the model catches up on z2m's next `bridge/info`.
     assumed.value = optimisticPermit(240);
   });

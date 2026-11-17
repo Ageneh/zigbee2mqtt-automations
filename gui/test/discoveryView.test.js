@@ -6,6 +6,7 @@ import {
   optimisticPermit,
   permitStatus,
   reconcilePermit,
+  PERMIT_REQUEST_GRACE_MS,
   rejectionSubject,
 } from '../src/discoveryView.js';
 
@@ -73,8 +74,8 @@ describe('permitStatus', () => {
 describe('optimisticPermit', () => {
   // FIX-25: the 200 and z2m's `bridge/info` republish are separate messages.
   it('assumes the window the request asked for', () => {
-    assert.deepEqual(optimisticPermit(240, NOW), { active: true, end: NOW + 240_000 });
-    assert.deepEqual(optimisticPermit(0, NOW), { active: false, end: null });
+    assert.deepEqual(optimisticPermit(240, NOW), { active: true, end: NOW + 240_000, requestedAt: NOW });
+    assert.deepEqual(optimisticPermit(0, NOW), { active: false, end: null, requestedAt: NOW });
   });
 
   it('is shown immediately as an active countdown', () => {
@@ -100,6 +101,29 @@ describe('reconcilePermit', () => {
     const assumed = { active: true, end: NOW + 240_000 };
     assert.equal(reconcilePermit(assumed, { active: false, end: null, stale: true }), undefined);
     assert.equal(reconcilePermit(assumed, undefined), undefined);
+  });
+});
+
+describe('a forged pairing success clears on its own (F-3)', () => {
+  const CLOSED = { active: false, end: null, stale: false };
+
+  it('shows the pill as requested, not as a countdown, until z2m confirms', () => {
+    const assumed = optimisticPermit(240, NOW);
+    const status = permitStatus({ permit_join: { ...assumed, stale: false, requested: true } }, NOW + 1000);
+    assert.equal(status.label, 'requested');
+    assert.equal(status.active, true, 'the Close button must stay available');
+    assert.match(status.state, /requested/);
+  });
+
+  it('keeps the request while the grace runs and the model disagrees', () => {
+    const assumed = optimisticPermit(240, NOW);
+    assert.equal(reconcilePermit(assumed, CLOSED, NOW + PERMIT_REQUEST_GRACE_MS - 1), assumed);
+  });
+
+  it('drops the request once the grace passed and the retained info still says closed', () => {
+    const assumed = optimisticPermit(240, NOW);
+    assert.equal(reconcilePermit(assumed, CLOSED, NOW + PERMIT_REQUEST_GRACE_MS), undefined);
+    assert.equal(reconcilePermit(assumed, CLOSED, NOW + 65 * 60_000), undefined);
   });
 });
 

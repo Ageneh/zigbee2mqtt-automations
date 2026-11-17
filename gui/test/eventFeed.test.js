@@ -157,6 +157,17 @@ describe('EventFeed', () => {
     assert.doesNotMatch(html, /aria-live/);
   });
 
+  it('keeps a bidi override out of the live region, as out of the visible text (F-5)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [{ type: 'ran', name: 'safe \u202Eevil.exe\u202C tail', at: AT, actions: [] }],
+    });
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the feed has its own live region');
+    assert.doesNotMatch(region[1], /[\u202A-\u202E\u2066-\u2069]/, 'a bidi control reached the announcement');
+    assert.match(region[1], /evil\.exe/);
+  });
+
   it('does not duplicate a live event that is already in the history it merged', () => {
     const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
     const merged = mergeHistory([event], [event]);

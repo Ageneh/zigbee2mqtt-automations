@@ -17,6 +17,19 @@ export function sceneEntryPayload(payload) {
 }
 
 /**
+ * The accessible name of a scene's Run / Edit / Remove button. The scene name is engine-supplied,
+ * so it passes through `displayText` like the visible heading: a bidi override must not reach a
+ * screen reader through an `aria-label`.
+ *
+ * @param {string} verb the button's action
+ * @param {unknown} name the scene's name as the extension wrote it
+ * @returns {string} the label
+ */
+export function sceneButtonLabel(verb, name) {
+  return `${verb} ${displayText(name)}`;
+}
+
+/**
  * Describe one scene entry the way the rest of the console reads an action.
  *
  * A scene entry is an entity action, so `describeAction` supplies the identifier and the payload
@@ -326,9 +339,9 @@ onMounted(load);
           <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
                name, three buttons and nothing inside is a scene the person cannot recognise. -->
           <template v-if="loaded">
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Run ${displayText(name)}`" @click="run(name)">Run</button>
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="`Edit ${displayText(name)}`" @click="startEdit(name)">Edit</button>
-            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="`Remove ${name}`" @click="askRemove(name)">Remove</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Run', name)" @click="run(name)">Run</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
         </div>
         <div v-if="!loaded" class="fd-empty" data-testid="scene-entries-loading">Loading entries…</div>

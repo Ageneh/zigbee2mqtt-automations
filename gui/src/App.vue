@@ -37,7 +37,9 @@ const creating = ref(false);
 const state = ref(undefined);
 const discovery = ref(undefined);
 const events = ref([]);
-const connected = ref(false);
+// `undefined` until the broker has been heard from or something has failed: that first stretch is
+// loading, not offline, and the first paint already says so.
+const connected = ref(undefined);
 // Two kinds of bad news, kept apart because they end differently. A request failure belongs to the
 // view that asked for it and must not follow the person to the next one; a stopped live stream is a
 // condition of the page and stays until it clears.
@@ -76,6 +78,7 @@ const listStateMessage = computed(() =>
     baseTopic: discovery.value?.base_topic,
     reachable: discovery.value?.reachable,
     deviceCount: devices.value.length,
+    heard: connected.value !== undefined,
   }),
 );
 
@@ -174,6 +177,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   source?.close();
+  shell?.dispose();
   clearInterval(clockTimer);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshClockWhenVisible);
 });
@@ -189,11 +193,11 @@ onBeforeUnmount(() => {
       <div class="fd-topbar-spacer" />
       <span
         class="fd-pill"
-        :class="connected ? 'fd-pill--ok' : 'fd-pill--warn'"
+        :class="connected === true ? 'fd-pill--ok' : 'fd-pill--warn'"
         data-testid="connection"
         role="status"
       >
-        {{ connected ? 'broker connected' : 'broker offline' }}
+        {{ connected === true ? 'broker connected' : connected === undefined ? 'broker connecting' : 'broker offline' }}
       </span>
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="reload">Reload from disk</button>
     </header>
@@ -239,7 +243,7 @@ onBeforeUnmount(() => {
           v-else
           :automations="automations"
           :loaded="loaded"
-          :connected="connected"
+          :connected="connected === true"
           :list-state="listState"
           :devices="devices"
           :now="now"

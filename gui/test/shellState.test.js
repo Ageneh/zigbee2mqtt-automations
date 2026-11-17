@@ -287,3 +287,23 @@ describe('FEED_LIMIT', () => {
     assert.equal(mergeHistory(many, [], FEED_LIMIT).length, FEED_LIMIT);
   });
 });
+
+describe('a link that has not answered yet is not offline (F-2)', () => {
+  it('says loading while the broker has not been heard from and nothing failed', () => {
+    assert.equal(listState({ connected: undefined, loaded: false, stateLoaded: undefined, count: 0 }), 'loading');
+  });
+
+  it('does not say the console is connected or the broker offline in that window', () => {
+    const text = listStateText('loading', { heard: false });
+    assert.match(text, /waiting for its first answer/);
+    assert.doesNotMatch(text, /is connected|hasn't heard|offline/);
+  });
+
+  it('keeps the connected loading sentence once the stream has answered', () => {
+    assert.match(listStateText('loading', { heard: true }), /The console is connected/);
+  });
+
+  it('still says offline once something reported the broker down', () => {
+    assert.equal(listState({ connected: false, loaded: false, count: 0 }), 'offline');
+  });
+});

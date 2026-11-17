@@ -7,6 +7,13 @@
 const DEFAULT_BASE_TOPIC = 'zigbee2mqtt';
 
 /**
+ * How long the console waits for its first connection frame before it calls the broker offline when
+ * nothing has actually failed. "I have not heard back yet" is not "the broker is down": on a slow
+ * link the first round trip alone can take seconds, so silence is loading until this grace passes.
+ */
+export const CONNECT_GRACE_MS = 10_000;
+
+/**
  * How many events the console keeps, and therefore how many it asks the extension for. The
  * extension holds up to 200 and serves any positive limit; asking for fewer than it keeps left a
  * whole error burst unreachable behind a fifty-row window.
@@ -26,6 +33,9 @@ export const FEED_LIMIT = 200;
  * connected is loading — the console has not received its own service's answer — never waiting. A
  * console that accused the extension on every slow link would be wrong exactly when it is slowest.
  *
+ * `connected` is three-valued: `undefined` means the console has not heard from the broker yet and
+ * nothing has failed, which is loading; only a `false` that something reported is offline.
+ *
  * @param {{connected?: boolean, loaded?: boolean, stateLoaded?: boolean, stateStale?: boolean, count?: number}} input
  *   `connected` is the broker connection, `loaded` whether the console holds a state body,
  *   `stateLoaded` whether the extension has ever published one, or undefined when the console has
@@ -35,6 +45,7 @@ export const FEED_LIMIT = 200;
  */
 export function listState({ connected, loaded, stateLoaded, stateStale, count } = {}) {
   if (stateStale === true) return 'stale';
+  if (connected === undefined) return 'loading';
   if (connected !== true) return 'offline';
   if (loaded !== true) return stateLoaded === false ? 'waiting' : 'loading';
   if ((count ?? 0) > 0) return 'ready';
@@ -51,12 +62,12 @@ export function listState({ connected, loaded, stateLoaded, stateStale, count } 
  * `zigbee2mqtt/automations`, which is where the bridge publishes and subscribes.
  *
  * @param {string} state one of the values `listState` returns
- * @param {{baseTopic?: string, reachable?: boolean, deviceCount?: number}} [options]
+ * @param {{baseTopic?: string, reachable?: boolean, deviceCount?: number, heard?: boolean}} [options]
  *   `baseTopic` is z2m's root topic, `reachable` whether z2m itself answered, `deviceCount` how many
- *   devices discovery holds
+ *   devices discovery holds, `heard` false while neither the stream nor a failure has answered yet
  * @returns {string|undefined} display text
  */
-export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable, deviceCount } = {}) {
+export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable, deviceCount, heard } = {}) {
   if (state === 'waiting') {
     const topic = `${baseTopic}/automations`;
     const first = `The automations extension has not published on ${topic} yet.`;
@@ -68,6 +79,11 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
       return `${first} Zigbee2MQTT is not answering either, so check that it is running and that the extension is installed.`;
     }
     return `${first} It publishes on start and when its files change. Check that the extension is installed.`;
+  }
+  if (state === 'loading' && heard === false) {
+    // Nothing has answered yet and nothing has failed: the console cannot say the broker is
+    // connected, and must not say it is offline.
+    return 'The console is waiting for its first answer from Zigbee2MQTT.';
   }
   if (state === 'loading') {
     // The console is connected and the extension has either published or not been heard from yet:
@@ -99,20 +115,30 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {{value: unknown}} shell.state the automations state body
  * @param {{value: unknown}} shell.discovery the discovery model
  * @param {{value: Array<unknown>}} shell.events the event feed
- * @param {{value: boolean}} shell.connected whether the live stream is connected
+ * @param {{value: boolean|undefined}} shell.connected whether the live stream is connected, `undefined` until heard
  * @param {{value: string|undefined}} shell.error the current request failure
  * @param {{value: string|undefined}} shell.liveError a stopped live stream
  * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>}} shell.api the console's requests
  * @param {(handlers: object) => {close: () => void}} shell.subscribe opens the live stream
  * @param {(history: Array<unknown>, live: Array<unknown>, limit: number) => Array<unknown>} shell.mergeEvents folds history into the feed
  * @param {number} [limit] how many events to keep
- * @returns {{source: {close: () => void}, ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>}} the stream, the first load, and the refresh entry points
+ * @param {number} [graceMs] how long silence counts as loading before it counts as offline
+ * @returns {{source: {close: () => void}, ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>, dispose: () => void}} the stream, the first load, and the refresh entry points
  */
-export function startShell({ state, discovery, events, connected, error, liveError, api, subscribe, mergeEvents, limit = FEED_LIMIT }) {
+export function startShell({ state, discovery, events, connected, error, liveError, api, subscribe, mergeEvents, limit = FEED_LIMIT, graceMs = CONNECT_GRACE_MS }) {
   // How many live frames of each kind have arrived. A body captured a count when it started; if the
   // count has moved by the time it lands, a live frame is newer and the body is stale.
   let stateFrames = 0;
   let discoveryFrames = 0;
+
+  // Nothing is offline until something failed or the grace passed: `connected` stays `undefined`
+  // (loading) until the stream says otherwise, and this is the one place that turns silence into
+  // a verdict.
+  function settleOffline() {
+    if (connected.value === undefined) connected.value = false;
+  }
+  const graceTimer = setTimeout(settleOffline, graceMs);
+  graceTimer.unref?.();
 
   async function loadState() {
     const frames = stateFrames;
@@ -124,6 +150,9 @@ export function startShell({ state, discovery, events, connected, error, liveErr
       // 503 means the extension has not published yet: not an error worth a red banner. The list
       // state says so in words instead.
       if (failure.status !== 503) error.value = failure.message;
+      // A request that never reached the console's own service is a real failure; an answer, even a
+      // 503, shows the service is there and the stream frame is only late.
+      if (failure.status === undefined) settleOffline();
     }
   }
 
@@ -135,6 +164,7 @@ export function startShell({ state, discovery, events, connected, error, liveErr
     } catch (failure) {
       // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
       error.value = failure.message;
+      if (failure.status === undefined) settleOffline();
     }
   }
 
@@ -169,13 +199,16 @@ export function startShell({ state, discovery, events, connected, error, liveErr
       }
     },
     onError: () => {
+      settleOffline();
       // EventSource retries on its own; only surface a first failure.
       if (!connected.value) liveError.value = 'Live updates stopped. The console still works. Reload the page to reconnect.';
     },
   });
 
   const ready = Promise.all([loadState(), loadDiscovery(), loadHistory()]);
-  return { source, ready, loadState, loadDiscovery };
+  // Cancels the grace; the shell calls it when it unmounts.
+  const dispose = () => clearTimeout(graceTimer);
+  return { source, ready, loadState, loadDiscovery, dispose };
 }
 
 /**

@@ -88,6 +88,71 @@ function sentence({ state, discovery, connected, events }) {
   );
 }
 
+describe('startShell: silence is loading until something fails (F-2)', () => {
+  it('leaves the connection unknown, not offline, through a uniformly slow first round trip', async () => {
+    const state = deferred();
+    const discovery = deferred();
+    const { api, subscribe, stream } = makeShell({ state: state.promise, discovery: discovery.promise });
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    assert.equal(refs.connected.value, undefined);
+    const during = listStateText(
+      listState({ connected: refs.connected.value, loaded: false, stateLoaded: undefined, count: 0 }),
+      { heard: refs.connected.value !== undefined },
+    );
+    assert.match(during, /waiting for its first answer/);
+    stream.handlers.onConnection({ connected: true });
+    state.resolve({ automations: [], scenes: [] });
+    discovery.resolve({ devices: [], reachable: true, state_loaded: true });
+    await ready;
+    assert.equal(refs.connected.value, true);
+    dispose();
+  });
+
+  it('calls the broker offline once a request fails to reach the service', async () => {
+    const { api, subscribe } = makeShell({ state: Promise.reject(new Error('network down')) });
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.connected.value, false);
+    dispose();
+  });
+
+  it('calls the broker offline once the stream errors', () => {
+    const { api, subscribe, stream } = makeShell({ state: new Promise(() => {}), discovery: new Promise(() => {}) });
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    stream.handlers.onError();
+    assert.equal(refs.connected.value, false);
+    dispose();
+  });
+
+  it('calls the broker offline when the stated grace passes with no answer', async () => {
+    const { api, subscribe } = makeShell({ state: new Promise(() => {}), discovery: new Promise(() => {}) });
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory, graceMs: 20 });
+    assert.equal(refs.connected.value, undefined);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(refs.connected.value, false);
+    dispose();
+  });
+
+  it('does not count a 503 as a failure of the link', async () => {
+    const failure = Object.assign(new Error('not published'), { status: 503 });
+    const { api, subscribe } = makeShell({ state: Promise.reject(failure) });
+    const refs = makeShellRefs();
+    refs.connected.value = undefined;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.connected.value, undefined);
+    dispose();
+  });
+});
+
 describe('startShell mount order', () => {
   it('opens the live stream before it asks for the initial bodies', async () => {
     const { api, subscribe, calls } = makeShell();

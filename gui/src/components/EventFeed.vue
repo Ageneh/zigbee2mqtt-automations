@@ -41,7 +41,7 @@ const rows = computed(() => {
 const announcement = computed(() => {
   const newest = rows.value[0];
   if (!newest) return '';
-  return `${newest.label}: ${newest.event.name} ${newest.line}`;
+  return `${newest.label}: ${displayText(newest.event.name)} ${displayText(newest.line)}`;
 });
 
 // A person reading an old error keeps their place. New rows are prepended, and a fixed scrollTop

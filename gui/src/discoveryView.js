@@ -23,6 +23,16 @@ export function permitStatus(discovery, now = Date.now()) {
   if (typeof permit.end !== 'number') {
     return { known: true, active: true, end: null, label: 'open', state: 'Pairing window open.' };
   }
+  if (permit.requested === true) {
+    // Asked for, not confirmed: the pill says so instead of counting down a window z2m never reported.
+    return {
+      known: true,
+      active: true,
+      end: permit.end,
+      label: 'requested',
+      state: 'Pairing window requested. Waiting for Zigbee2MQTT to confirm.',
+    };
+  }
   const seconds = Math.max(0, Math.ceil((permit.end - now) / 1000));
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
@@ -36,30 +46,40 @@ export function permitStatus(discovery, now = Date.now()) {
 }
 
 /**
- * The window the console just asked for, shown until z2m's own `bridge/info` republish arrives. The
- * HTTP answer and that republish are separate messages, so without this the pill would still say
- * "closed" right after a successful open.
+ * How long the console shows a window it asked for but z2m has not confirmed. The HTTP answer and
+ * z2m's `bridge/info` republish are separate messages, so the pill needs a moment of "requested";
+ * past this the retained info is the only truth, so a forged or lost success cannot hold it open.
+ */
+export const PERMIT_REQUEST_GRACE_MS = 8000;
+
+/**
+ * The window the console just asked for, shown as "requested" until z2m's own `bridge/info`
+ * republish arrives or the grace runs out. Without it the pill would still say "closed" right
+ * after a successful open.
  *
  * @param {number} time seconds requested
  * @param {number} now current time in milliseconds
  * @returns {{active: boolean, end: number|null}} the optimistic window
  */
 export function optimisticPermit(time, now = Date.now()) {
-  return { active: time > 0, end: time > 0 ? now + time * 1000 : null };
+  return { active: time > 0, end: time > 0 ? now + time * 1000 : null, requestedAt: now };
 }
 
 /**
- * Drop the optimistic window once the model agrees with it, or as soon as the model stops being
- * trustworthy.
+ * Drop the optimistic window once the model agrees with it, as soon as the model stops being
+ * trustworthy, or when the grace has passed and the model still disagrees.
  *
- * @param {{active: boolean, end: number|null}|undefined} optimistic the assumed window
+ * @param {{active: boolean, end: number|null, requestedAt?: number}|undefined} optimistic the assumed window
  * @param {any} permit `permit_join` from the discovery model
- * @returns {{active: boolean, end: number|null}|undefined} what to keep
+ * @param {number} [now] current time in milliseconds
+ * @returns {{active: boolean, end: number|null, requestedAt?: number}|undefined} what to keep
  */
-export function reconcilePermit(optimistic, permit) {
+export function reconcilePermit(optimistic, permit, now = Date.now()) {
   if (!optimistic) return undefined;
   if (!permit || permit.stale === true) return undefined;
-  return permit.active === optimistic.active ? undefined : optimistic;
+  if (permit.active === optimistic.active) return undefined;
+  const requestedAt = optimistic.requestedAt ?? now;
+  return now - requestedAt >= PERMIT_REQUEST_GRACE_MS ? undefined : optimistic;
 }
 
 /**

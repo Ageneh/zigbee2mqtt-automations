@@ -25,6 +25,7 @@ before(async () => {
     SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
     describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
     sceneEntryPayload: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneEntryPayload,
+    sceneButtonLabel: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneButtonLabel,
   };
 });
 
@@ -225,5 +226,23 @@ describe('SceneList — a control says which card it belongs to (W2-05)', () => 
     assert.match(html, /role="dialog"/);
     assert.match(html, /aria-modal="true"/);
     assert.match(html, /aria-labelledby="fd-scene-remove-title"/);
+  });
+});
+
+describe('SceneList — accessible names never carry a bidi override (F-4)', () => {
+  const HOSTILE = 'safe \u202Eevil.exe\u202C tail';
+
+  it('passes the scene name through displayText for Run, Edit and Remove alike', () => {
+    for (const verb of ['Run', 'Edit', 'Remove']) {
+      const label = components.sceneButtonLabel(verb, HOSTILE);
+      assert.doesNotMatch(label, /[\u202A-\u202E\u2066-\u2069]/, `${verb} label carries a bidi control`);
+      assert.match(label, new RegExp(`^${verb} safe .*evil\\.exe.* tail$`));
+    }
+  });
+
+  it('binds all three buttons through the helper, not a raw template string', async () => {
+    const source = await (await import('node:fs/promises')).readFile(new URL('../src/components/SceneList.vue', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /aria-label="`(Run|Edit|Remove) \$\{name\}`"/);
+    for (const verb of ['Run', 'Edit', 'Remove']) assert.match(source, new RegExp(`sceneButtonLabel\\('${verb}', name\\)`));
   });
 });
