@@ -73,6 +73,77 @@ function isDurationInSeconds(value: unknown): boolean {
 // is scheduled at 23:59:59 plus this window, so 00:00:00 and 00:00:01 are already past (FIX-16).
 const MIDNIGHT_GRACE_MS = 2000;
 
+// How often the engine checks whether the host's timezone or wall clock moved under the armed
+// timers, in milliseconds, and how far the wall clock may stray from that cadence before it counts
+// as a jump. A timer is a delay: nothing re-derives it when the zone changes.
+const CLOCK_WATCH_MS = 30 * 1000;
+const CLOCK_JUMP_MS = 60 * 1000;
+
+type TimeSpan = { start: number; end: number };
+
+/**
+ * Parse HH:MM:SS into seconds after midnight. A clock time is a position on the wall clock, not an
+ * instant: a Date built on a day that skips or repeats the hour moves it, this does not.
+ *
+ * @param timeString the text to parse
+ * @returns {number | undefined} seconds of the day, or undefined when it is not a clock time
+ */
+function parseClockSeconds(timeString: unknown): number | undefined {
+  if (typeof timeString !== 'string' || timeString.length !== 8) return undefined;
+  const match = /^(\d{2}):(\d{2}):(\d{2})$/.exec(timeString);
+  if (!match) return undefined;
+  const [hours, minutes, seconds] = [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)];
+  if (hours > 23 || minutes > 59 || seconds > 59) return undefined;
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+/**
+ * Parse a `between` value. One parser serves validation and run time, so a definition that
+ * validates means the same thing on every day it runs.
+ *
+ * @param span text like 08:00:00-20:00:00
+ * @returns {TimeSpan | undefined} the two ends in seconds of the day, or undefined when it is not a span;
+ * equal ends are not a span (they used to read as always true)
+ */
+function parseTimeSpan(span: unknown): TimeSpan | undefined {
+  if (typeof span !== 'string') return undefined;
+  const parts = span.split('-');
+  if (parts.length !== 2) return undefined;
+  const start = parseClockSeconds(parts[0]);
+  const end = parseClockSeconds(parts[1]);
+  if (start === undefined || end === undefined || start === end) return undefined;
+  return { start, end };
+}
+
+/**
+ * @param date an instant
+ * @returns {number} its local wall-clock position in seconds after midnight
+ */
+function localClockSeconds(date: Date): number {
+  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
+
+/**
+ * Whether a clock time lies inside a span, ends included. A span whose start is after its end runs
+ * through midnight: 20:00:00-06:00:00.
+ *
+ * @param {TimeSpan} span the span from parseTimeSpan
+ * @param seconds a clock time in seconds of the day
+ * @returns {boolean} true when inside
+ */
+function spanContains(span: TimeSpan, seconds: number): boolean {
+  if (span.start < span.end) return seconds >= span.start && seconds <= span.end;
+  return seconds >= span.start || seconds <= span.end;
+}
+
+/**
+ * @param zoneOf an instant
+ * @returns {string} a key that changes when the host's timezone or its offset from UTC changes
+ */
+function zoneKey(zoneOf: Date): string {
+  return `${Intl.DateTimeFormat().resolvedOptions().timeZone}|${zoneOf.getTimezoneOffset()}`;
+}
+
 enum ConfigSunCalc {
   SOLAR_NOON = 'solarNoon',
   NADIR = 'nadir',
@@ -386,6 +457,9 @@ class AutomationsExtension {
   private readonly timeTriggerTimeouts = new Map<TimeAutomation, NodeJS.Timeout>();
   private readonly turnOffAfterTimeouts: Record<string, NodeJS.Timeout>;
   private midnightTimeout: NodeJS.Timeout | undefined;
+  private clockWatchTimeout: NodeJS.Timeout | undefined;
+  private watchedZone = '';
+  private watchedAt = 0;
   private readonly log: InternalLogger;
 
   // The definitions exactly as they are stored in automations.yaml. Kept so `read` can return what
@@ -446,6 +520,7 @@ class AutomationsExtension {
     this.armTimeTriggers();
 
     this.startMidnightTimeout();
+    this.startClockWatch();
 
     this.logger.info(`[z2auto] Automations.js loaded`);
   }
@@ -838,19 +913,8 @@ class AutomationsExtension {
       if (timeCondition.before !== undefined && !this.matchTimeString(timeCondition.before)) {
         push(path, `condition before #${timeCondition.before}# is not a time`);
       }
-      if (timeCondition.between !== undefined) {
-        if (typeof timeCondition.between !== 'string') {
-          push(path, `condition between #${timeCondition.between}# is not a time span`);
-        } else {
-          const [startTimeStr, endTimeStr] = timeCondition.between.split('-');
-          const startTime = this.matchTimeString(startTimeStr);
-          const endTime = this.matchTimeString(endTimeStr);
-          // Equal endpoints fell through the inside and outside branches at run time and the
-          // condition was always true; a span of zero length is not a span (FIX-21).
-          if (startTime === undefined || endTime === undefined || startTime.getTime() === endTime.getTime()) {
-            push(path, `condition between #${timeCondition.between}# is not a time span`);
-          }
-        }
+      if (timeCondition.between !== undefined && parseTimeSpan(timeCondition.between) === undefined) {
+        push(path, `condition between #${timeCondition.between}# is not a time span`);
       }
     }
     return issues;
@@ -1081,10 +1145,14 @@ class AutomationsExtension {
     for (const [key, list] of Object.entries(this.timeAutomations)) {
       for (const automation of list) {
         if (automation.name !== name) continue;
-        const time = this.matchTimeString(key);
-        if (time === undefined) continue;
-        let millis = time.getTime();
-        if (millis <= Date.now()) millis += 24 * 60 * 60 * 1000;
+        const seconds = parseClockSeconds(key);
+        if (seconds === undefined) continue;
+        const now = new Date();
+        const at = (dayOffset: number): number =>
+          new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60).getTime();
+        // Tomorrow is built from the calendar date, not from today's instant plus 24 h: a day with a
+        // clock change is 23 or 25 hours long.
+        const millis = at(0) > now.getTime() ? at(0) : at(1);
         if (best === undefined || millis < best) best = millis;
       }
     }
@@ -1538,44 +1606,32 @@ class AutomationsExtension {
     if (condition.weekday && !condition.weekday.includes(days[now.getDay()])) {
       return { result: false, message: `time condition is false for weekday: ${this.stringify(condition.weekday)} since today is ${days[now.getDay()]}` };
     }
+    const nowSeconds = localClockSeconds(now);
     if (condition.before) {
-      const time = this.matchTimeString(condition.before);
+      const time = parseClockSeconds(condition.before);
       if (time === undefined) {
         return { result: false, message: `config validation error: before #${condition.before}# is not a time, condition is false` };
       }
-      if (now.getTime() > time.getTime()) {
+      if (nowSeconds > time) {
         return { result: false, message: `time condition is false for before: ${condition.before} since now is ${now.toLocaleTimeString()}` };
       }
     }
     if (condition.after) {
-      const time = this.matchTimeString(condition.after);
+      const time = parseClockSeconds(condition.after);
       if (time === undefined) {
         return { result: false, message: `config validation error: after #${condition.after}# is not a time, condition is false` };
       }
-      if (now.getTime() < time.getTime()) {
+      if (nowSeconds < time) {
         return { result: false, message: `time condition is false for after: ${condition.after} since now is ${now.toLocaleTimeString()}` };
       }
     }
     if (condition.between) {
-      if (typeof condition.between !== 'string') {
+      const span = parseTimeSpan(condition.between);
+      if (span === undefined) {
         return { result: false, message: `config validation error: between #${condition.between}# is not a time span, condition is false` };
       }
-      const [startTimeStr, endTimeStr] = condition.between.split('-');
-      const startTime = this.matchTimeString(startTimeStr);
-      const endTime = this.matchTimeString(endTimeStr);
-      if (startTime === undefined || endTime === undefined) {
-        return { result: false, message: `config validation error: between #${condition.between}# is not a time span, condition is false` };
-      }
-      // Internal time span: between: 08:00:00-20:00:00
-      if (startTime.getTime() < endTime.getTime()) {
-        if (now.getTime() < startTime.getTime() || now.getTime() > endTime.getTime()) {
-          return { result: false, message: `time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}` };
-        }
-      } else if (startTime.getTime() > endTime.getTime()) {
-        // External time span: between: 20:00:00-06:00:00
-        if (now.getTime() < startTime.getTime() && now.getTime() > endTime.getTime()) {
-          return { result: false, message: `time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}` };
-        }
+      if (!spanContains(span, nowSeconds)) {
+        return { result: false, message: `time condition is false for between: ${condition.between} since now is ${now.toLocaleTimeString()}` };
       }
     }
     return { result: true, message: `time condition is true for ${this.stringify(condition)}` };
@@ -1630,16 +1686,11 @@ class AutomationsExtension {
    * @param timeString
    */
   private matchTimeString(timeString: TimeStringType): Date | undefined {
-    if (timeString.length !== 8) return undefined;
-    const match = timeString.match(/(\d{2}):(\d{2}):(\d{2})/);
-    if (match && parseInt(match[1], 10) <= 23 && parseInt(match[2], 10) <= 59 && parseInt(match[3], 10) <= 59) {
-      const time = new Date();
-      time.setHours(parseInt(match[1], 10));
-      time.setMinutes(parseInt(match[2], 10));
-      time.setSeconds(parseInt(match[3], 10));
-      return time;
-    }
-    return undefined;
+    const seconds = parseClockSeconds(timeString);
+    if (seconds === undefined) return undefined;
+    const time = new Date();
+    time.setHours(Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60);
+    return time;
   }
 
   /**
@@ -1668,9 +1719,50 @@ class AutomationsExtension {
   }
 
   /**
-   * Recompute the time automations for the new day and re-arm every time trigger.
+   * Watch the host's timezone and wall clock. Every armed timer is a delay worked out against the
+   * zone and the clock at the moment it was armed, so a zone change leaves it firing at the old
+   * absolute instant and the nightly reload then arms the same local day again. The check is
+   * periodic because Node offers no event for either change.
    */
-  private reloadTimeAutomations(): void {
+  private startClockWatch(): void {
+    const now = new Date();
+    this.watchedZone = zoneKey(now);
+    this.watchedAt = now.getTime();
+    this.scheduleClockWatch();
+  }
+
+  private scheduleClockWatch(): void {
+    if (this.clockWatchTimeout) clearTimeout(this.clockWatchTimeout);
+    this.clockWatchTimeout = setTimeout(() => {
+      // Schedule first: a throw in the check must not end the watch.
+      this.scheduleClockWatch();
+      this.guard('Clock watch', '', () => this.checkClock());
+    }, CLOCK_WATCH_MS);
+    this.clockWatchTimeout.unref();
+  }
+
+  private checkClock(): void {
+    const now = new Date();
+    const zone = zoneKey(now);
+    const zoneMoved = zone !== this.watchedZone;
+    const jumped = Math.abs(now.getTime() - this.watchedAt - CLOCK_WATCH_MS) > CLOCK_JUMP_MS;
+    const previousZone = this.watchedZone;
+    this.watchedZone = zone;
+    this.watchedAt = now.getTime();
+    if (!zoneMoved && !jumped) return;
+    this.logger.info(`[z2auto] Host ${zoneMoved ? `timezone changed (${previousZone} -> ${zone})` : 'clock jumped'}, re-arming time triggers`);
+    // Grace 0: only a trigger whose local time is still ahead may fire, so nothing runs twice.
+    this.reloadTimeAutomations(0);
+    this.startMidnightTimeout();
+    this.publishState();
+  }
+
+  /**
+   * Recompute the time automations for the new day and re-arm every time trigger.
+   *
+   * @param graceMs how far past its time a trigger may be and still fire now, in milliseconds
+   */
+  private reloadTimeAutomations(graceMs = MIDNIGHT_GRACE_MS): void {
     this.logger.info(`[z2auto] Run timeout to reload time automations`);
 
     const newTimeAutomations = {};
@@ -1695,13 +1787,13 @@ class AutomationsExtension {
           this.logger.info(`[z2auto] Registering suncalc time automation at time [${time}] for: ${this.stringify(timeAutomation)}`);
           if (!newTimeAutomations[time]) newTimeAutomations[time] = [];
           newTimeAutomations[time].push(timeAutomation);
-          this.startTimeTriggers(time, timeAutomation, MIDNIGHT_GRACE_MS);
+          this.startTimeTriggers(time, timeAutomation, graceMs);
         } else {
           // this.log.info(`Registering normal time automation at time [${key}] for:`, timeAutomation);
           this.logger.info(`[z2auto] Registering normal time automation at time [${key}] for: ${this.stringify(timeAutomation)}`);
           if (!newTimeAutomations[key]) newTimeAutomations[key] = [];
           newTimeAutomations[key].push(timeAutomation);
-          this.startTimeTriggers(key, timeAutomation, MIDNIGHT_GRACE_MS);
+          this.startTimeTriggers(key, timeAutomation, graceMs);
         }
       });
     });
@@ -2221,6 +2313,8 @@ class AutomationsExtension {
       delete this.turnOffAfterTimeouts[key];
     }
     clearTimeout(this.midnightTimeout);
+    clearTimeout(this.clockWatchTimeout);
+    this.clockWatchTimeout = undefined;
 
     this.logger.debug(`[z2auto] Removing listeners`);
     this.eventBus.removeListeners(this);
