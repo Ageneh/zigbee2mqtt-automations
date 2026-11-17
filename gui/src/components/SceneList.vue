@@ -1,6 +1,20 @@
 <script>
 import { describeAction } from '../describe.js';
 import { humanise } from '../format.js';
+import { parsePayload } from '../definitionModel.js';
+
+/**
+ * The payload a scene entry saves, read from the editor's select and its JSON box.
+ *
+ * The select names a preset; only `object` carries JSON, and `parsePayload` is the one place that
+ * knows both shapes, so the editor and the automation editor agree on what the extension accepts.
+ *
+ * @param {{preset: string, json: string}} payload the row's payload editor state
+ * @returns {unknown} the preset name, or the object the JSON describes
+ */
+export function sceneEntryPayload(payload) {
+  return parsePayload(payload.preset === 'object' ? payload.json : payload.preset);
+}
 
 /**
  * Describe one scene entry the way the rest of the console reads an action.
@@ -26,7 +40,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { entityGroups } from '../discoveryOptions.js';
-import { parsePayload, sceneNameTaken, sceneRows } from '../definitionModel.js';
+import { parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import { listStateText, plural } from '../shellState.js';
 
@@ -37,6 +51,11 @@ const props = defineProps({
   // guessing from its own request: a "loading" line above a populated list was the console saying
   // two contradictory things at once.
   listState: { type: String, default: 'ready' },
+  // The editor state the caller already holds. Given one, the editor opens on it; a server render
+  // has no mounted hook, so this is also how the rendered editor can be inspected without a browser.
+  draft: { type: Object, default: undefined },
+  // The scene whose removal dialog is open. Same reason as `draft`: a server render cannot click.
+  confirmName: { type: String, default: '' },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
@@ -96,8 +115,8 @@ const loaded = ref(false);
 const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
-const confirming = ref(undefined);
-const editor = ref(undefined);
+const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
+const editor = ref(props.draft);
 const runResult = ref(undefined);
 const editorRef = ref(undefined);
 const confirmRef = ref(undefined);
@@ -154,14 +173,27 @@ async function confirmRemove() {
   await act('remove', () => api.sceneRemove(name));
 }
 
+/**
+ * @param {Array<{entity: string, payload: unknown}>|Record<string, unknown>} sceneEntries one scene's entries
+ * @returns {Array<{entity: string, payload: {preset: string, json: string}}>} editable rows
+ */
+function editorRows(sceneEntries) {
+  // `sceneRows` normalises the stored shape; the payload select then needs that text split into a
+  // preset and its JSON, which is what `toPayload` does for an action.
+  return sceneRows(sceneEntries).map((row) => ({
+    entity: row.entity,
+    payload: toPayload({ payload: parsePayload(row.payload) }),
+  }));
+}
+
 function startNew() {
   editorError.value = undefined;
-  editor.value = { name: '', original: '', rows: [{ entity: '', payload: 'turn_on' }] };
+  editor.value = { name: '', original: '', rows: [{ entity: '', payload: { preset: 'turn_on', json: '' } }] };
 }
 
 function startEdit(name) {
   editorError.value = undefined;
-  editor.value = { name, original: name, rows: sceneRows(entries.value[name]) };
+  editor.value = { name, original: name, rows: editorRows(entries.value[name]) };
 }
 
 async function saveEditor() {
@@ -177,7 +209,7 @@ async function saveEditor() {
   }
   let rows;
   try {
-    rows = editor.value.rows.map((row) => ({ entity: row.entity.trim(), payload: parsePayload(row.payload) }));
+    rows = editor.value.rows.map((row) => ({ entity: row.entity.trim(), payload: sceneEntryPayload(row.payload) }));
   } catch (failure) {
     editorError.value = `payload is not valid JSON: ${failure.message}`;
     return;
@@ -304,7 +336,7 @@ onMounted(load);
         @keydown.tab="trapConfirmTab"
       >
         <h2 id="fd-scene-remove-title" class="fd-subtitle">Remove “{{ confirming.name }}”?</h2>
-        <p class="fd-note">The scene is deleted from scenes.yaml.</p>
+        <p class="fd-note">This removes the scene from scenes.yaml. Automations that run it will then fail.</p>
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="confirming = undefined">Cancel</button>
@@ -323,22 +355,37 @@ onMounted(load);
           <span class="fd-label">name</span>
           <input v-model="editor.name" class="fd-input" :disabled="editor.original !== ''" />
         </label>
-        <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-row fd-row-wrap">
-          <label class="fd-field">
-            <span class="fd-label">entity</span>
-            <EntityPicker v-model="row.entity" :options="entityOptions" />
+        <p v-if="editor.original !== ''" class="fd-note" data-testid="scene-rename-note">
+          A scene's name cannot change: renaming means creating a new scene and repointing every
+          automation that uses it.
+        </p>
+        <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-stack">
+          <div class="fd-row fd-row-wrap">
+            <label class="fd-field">
+              <span class="fd-label">entity</span>
+              <EntityPicker v-model="row.entity" :options="entityOptions" />
+            </label>
+            <label class="fd-field" style="flex: 1">
+              <span class="fd-label">payload</span>
+              <select v-model="row.payload.preset" class="fd-select">
+                <option value="turn_on">turn_on</option>
+                <option value="turn_off">turn_off</option>
+                <option value="toggle">toggle</option>
+                <option value="object">object</option>
+              </select>
+            </label>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" @click="editor.rows.splice(index, 1)">Remove</button>
+          </div>
+          <label v-if="row.payload.preset === 'object'" class="fd-field">
+            <span class="fd-label">payload JSON</span>
+            <textarea v-model="row.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
-          <label class="fd-field" style="flex: 1">
-            <span class="fd-label">payload (turn_on, turn_off, toggle or JSON)</span>
-            <input v-model="row.payload" class="fd-input fd-input--mono" />
-          </label>
-          <button class="fd-btn fd-btn--sm fd-btn--danger" @click="editor.rows.splice(index, 1)">Remove</button>
         </div>
-        <button class="fd-btn fd-btn--sm" @click="editor.rows.push({ entity: '', payload: 'turn_on' })">Add entry</button>
+        <button class="fd-btn fd-btn--sm" @click="editor.rows.push({ entity: '', payload: { preset: 'turn_on', json: '' } })">Add entry</button>
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="editor = undefined">Cancel</button>
-          <button class="fd-btn fd-btn--primary" :disabled="busy" @click="saveEditor">Validate and save</button>
+          <button class="fd-btn fd-btn--primary" :disabled="busy" @click="saveEditor">Save</button>
         </div>
       </div>
     </div>

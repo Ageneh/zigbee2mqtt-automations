@@ -24,6 +24,7 @@ before(async () => {
   components = {
     SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
     describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
+    sceneEntryPayload: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneEntryPayload,
   };
 });
 
@@ -109,5 +110,70 @@ describe('SceneList', () => {
   it('names both dialogs it can open (FIX-30)', async () => {
     const html = await render(components.SceneList, { scenes: [] });
     assert.match(html, />New scene</);
+  });
+
+  // WP-10 section 4.2: the scene editor asked a person to type a payload as free text while the
+  // automation editor offered a select. One product, one control.
+  it('offers the payload as a select of the three presets and an object (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, /<select[^>]*class="fd-select"/);
+    for (const preset of ['turn_on', 'turn_off', 'toggle', 'object']) {
+      assert.match(html, new RegExp(`<option value="${preset}"`));
+    }
+    assert.doesNotMatch(html, /<textarea/);
+  });
+
+  it('shows a JSON textarea only for the object payload (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: {
+        name: 'evening',
+        original: 'evening',
+        rows: [{ entity: 'lamp_hall', payload: { preset: 'object', json: '{\n  "brightness": 180\n}' } }],
+      },
+    });
+    assert.match(html, /<textarea[^>]*fd-input--mono/);
+    assert.match(html, /brightness/);
+  });
+
+  it('says why a scene cannot be renamed instead of only disabling the field (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, /<input[^>]*disabled/);
+    assert.match(html, /renaming means creating a new scene and repointing every/);
+  });
+
+  it('leaves the name editable, with no rename note, on a new scene (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: [],
+      draft: { name: '', original: '', rows: [{ entity: '', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.doesNotMatch(html, /renaming means creating a new scene/);
+    assert.doesNotMatch(html, /<input[^>]*disabled/);
+  });
+
+  it('warns that automations running the scene will fail when it is removed (WP-10)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /This removes the scene from scenes\.yaml\. Automations that run it will then fail\./);
+  });
+
+  it('saves a preset as its name and an object as the JSON the box holds (WP-10)', () => {
+    assert.equal(components.sceneEntryPayload({ preset: 'toggle', json: '' }), 'toggle');
+    assert.deepEqual(components.sceneEntryPayload({ preset: 'object', json: '{"brightness": 180}' }), { brightness: 180 });
+    assert.throws(() => components.sceneEntryPayload({ preset: 'object', json: '{' }), SyntaxError);
+  });
+
+  it('labels the editor button Save, the same verb as the automation editor (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, />Save</);
+    assert.doesNotMatch(html, /Validate and save/);
   });
 });
