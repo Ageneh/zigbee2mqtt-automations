@@ -36,6 +36,10 @@ const selected = ref(undefined);
 const creating = ref(false);
 const state = ref(undefined);
 const discovery = ref(undefined);
+// What this browser may change, asked when the console loads and after every reconnect. A control
+// that would be refused says so where it sits instead of opening a dialog that can only end in the
+// refusal. Left `undefined` when the answer never arrives, which keeps the controls as they were.
+const capabilities = ref(undefined);
 const events = ref([]);
 // `undefined` until the broker has been heard from or something has failed: that first stretch is
 // loading, not offline, and the first paint already says so.
@@ -172,6 +176,7 @@ onMounted(() => {
     hasConnected,
     error,
     liveError,
+    capabilities,
     api,
     subscribe,
     mergeEvents: mergeHistory,
@@ -239,6 +244,7 @@ onBeforeUnmount(() => {
           :engine-zone="engineZoneName"
           :stale="isStaleListState(listState)"
           :has-connected="hasConnected"
+          :can-mutate="capabilities?.canMutate"
           :reload-token="reloadToken"
           @back="back"
           @changed="loadState"
@@ -264,6 +270,7 @@ onBeforeUnmount(() => {
         :discovery="discovery"
         :list-state="listState"
         :has-connected="hasConnected"
+        :can-mutate="capabilities?.canMutate"
         @changed="loadState"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />

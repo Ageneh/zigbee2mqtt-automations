@@ -148,7 +148,8 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {{value: boolean}} shell.hasConnected whether a connection frame has ever reported a connection
  * @param {{value: string|undefined}} shell.error the current request failure
  * @param {{value: string|undefined}} shell.liveError a stopped live stream
- * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>}} shell.api the console's requests
+ * @param {{value: {canMutate?: boolean}|undefined}} shell.capabilities what this browser may change
+ * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>, capabilities?: () => Promise<{canMutate?: boolean}>}} shell.api the console's requests
  * @param {(handlers: object) => {close: () => void}} shell.subscribe opens the live stream
  * @param {(history: Array<unknown>, live: Array<unknown>, limit: number) => Array<unknown>} shell.mergeEvents folds history into the feed
  * @param {number} [limit] how many events to keep
@@ -165,6 +166,7 @@ export function startShell({
   hasConnected,
   error,
   liveError,
+  capabilities,
   api,
   subscribe,
   mergeEvents,
@@ -212,6 +214,23 @@ export function startShell({
       // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
       error.value = failure.message;
       if (failure.status === undefined) settleOffline();
+    }
+  }
+
+  /**
+   * Ask what this browser may change.
+   *
+   * It is read when the console loads and again after every reconnect, and never remembered across
+   * a page load: a token can be set or removed while the page is open, and the add-on restarts. An
+   * answer that never arrives leaves the question unanswered, which is not a refusal — the controls
+   * stay as they are and the server refuses what it always refused.
+   */
+  async function loadCapabilities() {
+    if (!capabilities || typeof api.capabilities !== 'function') return;
+    try {
+      capabilities.value = await api.capabilities();
+    } catch {
+      capabilities.value = undefined;
     }
   }
 
@@ -297,6 +316,9 @@ export function startShell({
         loadState();
         loadDiscovery();
         loadHistory();
+        // A capability can change while the stream was down, so the answer is re-read rather than
+        // carried across the gap.
+        loadCapabilities();
       }
     },
     onError: () => {
@@ -314,7 +336,7 @@ export function startShell({
   // Before any body is awaited: the connection frame must be able to arrive first.
   openStream();
 
-  const ready = Promise.all([loadState(), loadDiscovery(), loadHistory()]);
+  const ready = Promise.all([loadState(), loadDiscovery(), loadHistory(), loadCapabilities()]);
   // Cancels the grace and any pending reconnect, and closes the stream the shell unmounts with.
   const dispose = () => {
     disposed = true;

@@ -214,6 +214,14 @@ export function createApp({ config, bridge, distDir }) {
         sendJson(response, 200, bridge.state);
         return;
       }
+      if (segments[0] === 'capabilities' && method === 'GET') {
+        // What this caller may change, answered by the same predicate every mutating route applies.
+        // The console asks before it offers a control that would be refused, so the refusal can
+        // land where the person pressed instead of after they confirmed a dialog. It is a read
+        // route: a caller who may not mutate must be able to ask.
+        sendJson(response, 200, { canMutate: mayMutate(request) });
+        return;
+      }
       if (segments[0] === 'history' && method === 'GET') {
         const name = url.searchParams.get('name') ?? undefined;
         const limit = url.searchParams.get('limit') ?? undefined;

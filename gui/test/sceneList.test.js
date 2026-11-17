@@ -240,6 +240,39 @@ describe('SceneList — a control says which card it belongs to (W2-05)', () => 
   });
 });
 
+describe('SceneList — a caller who cannot remove is never shown the confirmation', () => {
+  it('withholds the dialog from a caller the server will refuse', async () => {
+    // The console asked the server what this caller may do and was told no. Offering the destructive
+    // confirm anyway would end in the refusal after the person had already said yes to it.
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening', canMutate: false });
+    assert.doesNotMatch(html, /role="dialog"/);
+    assert.doesNotMatch(html, /This removes the scene from scenes\.yaml/);
+  });
+
+  it('puts the refusal on the scene’s own card, where the person pressed', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      canMutate: false,
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+    assert.match(html, /You cannot change anything from this console\./);
+    assert.doesNotMatch(html, /role="dialog"/);
+  });
+
+  it('shows it unchanged to a caller who may remove', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening', canMutate: true });
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /This removes the scene from scenes\.yaml/);
+  });
+
+  it('shows it while the console has no answer yet, rather than taking the control away', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /role="dialog"/);
+  });
+});
+
 describe('SceneList — accessible names never carry a bidi override (F-4)', () => {
   const HOSTILE = 'safe \u202Eevil.exe\u202C tail';
 

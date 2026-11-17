@@ -72,6 +72,7 @@ import {
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
 import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { removeRefusalFor } from '../authorization.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -92,6 +93,10 @@ const props = defineProps({
   // automation again; a server render has no mounted hook, so this is also how the rendered rows
   // can be inspected without a browser.
   definition: { type: Object, default: undefined },
+  // The hash of the definition the caller already holds, beside `definition`. The page reads its
+  // own hash on mount; a server render cannot, so this is the seam a test uses to say which version
+  // the trigger lines came from.
+  definitionHash: { type: String, default: undefined },
   // Whether the raw JSON starts open. The escape hatch exists for the person who wants the
   // definition exactly as the engine holds it.
   showJson: { type: Boolean, default: false },
@@ -111,13 +116,20 @@ const props = defineProps({
   // Whether the console's stream ever reported a connection, so a state that went stale before any
   // connection existed is not described as one that dropped.
   hasConnected: { type: Boolean, default: undefined },
+  // What this caller may change, as the console asked the server when it loaded and after every
+  // reconnect. `undefined` means the question has not been answered, and the page behaves as it
+  // always has rather than refusing someone who may well be an administrator.
+  canMutate: { type: Boolean, default: undefined },
+  // The refusal the page is already showing. Same seam as `definition` and `runResult`: a server
+  // render cannot press Remove, so this is how the sentence it would have shown can be inspected.
+  refusedRemoval: { type: String, default: undefined },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
 
 const creating = computed(() => props.name === '');
 const definition = ref(props.definition ?? (creating.value ? BLANK_DEFINITION : undefined));
-const hash = ref(undefined);
+const hash = ref(props.definitionHash);
 const testResult = ref(props.testResult);
 const runResult = ref(props.runResult);
 const history = ref(props.history ?? []);
@@ -127,6 +139,8 @@ const busy = ref(undefined);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
+// Why the removal the person asked for was not offered. Set instead of opening the dialog.
+const removeRefusal = ref(props.refusedRemoval);
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
@@ -194,6 +208,22 @@ const nextFire = computed(() =>
     hasConnected: props.hasConnected,
   }),
 );
+
+/**
+ * Whether the extension holds a different version of this automation than the one the page loaded.
+ *
+ * The next fire is published live and is computed from the definition the extension holds; the
+ * trigger lines are a copy the page read once. After an out-of-band change the two describe
+ * different versions, and pairing them would show a trigger beside a fire it cannot produce. The
+ * summary publishes the hash of the definition behind its next fire, so the card compares the two
+ * and says which half is not the current one instead of presenting both as one automation.
+ *
+ * @returns {boolean} true when the page's copy is known not to be the extension's current version
+ */
+const definitionIsStale = computed(() => {
+  const published = props.summary?.definition_hash;
+  return typeof published === 'string' && typeof hash.value === 'string' && published !== hash.value;
+});
 
 /**
  * Why an active automation has no next fire, when the reason is a sun event that does not happen
@@ -378,6 +408,15 @@ function run() {
 }
 
 function askRemove() {
+  // A caller who cannot change anything would be refused by the server after confirming a removal
+  // that was never going to happen. The console already asked what this caller may do, so the
+  // refusal lands here, beside the button, and no destructive dialog opens.
+  const refused = removeRefusalFor({ canMutate: props.canMutate });
+  if (refused !== undefined) {
+    removeRefusal.value = refused;
+    return;
+  }
+  removeRefusal.value = undefined;
   confirming.value = {
     title: `Remove “${props.name}”?`,
     body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',
@@ -587,6 +626,10 @@ onMounted(load);
       </template>
     </div>
 
+    <!-- Where the person pressed: a caller who cannot remove anything is told so here, without the
+         destructive dialog opening first. -->
+    <div v-if="removeRefusal" class="fd-error" role="alert" data-testid="remove-refusal">{{ removeRefusal }}</div>
+
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
       <span v-if="!creating" class="fd-pill" :class="statusLabel === 'not armed' ? 'fd-pill--crit' : armed ? 'fd-pill--ok' : ''">{{ statusLabel }}</span>
@@ -635,10 +678,20 @@ onMounted(load);
       <div class="fd-row">
         <h2 class="fd-subtitle">Definition</h2>
         <span class="fd-spacer" />
-        <button class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
+        <button v-if="!definitionIsStale" class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
       </div>
 
-      <div class="fd-stack">
+      <!-- The page's copy of the definition is not the extension's current version, so its trigger
+           line is not the trigger behind the next fire above. Showing both would be one card
+           describing two versions at once; the next fire is the current half, so the stale half is
+           not shown and the card says which one it withheld and how to read it. -->
+      <div v-if="definitionIsStale" class="fd-card fd-note" role="status" data-testid="definition-stale">
+        The extension holds a different version of this automation than the one this page loaded, so the
+        trigger, conditions and actions this page read are out of date and are not shown. The next fire above
+        is the current one. Reload from disk, or open Edit, to read the version the extension holds.
+      </div>
+
+      <div v-if="!definitionIsStale" class="fd-stack">
         <div class="fd-section">
           <div class="fd-label">Triggers</div>
           <div v-for="(described, index) in describedTriggers" :key="`t${index}`" class="fd-row--entry">
@@ -677,7 +730,7 @@ onMounted(load);
         </div>
       </div>
 
-      <pre v-if="showJson" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
+      <pre v-if="showJson && !definitionIsStale" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
 
       <!-- Test, Run and History are the same automation seen three ways, so they are sections of
            the Definition panel rather than panels of their own: one subject, one box. -->
@@ -751,7 +804,7 @@ onMounted(load);
       </div>
     </div>
 
-    <div v-if="confirming" class="fd-scrim">
+    <div v-if="confirming && canMutate !== false" class="fd-scrim">
       <div
         ref="confirmRef"
         class="fd-dialog"

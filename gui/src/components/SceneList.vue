@@ -1,6 +1,7 @@
 <script>
 import { describeAction } from '../describe.js';
 import { displayText, humanise } from '../format.js';
+import { removeRefusalFor } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
 /**
@@ -103,6 +104,13 @@ const props = defineProps({
   // What the entries read settled on. Same reason as `draft`: the read happens in `onMounted`, which
   // a server render never runs, so this is how the failed and the in-flight cards can be inspected.
   entriesState: { type: String, default: undefined },
+  // What this caller may change, as the console asked the server when it loaded and after every
+  // reconnect. `undefined` means the question has not been answered, and the page behaves as it
+  // always has.
+  canMutate: { type: Boolean, default: undefined },
+  // The refusal a scene's card is already showing. Same reason as `confirmName`: a server render
+  // cannot press Remove, so this is how the sentence it would have shown can be inspected.
+  refusedRemoval: { type: Object, default: undefined },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
@@ -177,6 +185,8 @@ const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
 const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
+// Why the removal the person asked for was not offered: the scene it names, and the sentence.
+const removeRefusal = ref(props.refusedRemoval);
 const editor = ref(props.draft);
 const runResult = ref(props.runResult);
 const editorRef = ref(undefined);
@@ -256,6 +266,14 @@ async function run(name) {
 }
 
 function askRemove(name) {
+  // The server would refuse this caller's removal after they confirmed it. The console already
+  // asked what this caller may do, so the refusal lands on the scene's own card instead.
+  const refused = removeRefusalFor({ canMutate: props.canMutate });
+  if (refused !== undefined) {
+    removeRefusal.value = { name, message: refused };
+    return;
+  }
+  removeRefusal.value = undefined;
   confirming.value = { name };
 }
 
@@ -406,6 +424,11 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
         </div>
+        <!-- Where the person pressed: a caller who cannot remove anything is told so on this card,
+             without the destructive dialog opening first. -->
+        <div v-if="removeRefusal && removeRefusal.name === name" class="fd-error" role="alert" data-testid="remove-refusal">
+          {{ removeRefusal.message }}
+        </div>
         <!-- A failed read is not an empty scene. The card says which of the two it is, because a
              person who reads "no entries" re-creates scenes that were never missing. -->
         <div
@@ -438,7 +461,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
       </div>
     </div>
 
-    <div v-if="confirming" class="fd-scrim">
+    <div v-if="confirming && canMutate !== false" class="fd-scrim">
       <div
         ref="confirmRef"
         class="fd-dialog"

@@ -10,6 +10,18 @@ component it belongs to.
 
 ### Changed
 
+- [extension]: **A trigger the clock carried past says which case it is.** The summary's `last_error`
+  record now carries a `kind` — `error`, `late` or `missed` — and, for the two trigger cases, the
+  trigger's `time`, the instant it was `due_at` and, when it ran, its `late_ms`. Before, the record
+  was a message with no class, so the only way to tell a late fire from a failure was to match the
+  engine's English. A record published without a class is read as a failure, as it always was.
+- [extension]: **The late and missed log lines name the due time on the host clock.** They printed a
+  UTC instant (`2026-11-17T14:00:00.000Z`) beside screens that render the host zone, so a 15:00
+  Berlin trigger read as a time the owner could not match to their clock.
+- [extension]: **The summary names the definition its next fire came from.** Each automation's
+  summary carries `definition_hash`, the hash the `read` op returns. A page that read the definition
+  earlier compares it with its own copy, so it never pairs one version's trigger line with another
+  version's next fire.
 - [extension]: **The end of a `between` span is excluded.** `08:00:00-20:00:00` and
   `20:00:00-08:00:00` used to share the second 20:00:00 and the second 08:00:00, so a pair of
   automations written as day and night both ran on the boundary second. Each span now holds its start
@@ -35,6 +47,23 @@ component it belongs to.
 
 ### Fixed
 
+- [console]: **A trigger that fired late or was missed is no longer reported as an error.** The list
+  showed it in the Last error column, in the critical pill, which told an owner their automation was
+  broken when the engine had done exactly what its rules say. It now reads `Ran late … The 15:00:00
+  trigger fired 5 min late.` or `Missed … The 17:00:00 trigger did not run: it was skipped as missed.`
+  in the warning voice. It stays visible: a trigger that misses every night is a real fault. Genuine
+  errors are unchanged, and the event feed now names how late a late fire ran.
+- [console]: **The detail card no longer describes two versions of one automation.** After a change
+  made outside the console, the card paired a trigger line from the definition it had read with a
+  next fire computed from the newer one. It compares the published `definition_hash` with its own
+  copy and, when they differ, withholds the trigger, conditions and actions and says the next fire is
+  the current half and how to read the rest. An extension that publishes no hash is treated as
+  unknown, never as current.
+- [console]: **Remove asks before it opens the confirmation.** The console reads what this caller may
+  change from the new `GET /api/capabilities` route, which answers from the same predicate the
+  mutating routes apply. A caller who cannot remove reads the refusal beside the button they pressed,
+  with no destructive dialog; a caller who can remove sees the dialog unchanged. The answer is read
+  on load and after every reconnect, and nothing is remembered across a page load.
 - [extension]: A clock trigger whose time the clock skips fires once, at the end of the skipped hour.
   A `02:30:00` trigger on the day Europe moves from 02:00 to 03:00 ran at 03:30; it now runs at
   03:00:00. The published summary carries `next_fire_shift` (the written time, the time it fires and

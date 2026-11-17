@@ -285,3 +285,65 @@ function makeShellRefs() {
     liveError: { value: undefined },
   };
 }
+
+describe('startShell: what this browser may change is read on load and after a reconnect', () => {
+  /**
+   * @param {() => Promise<{canMutate?: boolean}>} answer the capabilities reply
+   * @returns {object} refs with a capabilities slot, the fake api, the fake stream
+   */
+  function shellWithCapabilities(answer) {
+    const refs = { ...makeShellRefs(), capabilities: { value: undefined } };
+    let reads = 0;
+    const api = {
+      state: () => Promise.resolve({ automations: [], scenes: [] }),
+      discovery: () => Promise.resolve({ devices: [], reachable: true, state_loaded: true }),
+      history: () => Promise.resolve([]),
+      capabilities: () => {
+        reads += 1;
+        return answer();
+      },
+    };
+    const stream = { handlers: undefined, closed: false, close() { this.closed = true; } };
+    const subscribe = (handlers) => {
+      stream.handlers = handlers;
+      return stream;
+    };
+    return { refs, api, subscribe, stream, reads: () => reads };
+  }
+
+  it('reads it when the console loads', async () => {
+    const { refs, api, subscribe, reads } = shellWithCapabilities(() => Promise.resolve({ canMutate: false }));
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.capabilities.value.canMutate, false);
+    assert.equal(reads(), 1);
+    dispose();
+  });
+
+  it('reads it again after a reconnect, so a change while the stream was down is seen', async () => {
+    let answer = { canMutate: false };
+    const { refs, api, subscribe, stream, reads } = shellWithCapabilities(() => Promise.resolve(answer));
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.capabilities.value.canMutate, false);
+
+    stream.handlers.onOpen();
+    assert.equal(reads(), 1, 'a first open has nothing to re-read');
+
+    answer = { canMutate: true };
+    stream.handlers.onError();
+    stream.handlers.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(refs.capabilities.value.canMutate, true, 'the answer is re-read, not remembered');
+    assert.equal(reads(), 2);
+    dispose();
+  });
+
+  it('leaves the question unanswered when the request fails, which is not a refusal', async () => {
+    const { refs, api, subscribe } = shellWithCapabilities(() => Promise.reject(new Error('the console is restarting')));
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.capabilities.value, undefined, 'the controls stay as they were');
+    dispose();
+  });
+});

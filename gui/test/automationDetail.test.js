@@ -368,3 +368,78 @@ describe('AutomationDetail', () => {
     });
   });
 });
+
+describe('AutomationDetail — one card describes one version', () => {
+  // The next fire is published live and computed from the definition the extension holds; the
+  // trigger lines are a copy this page read once. After a change made outside the console the two
+  // describe different versions, and a card that showed both would describe two automations at
+  // once. The rule is convergence: they appear together only when they are the same version.
+  const NOW = Date.parse('2026-11-17T21:00:00.000Z');
+  const DEFINITION = { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
+  const FRESH = { name: 'evening', active: true, kind: 'time', entities: [], next_fire: '2026-11-17T20:15:00.000Z', definition_hash: 'v2' };
+  const TRIGGER_LINE = 'at 21:30:00';
+
+  it('withholds the stale trigger line rather than pairing it with a fresh next fire', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: FRESH,
+      definition: DEFINITION,
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.doesNotMatch(html, new RegExp(TRIGGER_LINE), 'the old version’s trigger line is not shown');
+    assert.match(html, /data-testid="next-fire"/, 'the current next fire still shows');
+    assert.match(html, /data-testid="definition-stale"/, 'and the card says which half it withheld');
+    assert.match(html, /are out of date and are not shown/);
+  });
+
+  it('shows both halves when they are the same version', async () => {
+    // The positive control: a card that renders neither would pass the test above.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, definition_hash: 'v1' },
+      definition: DEFINITION,
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.match(html, new RegExp(TRIGGER_LINE));
+    assert.match(html, /data-testid="next-fire"/);
+    assert.doesNotMatch(html, /data-testid="definition-stale"/);
+  });
+
+  it('treats an absent hash as unknown, never as current, and shows the card as it was', async () => {
+    // An older extension publishes no hash. The page cannot tell whether the halves agree, so it
+    // makes no claim and keeps showing what it has.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, definition_hash: undefined },
+      definition: DEFINITION,
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.match(html, new RegExp(TRIGGER_LINE));
+    assert.match(html, /data-testid="next-fire"/);
+    assert.doesNotMatch(html, /data-testid="definition-stale"/);
+  });
+
+  it('makes no claim when the page never read a hash', async () => {
+    const html = await render(components.AutomationDetail, { name: 'evening', summary: FRESH, definition: DEFINITION, now: NOW });
+    assert.match(html, new RegExp(TRIGGER_LINE));
+    assert.doesNotMatch(html, /data-testid="definition-stale"/);
+  });
+});
+
+describe('AutomationDetail — a caller who cannot remove is refused where they pressed', () => {
+  it('shows the refusal beside the button and offers no confirmation', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      canMutate: false,
+      refusedRemoval: 'You cannot change anything from this console.',
+    });
+    assert.match(html, />Remove</, 'the positive control: the control is there to be refused');
+    assert.match(html, /data-testid="remove-refusal"/);
+    assert.match(html, /You cannot change anything from this console\./);
+    assert.doesNotMatch(html, /role="dialog"/, 'no destructive confirm is offered');
+    assert.doesNotMatch(html, /cannot be undone/);
+  });
+});

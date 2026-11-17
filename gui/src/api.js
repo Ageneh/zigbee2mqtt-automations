@@ -28,6 +28,11 @@ const encode = encodeURIComponent;
 export const api = {
   health: () => call('api/health'),
   state: () => call('api/state'),
+  // What this browser may change. The console asks when it loads and again after every reconnect,
+  // so a control that would be refused can say so where it sits rather than opening a dialog whose
+  // only ending is the refusal. Nothing is remembered across a page load: a token can be set or
+  // removed while the console is open, and the add-on can restart.
+  capabilities: () => call('api/capabilities'),
   list: () => call('api/automations'),
   read: (name) => call(`api/automations/${encode(name)}`),
   save: (name, definition, expectedHash) =>

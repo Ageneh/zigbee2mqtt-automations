@@ -35,7 +35,7 @@ const MUTATING_ROUTES = [
   { name: 'reload from disk', method: 'POST', path: '/api/reload', body: {} },
 ];
 
-const READ_ROUTES = ['/api/health', '/api/ready', '/api/state', '/api/automations', '/api/discovery', '/api/scenes', '/api/history?limit=1'];
+const READ_ROUTES = ['/api/health', '/api/ready', '/api/state', '/api/capabilities', '/api/automations', '/api/discovery', '/api/scenes', '/api/history?limit=1'];
 
 let server;
 let origin;
@@ -167,6 +167,33 @@ describe('read routes stay open', () => {
   it('POST /api/automations/validate writes nothing and stays open', async () => {
     const response = await fetch(`${origin}/api/automations/validate`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name: 'x', definition: {} }) });
     assert.equal(response.status, 200);
+  });
+});
+
+describe('the capabilities route answers what this caller may change', () => {
+  it('answers no for a non-admin, and the mutation it warns about is the one the server refuses', async () => {
+    // The console asks this before it offers a destructive control, so a person who will be refused
+    // reads it where they pressed rather than after confirming. The answer is the same verdict the
+    // mutating routes apply, from the same predicate.
+    const answer = await (await fetch(`${origin}/api/capabilities`, { headers: NON_ADMIN })).json();
+    assert.equal(answer.canMutate, false);
+    assert.equal((await call(MUTATING_ROUTES[0], NON_ADMIN)).status, 403, 'the answer matches the refusal');
+  });
+
+  it('answers yes for a Home Assistant administrator, who then gets through', async () => {
+    const answer = await (await fetch(`${origin}/api/capabilities`, { headers: ADMIN })).json();
+    assert.equal(answer.canMutate, true);
+    assert.equal((await call(MUTATING_ROUTES[0], ADMIN)).status, 200, 'the answer matches the acceptance');
+  });
+
+  it('answers yes for the configured token', async () => {
+    const answer = await (await fetch(`${origin}/api/capabilities`, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
+    assert.equal(answer.canMutate, true);
+  });
+
+  it('answers no for a direct call that carries no ingress markers', async () => {
+    const answer = await (await fetch(`${origin}/api/capabilities`)).json();
+    assert.equal(answer.canMutate, false);
   });
 });
 
