@@ -120,8 +120,9 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and the page behaves as it
   // always has rather than refusing someone who may well be an administrator.
   canMutate: { type: Boolean, default: undefined },
-  // The refusal the page is already showing. Same seam as `definition` and `runResult`: a server
-  // render cannot press Remove, so this is how the sentence it would have shown can be inspected.
+  // Whether the page is already showing a refusal. Same seam as `definition` and `runResult`: a
+  // server render cannot press Remove, so this is how the refusal it would have shown can be
+  // inspected. The sentence itself is derived from `canMutate`, never from this value.
   refusedRemoval: { type: String, default: undefined },
 });
 
@@ -139,8 +140,13 @@ const busy = ref(undefined);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
-// Why the removal the person asked for was not offered. Set instead of opening the dialog.
-const removeRefusal = ref(props.refusedRemoval);
+// Whether the removal the person asked for was refused. The sentence itself is derived from what
+// the console currently knows about this caller, so a later answer that allows the change takes the
+// refusal away instead of leaving a sentence on screen that is no longer true.
+const removalRefused = ref(Boolean(props.refusedRemoval));
+const removeRefusal = computed(() =>
+  removalRefused.value ? removeRefusalFor({ canMutate: props.canMutate }) : undefined,
+);
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
@@ -187,29 +193,6 @@ const now = ref(props.now ?? Date.now());
 let clockTimer;
 
 /**
- * The next moment this automation fires, exactly as the extension published it.
- *
- * The console used to derive this instant from the trigger's clock text in the browser's calendar,
- * while the extension schedules in the host's: a viewer in another zone read a different moment, and
- * on the two days a year the clock moves it read a time the engine would not honour. The engine now
- * publishes the instant it will fire, so the page renders that and never recomputes one. An inactive
- * automation publishes none, and the page shows none for it.
- *
- * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
- */
-// What the engine says about a time the clock skips that day; shown instead of the written time.
-const shift = computed(() => shiftNote(props.summary, props.engineZone));
-
-const nextFire = computed(() =>
-  nextFireView(props.summary ?? { active: active.value }, now.value, {
-    definitionActive: definitionActive.value,
-    executeOnce: definition.value?.execute_once === true,
-    stale: props.stale,
-    hasConnected: props.hasConnected,
-  }),
-);
-
-/**
  * Whether the extension holds a different version of this automation than the one the page loaded.
  *
  * The next fire is published live and is computed from the definition the extension holds; the
@@ -226,6 +209,29 @@ const definitionIsStale = computed(() => {
 });
 
 /**
+ * The next moment this automation fires, exactly as the extension published it.
+ *
+ * The console used to derive this instant from the trigger's clock text in the browser's calendar,
+ * while the extension schedules in the host's: a viewer in another zone read a different moment, and
+ * on the two days a year the clock moves it read a time the engine would not honour. The engine now
+ * publishes the instant it will fire, so the page renders that and never recomputes one. An inactive
+ * automation publishes none, and the page shows none for it.
+ *
+ * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
+ */
+// What the engine says about a time the clock skips that day; shown instead of the written time.
+const shift = computed(() => shiftNote(props.summary, props.engineZone));
+
+const nextFire = computed(() =>
+  nextFireView(props.summary ?? { active: active.value }, now.value, {
+    definitionActive: definitionIsStale.value ? undefined : definitionActive.value,
+    executeOnce: definitionIsStale.value ? undefined : definition.value?.execute_once === true,
+    stale: props.stale,
+    hasConnected: props.hasConnected,
+  }),
+);
+
+/**
  * Why an active automation has no next fire, when the reason is a sun event that does not happen
  * at that place in this season. Without this the page showed an active automation with a blank
  * next fire and no explanation.
@@ -234,8 +240,9 @@ const definitionIsStale = computed(() => {
  */
 const sunUnavailable = computed(() => {
   // A reason the summary or the definition already gives (a spent one-shot, an event automation)
-  // is the answer; the sun sentence is only for a next fire nothing else explains.
-  if (!armed.value || nextFire.value.at || !nextFire.value.unexplained) return undefined;
+  // is the answer; the sun sentence is only for a next fire nothing else explains. A stale copy
+  // cannot explain a live next fire: it names a trigger the extension may no longer hold.
+  if (definitionIsStale.value || !armed.value || nextFire.value.at || !nextFire.value.unexplained) return undefined;
   const sunTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'suncalc');
   return sunTrigger ? sunEventUnavailable(sunTrigger) : undefined;
 });
@@ -248,7 +255,9 @@ const sunUnavailable = computed(() => {
  * @returns {string|undefined} the sentence, or undefined when no clock time is at fault
  */
 const timeRefused = computed(() => {
-  if (!armed.value || nextFire.value.at) return undefined;
+  // The clock time it would quote is from the copy this page read, which is not the version the
+  // extension holds when the card has said so; the published reason speaks instead.
+  if (definitionIsStale.value || !armed.value || nextFire.value.at) return undefined;
   const timeTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'time');
   if (!timeTrigger || engineAcceptsTime(timeTrigger.time)) return undefined;
   return `The extension refuses the time “${displayText(String(timeTrigger.time))}”: a clock time must be written HH:MM:SS, so this automation never fires.`;
@@ -412,11 +421,8 @@ function askRemove() {
   // that was never going to happen. The console already asked what this caller may do, so the
   // refusal lands here, beside the button, and no destructive dialog opens.
   const refused = removeRefusalFor({ canMutate: props.canMutate });
-  if (refused !== undefined) {
-    removeRefusal.value = refused;
-    return;
-  }
-  removeRefusal.value = undefined;
+  removalRefused.value = refused !== undefined;
+  if (refused !== undefined) return;
   confirming.value = {
     title: `Remove “${props.name}”?`,
     body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',

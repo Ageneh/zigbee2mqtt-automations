@@ -1,8 +1,8 @@
 // Whether a control that changes something may be offered at all.
 //
 // The server refuses every mutation that is not an administrator's. The console asks it once, when
-// it loads, what this browser may do (`GET /api/session`), and the answer carries the server's own
-// refusal sentence. A destructive control reads that answer before it opens its dialog, so a caller
+// it loads, what this browser may do (`GET /api/capabilities`), and the answer says whether this
+// caller may mutate. A destructive control reads that answer before it opens its dialog, so a caller
 // who cannot complete the action reads the refusal where they pressed instead of confirming a
 // removal that was never going to happen.
 

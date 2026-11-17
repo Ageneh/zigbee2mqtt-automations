@@ -108,8 +108,9 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and the page behaves as it
   // always has.
   canMutate: { type: Boolean, default: undefined },
-  // The refusal a scene's card is already showing. Same reason as `confirmName`: a server render
-  // cannot press Remove, so this is how the sentence it would have shown can be inspected.
+  // The scene whose card is already showing a refusal, as `{ name }`. Same reason as `confirmName`:
+  // a server render cannot press Remove, so this is how the refusal it would have shown can be
+  // inspected. The sentence itself is derived from `canMutate`, never from this value.
   refusedRemoval: { type: Object, default: undefined },
 });
 
@@ -185,8 +186,16 @@ const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
 const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
-// Why the removal the person asked for was not offered: the scene it names, and the sentence.
-const removeRefusal = ref(props.refusedRemoval);
+// Which scene's removal was refused. The sentence is derived from what the console currently knows
+// about this caller, so a later answer that allows the change takes the refusal away instead of
+// leaving a sentence on screen that is no longer true.
+const removalRefused = ref(props.refusedRemoval?.name);
+const removeRefusal = computed(() => {
+  const message = removeRefusalFor({ canMutate: props.canMutate });
+  return removalRefused.value !== undefined && message !== undefined
+    ? { name: removalRefused.value, message }
+    : undefined;
+});
 const editor = ref(props.draft);
 const runResult = ref(props.runResult);
 const editorRef = ref(undefined);
@@ -269,11 +278,8 @@ function askRemove(name) {
   // The server would refuse this caller's removal after they confirmed it. The console already
   // asked what this caller may do, so the refusal lands on the scene's own card instead.
   const refused = removeRefusalFor({ canMutate: props.canMutate });
-  if (refused !== undefined) {
-    removeRefusal.value = { name, message: refused };
-    return;
-  }
-  removeRefusal.value = undefined;
+  removalRefused.value = refused !== undefined ? name : undefined;
+  if (refused !== undefined) return;
   confirming.value = { name };
 }
 

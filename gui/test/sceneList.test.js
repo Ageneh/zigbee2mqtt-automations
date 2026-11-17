@@ -261,6 +261,16 @@ describe('SceneList — a caller who cannot remove is never shown the confirmati
     assert.doesNotMatch(html, /role="dialog"/);
   });
 
+  it('takes the refusal away once capabilities answer that this caller may change', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      canMutate: true,
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.doesNotMatch(html, /data-testid="remove-refusal"/);
+  });
+
   it('shows it unchanged to a caller who may remove', async () => {
     const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening', canMutate: true });
     assert.match(html, /role="dialog"/);

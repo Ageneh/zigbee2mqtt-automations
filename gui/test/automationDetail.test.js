@@ -427,6 +427,45 @@ describe('AutomationDetail — one card describes one version', () => {
     assert.match(html, new RegExp(TRIGGER_LINE));
     assert.doesNotMatch(html, /data-testid="definition-stale"/);
   });
+
+  it('does not explain the live next fire with the stale copy’s sun trigger', async () => {
+    // The card withholds the stale trigger rows, so it must not explain the missing fire with a
+    // trigger from that same stale copy: the extension may no longer hold it at all.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, next_fire: undefined },
+      definition: { trigger: [{ time: 'sunset' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.doesNotMatch(html, /published no next fire for the “sunset” trigger/);
+    assert.match(html, /The extension has not published a next fire for it/);
+  });
+
+  it('does not quote the stale copy’s refused clock time beside the live next fire', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, next_fire: undefined },
+      definition: { trigger: [{ time: '07:30' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.doesNotMatch(html, /refuses the time/);
+    assert.match(html, /The extension has not published a next fire for it/);
+  });
+
+  it('still explains an unexplained next fire from the copy when it is the current version', async () => {
+    // The positive control for both tests above: the same definition, same hash, so the sentence
+    // the card withholds only when the copy is stale still shows.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, next_fire: undefined, definition_hash: 'v1' },
+      definition: { trigger: [{ time: 'sunset' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.match(html, /published no next fire for the “sunset” trigger/);
+  });
 });
 
 describe('AutomationDetail — a caller who cannot remove is refused where they pressed', () => {
@@ -441,5 +480,16 @@ describe('AutomationDetail — a caller who cannot remove is refused where they 
     assert.match(html, /You cannot change anything from this console\./);
     assert.doesNotMatch(html, /role="dialog"/, 'no destructive confirm is offered');
     assert.doesNotMatch(html, /cannot be undone/);
+  });
+
+  it('takes the refusal away once capabilities answer that this caller may change', async () => {
+    // The console re-asks after every reconnect. An answer that allows the change makes the sentence
+    // on screen false, so it must not stay there until the person presses Remove again.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      canMutate: true,
+      refusedRemoval: 'You cannot change anything from this console.',
+    });
+    assert.doesNotMatch(html, /data-testid="remove-refusal"/);
   });
 });
