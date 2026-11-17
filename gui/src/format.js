@@ -157,6 +157,22 @@ export function errorIsCurrent(automation) {
 }
 
 /**
+ * The clause a last-known next fire owes the reader about why the console stopped refreshing it.
+ *
+ * A console that never established a connection did not lose one: claiming its connection dropped
+ * describes an event that never happened. Every renderer of this sentence reads the one fact, so
+ * the wording is decided here.
+ *
+ * @param {boolean|undefined} hasConnected whether a connection frame ever reported a connection
+ * @returns {string} the clause, without a separator
+ */
+export function staleConnectionClause(hasConnected) {
+  return hasConnected === false
+    ? 'the console has not heard from the extension yet'
+    : 'the console has not heard from the extension since the connection dropped';
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the
@@ -174,9 +190,10 @@ export function errorIsCurrent(automation) {
  *
  * @param {Record<string, any>|undefined} summary one automation summary as the extension publishes it
  * @param {number} [now] the instant "in the past" is judged against, in epoch milliseconds
- * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean}} [context] what the
- *   caller knows beyond the summary: the definition's `active`, its `execute_once`, and whether the
- *   state the summary came with has stopped being republished
+ * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean, hasConnected?: boolean}} [context] what the
+ *   caller knows beyond the summary: the definition's `active`, its `execute_once`, whether the
+ *   state the summary came with has stopped being republished, and whether a connection was ever
+ *   established
  * @returns {{at?: string, past?: boolean, stale?: boolean, reason?: string, short?: string, unexplained?: boolean}} the published
  *   instant, or why there is none; `unexplained` marks a missing next fire the summary gives no reason for
  */
@@ -221,7 +238,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
             past: true,
             stale: true,
             short: `last known: was ${shown}`,
-            reason: `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`,
+            reason: `Last known next fire was ${shown}; that time has passed and ${staleConnectionClause(context.hasConnected)}.`,
           };
         }
         return {

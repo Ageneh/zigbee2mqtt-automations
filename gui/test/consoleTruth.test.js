@@ -157,6 +157,83 @@ describe('a next fire from a state that went stale is shown as last known (objec
   });
 });
 
+describe('a stale state that never had a connection does not claim a dropped one', () => {
+  const NEVER = 'the console has not heard from the extension yet';
+  const DROPPED = 'the console has not heard from the extension since the connection dropped';
+
+  it('says it for a last-known past stamp in the list tooltip', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [ROW],
+      loaded: true,
+      connected: true,
+      listState: 'stale',
+      hasConnected: false,
+      now: NOW,
+    });
+    assert.ok(html.includes(`title="Last known next fire was 7:30:00 AM (Europe/Berlin); that time has passed and ${NEVER}."`), 'the tooltip names a console that never connected');
+    assert.doesNotMatch(html, /since the connection dropped/);
+  });
+
+  it('says it for a last-known future stamp in the list tooltip', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ ...ROW, next_fire: '2026-11-17T11:47:00.000Z' }],
+      loaded: true,
+      connected: true,
+      listState: 'stale',
+      hasConnected: false,
+      now: NOW,
+    });
+    assert.ok(html.includes(`title="Last known next fire: 12:47:00 PM (Europe/Berlin); ${NEVER}."`), 'the tooltip names a console that never connected');
+    assert.doesNotMatch(html, /since the connection dropped/);
+  });
+
+  it('says it on the detail page for a past stamp', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: ROW,
+      definition: TIME_DEFINITION,
+      stale: true,
+      hasConnected: false,
+      now: NOW,
+    });
+    assert.match(text(html), /that time has passed and the console has not heard from the extension yet/);
+    assert.doesNotMatch(text(html), /since the connection dropped/);
+  });
+
+  it('says it on the detail page for a future stamp', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: { ...ROW, next_fire: '2026-11-17T11:47:00.000Z' },
+      definition: TIME_DEFINITION,
+      stale: true,
+      hasConnected: false,
+      now: NOW,
+    });
+    assert.match(
+      text(html),
+      /next fire last known: 12:47:00 PM · in 47 min · times shown in Europe\/Berlin · the console has not heard from the extension yet/,
+    );
+    assert.doesNotMatch(text(html), /since the connection dropped/);
+  });
+
+  it('keeps the dropped sentence once a connection was established', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'wake up',
+      summary: ROW,
+      definition: TIME_DEFINITION,
+      stale: true,
+      hasConnected: true,
+      now: NOW,
+    });
+    assert.match(text(html), new RegExp(`that time has passed and ${DROPPED}`));
+  });
+
+  it('decides the wording once, in nextFireView, for every renderer', () => {
+    assert.match(nextFireView(ROW, NOW, { stale: true, hasConnected: false }).reason, new RegExp(`${NEVER}\\.$`));
+    assert.match(nextFireView(ROW, NOW, { stale: true, hasConnected: true }).reason, new RegExp(`${DROPPED}\\.$`));
+  });
+});
+
 describe('a failed condition says which condition and that it was not met (objection 8)', () => {
   it('names the condition that failed, not the first one', () => {
     const event = {

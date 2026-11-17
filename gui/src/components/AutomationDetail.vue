@@ -71,7 +71,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -108,6 +108,9 @@ const props = defineProps({
   // Whether the state the summary came with has stopped being republished, so the next fire is the
   // last one known rather than the current one. The shell knows; the page only says it.
   stale: { type: Boolean, default: false },
+  // Whether the console's stream ever reported a connection, so a state that went stale before any
+  // connection existed is not described as one that dropped.
+  hasConnected: { type: Boolean, default: undefined },
 });
 
 const emit = defineEmits(['back', 'changed', 'created']);
@@ -188,6 +191,7 @@ const nextFire = computed(() =>
     definitionActive: definitionActive.value,
     executeOnce: definition.value?.execute_once === true,
     stale: props.stale,
+    hasConnected: props.hasConnected,
   }),
 );
 
@@ -598,7 +602,7 @@ onMounted(load);
       <template v-if="nextFire.at && nextFire.past">
         <span class="fd-muted">{{ nextFire.stale ? 'last known: was' : 'was' }} {{ formatTime(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
-        <span v-if="nextFire.stale" class="fd-muted">· that time has passed and the console has not heard from the extension since the connection dropped</span>
+        <span v-if="nextFire.stale" class="fd-muted">· that time has passed and {{ staleConnectionClause(hasConnected) }}</span>
         <template v-else>
           <span class="fd-muted">· that time has passed on this browser's clock and the extension has published no newer one</span>
           <span class="fd-muted">· a browser clock that runs ahead looks the same</span>
@@ -611,7 +615,7 @@ onMounted(load);
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
         <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
         <span v-if="shift" class="fd-muted" data-testid="shift-note">· {{ shift.sentence }}</span>
-        <span v-if="nextFire.stale" class="fd-muted">· the console has not heard from the extension since the connection dropped</span>
+        <span v-if="nextFire.stale" class="fd-muted">· {{ staleConnectionClause(hasConnected) }}</span>
       </template>
       <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
       <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>

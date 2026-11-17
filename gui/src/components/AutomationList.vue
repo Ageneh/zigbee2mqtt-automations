@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -11,6 +11,9 @@ const props = defineProps({
   // The shell's one answer to "what is this list showing", so the list does not have to guess it
   // from `loaded` and `connected` and disagree with the rest of the console.
   listState: { type: String, default: undefined },
+  // Whether the console's stream ever reported a connection. A console that never heard one did
+  // not lose a connection, and its last-known rows must not say it did.
+  hasConnected: { type: Boolean, default: undefined },
   // The devices discovery knows, so an error naming `#lamp_hall#` can say the friendly name.
   devices: { type: Array, default: () => [] },
   // The clock relative times are measured against. The shell refreshes it; reading `Date.now()`
@@ -70,7 +73,10 @@ function errorText(automation) {
  * @returns {{at?: string, past?: boolean, reason?: string, short?: string}} the published instant, or why there is none
  */
 function nextFireOf(automation) {
-  return nextFireView(automation, props.now, { stale: isStaleListState(state.value) });
+  return nextFireView(automation, props.now, {
+    stale: isStaleListState(state.value),
+    hasConnected: props.hasConnected,
+  });
 }
 
 /**
@@ -119,9 +125,9 @@ function nextFireTitle(automation) {
   const zone = zoneLabel();
   const stamp = formatTime(view.at, props.now);
   const shown = zone ? `${stamp} (${zone})` : stamp;
-  if (view.past && view.stale) return `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`;
+  if (view.past && view.stale) return `Last known next fire was ${shown}; that time has passed and ${staleConnectionClause(props.hasConnected)}.`;
   if (view.past) return passedNextFireSentence(shown);
-  if (view.stale) return `Last known next fire: ${shown}; the console has not heard from the extension since the connection dropped.`;
+  if (view.stale) return `Last known next fire: ${shown}; ${staleConnectionClause(props.hasConnected)}.`;
   const shift = shiftNote(automation);
   return shift ? `${shown}. ${shift.sentence}` : shown;
 }

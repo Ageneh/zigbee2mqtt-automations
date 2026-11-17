@@ -12,8 +12,9 @@
  *   1. Serve the console, open it, and wait for the automation rows.
  *   2. Kill the console process under the open page.
  *   3. Start it again on the same port.
- *   4. Assert, without touching the page, that the rows come back and that the page never claims
- *      the extension has not been heard from.
+ *   4. Assert, without touching the page, that a row the restarted console publishes — one the page
+ *      never held before the restart — reaches it, and that the page never claims the extension has
+ *      not been heard from. A row the page already held would prove nothing: it survives the outage.
  *
  * Invocation (no new dependency; Playwright comes from the machine's npx cache)
  *
@@ -43,6 +44,9 @@ const BASE_TOPIC = 'zigbee2mqtt';
 const PREFIX = `${BASE_TOPIC}/automations`;
 
 const ROW = 'Hall light on motion';
+// Published after the restart. The page already holds ROW through the outage, so ROW coming back
+// cannot distinguish a re-read from the page never having lost it.
+const ROW_AFTER = 'Porch light at dusk';
 const NOT_HEARD = "The console hasn't heard from Zigbee2MQTT yet";
 const RECONNECTING = 'The console is reconnecting.';
 
@@ -60,6 +64,22 @@ const STATE = {
       last_run: { at: '2026-11-17T07:12:00.000Z', outcome: 'ran' },
       last_error: null,
       entities: ['motion_hall', 'lamp_hall'],
+    },
+  ],
+  scenes: [],
+};
+
+const STATE_AFTER = {
+  automations: [
+    ...STATE.automations,
+    {
+      name: ROW_AFTER,
+      active: true,
+      kind: 'time',
+      next_fire: null,
+      last_run: null,
+      last_error: null,
+      entities: ['lamp_porch'],
     },
   ],
   scenes: [],
@@ -118,7 +138,7 @@ async function freePort() {
 /**
  * Start a stub broker on loopback and publish the retained topics the console reads.
  *
- * @returns {Promise<{port: number, close: () => Promise<void>}>} the broker handle
+ * @returns {Promise<{port: number, publish: (topic: string, payload: unknown) => Promise<void>, close: () => Promise<void>}>} the broker handle
  */
 async function startStubBroker() {
   const broker = await Aedes.createBroker();
@@ -142,6 +162,7 @@ async function startStubBroker() {
 
   return {
     port,
+    publish,
     close: async () => {
       await client.endAsync();
       await new Promise((resolve) => broker.close(resolve));
@@ -270,17 +291,24 @@ async function main() {
     // 3. The console comes back on the same port.
     consoleHandle = await startConsole(broker.port, port, configDir);
 
-    // 4. Nothing touches the page. It has to find its own way back.
+    // 4. Nothing touches the page. It has to find its own way back, and the only proof of that is a
+    // row the page did not hold before the restart: the broker publishes one now, and only the
+    // console's own re-read can carry it into the open page.
+    await broker.publish(`${PREFIX}/state`, STATE_AFTER);
     let recovered = false;
     const deadline = Date.now() + RECOVERY_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      if (await pageHas(page, ROW)) {
+      if (await pageHas(page, ROW_AFTER)) {
         recovered = true;
         break;
       }
       await wait(500);
     }
-    record('the rows come back with no page reload', recovered, recovered ? 'within the timeout' : 'still blank');
+    record(
+      "the restarted console's re-read reaches the page with no reload",
+      recovered,
+      recovered ? ROW_AFTER : 'the new row never arrived',
+    );
 
     const blamed = await pageHas(page, NOT_HEARD);
     record('the page never claims Zigbee2MQTT has not been heard from', !blamed, blamed ? 'the false sentence is on screen' : '');
