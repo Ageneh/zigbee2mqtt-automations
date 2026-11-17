@@ -20,6 +20,19 @@ export function duplicateMessage(name) {
 }
 
 /**
+ * The refusal for an edit whose automation no longer exists. The extension skips its hash guard
+ * when the name is gone (`src/automations.ts:1251`), so a save under the old hash answers ok and
+ * the delete is undone without a word. The console cannot change the extension, so it asks first;
+ * this is what it says when the answer is "gone".
+ *
+ * @param {string} name the name the editor holds
+ * @returns {string} the refusal shown in the editor's error slot
+ */
+export function deletedMessage(name) {
+  return `The automation “${name}” was deleted elsewhere. Your changes are still here; close this and create it again to save them.`;
+}
+
+/**
  * @param {{ok: boolean, conflict: boolean, duplicate: boolean, error: string|undefined}} result
  * @returns {object} the result shape every branch returns
  */
@@ -32,7 +45,10 @@ function refused({ conflict = false, duplicate = false, error }) {
  * @returns {string} its message, with the extension's structured detail when it has one
  */
 function failureText(failure) {
-  return failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+  // A transport failure is not always an Error: a rejected fetch or a thrown string must still
+  // reach the error slot as a sentence rather than as `undefined`.
+  const message = failure?.message ?? String(failure);
+  return failure?.details ? `${message}: ${JSON.stringify(failure.details)}` : message;
 }
 
 /**
@@ -68,6 +84,11 @@ function issueText(issue) {
  * that refusal is reported as the duplicate it is. A create for an unused name is unaffected,
  * because the extension skips the check when there is no current definition.
  *
+ * An edit also reads the automation first. That read is the only way to tell a save that replaced
+ * the version on disk from one that recreated an automation deleted elsewhere, because the
+ * extension answers both with the same `{hash}`. No branch throws: a request that fails is a
+ * sentence in `error`, so the dialog can stay open with the edit in it.
+ *
  * @param {object} input the save to perform
  * @param {object} input.api the console's request layer
  * @param {boolean} input.creating whether this save creates an automation or replaces one
@@ -100,11 +121,34 @@ export async function saveDefinition({ api, creating, target, next, seededHash, 
     }
   }
 
-  const validation = await api.validate(next, target);
-  if (!validation.valid) {
-    return refused({
-      error: `Could not save: ${validation.errors.map(issueText).join('; ')}.`,
-    });
+  if (!creating) {
+    // An edit is about to replace a version, and the hash below is the only thing that stops it
+    // replacing a version it was not built from. The extension skips that check when the name is
+    // gone, so a deleted automation would be recreated silently. Ask whether it is still there
+    // first; the window between this read and the write is the one the extension would have to
+    // close itself, and this is as narrow as the console can make it.
+    try {
+      await api.read(target);
+    } catch (failure) {
+      if (/unknown automation/.test(failure?.message ?? '')) return refused({ error: deletedMessage(target) });
+      return refused({ error: failureText(failure) });
+    }
+  }
+
+  // The check is a request of its own, and it fails like any other: a timeout, a 5xx or a dropped
+  // connection used to reject straight out of this function, past the dialog's `try … finally`,
+  // leaving the person with Save disabled and nothing on screen.
+  let validation;
+  try {
+    validation = await api.validate(next, target);
+  } catch (failure) {
+    return refused({ error: failureText(failure) });
+  }
+  if (!validation?.valid) {
+    // A verdict with no readable issues still has to be a sentence, not an empty "Could not save: .".
+    const issues = Array.isArray(validation?.errors) ? validation.errors : [];
+    const detail = issues.map(issueText).join('; ');
+    return refused({ error: detail ? `Could not save: ${detail}.` : 'Could not save: the extension refused the definition without saying why.' });
   }
 
   try {

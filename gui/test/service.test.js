@@ -47,6 +47,8 @@ async function startStub(url) {
   const client = mqtt.connect(url, { reconnectPeriod: 0 });
   const requests = [];
   const fail = new Set();
+  // A refusal the real extension would send for a request the client got wrong, keyed by op.
+  const refusals = new Map();
   await new Promise((resolve, reject) => {
     client.once('connect', resolve);
     client.once('error', reject);
@@ -57,6 +59,13 @@ async function startStub(url) {
     const body = JSON.parse(payload.toString('utf8'));
     requests.push({ op, payload: body });
     const transaction = body.transaction;
+    if (refusals.has(op)) {
+      client.publish(
+        `${BASE_TOPIC}/automations/response/${op}`,
+        JSON.stringify({ status: 'error', error: refusals.get(op), transaction }),
+      );
+      return;
+    }
     if (fail.has(op)) {
       client.publish(
         `${BASE_TOPIC}/automations/response/${op}`,
@@ -70,6 +79,7 @@ async function startStub(url) {
     client,
     requests,
     fail,
+    refusals,
     publish: (topic, body) => client.publish(`${BASE_TOPIC}/automations/${topic}`, JSON.stringify(body), { retain: true }),
     stop: () => new Promise((resolve) => client.end(false, {}, resolve)),
   };
@@ -227,6 +237,39 @@ describe('service', () => {
   it('forwards reload', async () => {
     const response = await fetch(`${origin}/api/reload`, { method: 'POST' });
     assert.equal((await response.json()).op, 'reload');
+  });
+
+  // A refusal that names the request as invalid is the client's mistake, not the gateway's. The
+  // console said 502 for every extension error, so a person's empty name was reported as a server
+  // failure.
+  it('answers 400 when the extension refuses the request as invalid', async () => {
+    stub.refusals.set('save', 'name is required');
+    try {
+      const response = await fetch(`${origin}/api/automations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: '', definition: { trigger: [{}], action: [{}] }, expected_hash: '' }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error, 'name is required');
+    } finally {
+      stub.refusals.delete('save');
+    }
+  });
+
+  it('answers 400 when the extension refuses the definition', async () => {
+    stub.refusals.set('validate', 'validation failed: no triggers defined');
+    try {
+      const response = await fetch(`${origin}/api/automations/validate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Anything', definition: {} }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error, 'validation failed: no triggers defined');
+    } finally {
+      stub.refusals.delete('validate');
+    }
   });
 
   it('turns an extension error response into a 502 with its details', async () => {

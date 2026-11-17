@@ -45,5 +45,26 @@ export function saveAllowed({ creating, seededHash, currentHash }) {
  */
 export function createConflicts({ creating, target, names }) {
   if (!creating) return false;
-  return names.some((entry) => (typeof entry === 'string' ? entry : entry?.name) === target);
+  const wanted = comparableName(target);
+  // A blank name is refused before this runs, and an entry with no name is not a name.
+  if (wanted === '') return false;
+  return names.some((entry) => {
+    const held = comparableName(typeof entry === 'string' ? entry : entry?.name);
+    return held !== '' && held === wanted;
+  });
+}
+
+/**
+ * A name as a person reads it, for comparing two names on screen.
+ *
+ * The names are keys, so the engine keeps them apart, but two rows that render identically are a
+ * trap: an NFC and an NFD spelling of the same word are different strings and the same name to the
+ * eye, and so is a name with a trailing newline. Both are normalised away here only for the
+ * comparison; the name the person typed is what gets saved.
+ *
+ * @param {string|undefined} name the name as held
+ * @returns {string} the name as it renders
+ */
+function comparableName(name) {
+  return typeof name === 'string' ? name.normalize('NFC').trim() : '';
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../src/saveFlow.js';
+import { CONFLICT_MESSAGE, deletedMessage, resolveConflict, saveDefinition } from '../src/saveFlow.js';
 import { saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The save path is the one place a create can destroy work. Every case here asserts on the calls a
@@ -18,7 +18,7 @@ const TYPED = { trigger: [{ entity: 'lamp', for: 30 }], action: [{ entity: 'lamp
  *   the fake's behaviour
  * @returns {{api: object, calls: string[][]}} the fake api and the calls it received
  */
-function fakeApi({ names = [], valid = true, errors, save, list, read } = {}) {
+function fakeApi({ names = [], valid = true, errors, save, list, read, validate } = {}) {
   const calls = [];
   const api = {
     read: async (target) => {
@@ -33,6 +33,7 @@ function fakeApi({ names = [], valid = true, errors, save, list, read } = {}) {
     },
     validate: async (definition, target) => {
       calls.push(['validate', definition, target]);
+      if (validate) return validate(definition, target);
       if (valid) return { valid: true, errors: [] };
       return {
         valid: false,
@@ -326,5 +327,196 @@ describe('conflict recovery', () => {
   it('refuses an unknown choice rather than guessing one', async () => {
     const { api } = fakeApi();
     await assert.rejects(() => resolveConflict('overwrite', { api, target: 'Kitchen light' }), /unknown conflict choice: overwrite/);
+  });
+});
+
+// A save that never reaches the extension is still a save that must say so. Before this guard the
+// validate call sat outside any `try`, so a timeout rejected out of `saveDefinition`, the dialog's
+// `try … finally` had no `catch`, and the person was left with Save disabled and nothing on screen.
+const TIMEOUT = 'the z2auto extension did not answer within 5 seconds. Check that it is installed and that it publishes on zigbee2mqtt/automations.';
+
+describe('saveDefinition transport failures', () => {
+  it('reports a validate timeout instead of letting it escape', async () => {
+    const { api, calls } = fakeApi({
+      validate: async () => {
+        throw new Error(TIMEOUT);
+      },
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.conflict, false);
+    assert.equal(result.error, TIMEOUT);
+    assert.deepEqual(saved(calls), [], 'nothing was written');
+  });
+
+  it('reports a validate gateway failure with its own sentence', async () => {
+    const { api, calls } = fakeApi({
+      validate: async () => {
+        const failure = new Error('request failed with 502');
+        failure.status = 502;
+        throw failure;
+      },
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: false,
+      target: 'Kitchen light',
+      next: NEXT,
+      seededHash: 'h1',
+      currentHash: 'h1',
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'request failed with 502');
+    assert.deepEqual(saved(calls), []);
+  });
+
+  it('reports a network error on validate with its own sentence', async () => {
+    const { api } = fakeApi({
+      validate: async () => {
+        throw new Error('fetch failed');
+      },
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'fetch failed');
+  });
+
+  it('reports a timeout on the save request itself', async () => {
+    const { api } = fakeApi({
+      save: async () => {
+        throw new Error(TIMEOUT);
+      },
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, TIMEOUT);
+  });
+
+  it('keeps the definition and lets the same save go through once the extension answers', async () => {
+    let attempt = 0;
+    const { api, calls } = fakeApi({
+      validate: async () => {
+        attempt += 1;
+        if (attempt === 1) throw new Error(TIMEOUT);
+        return { valid: true, errors: [] };
+      },
+    });
+
+    const first = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+    assert.equal(first.ok, false);
+
+    // The person presses Save again with the rows still on screen: the same definition object.
+    const second = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(second.ok, true);
+    assert.deepEqual(saved(calls), [['save', 'New one', NEXT, '']]);
+  });
+});
+
+// A tab whose automation was deleted elsewhere must not recreate it. The extension skips its hash
+// guard when the name is gone (`src/automations.ts:1251`), so a save under the old hash answers ok
+// and the delete is undone without a word. The console cannot change the extension, so it asks the
+// extension whether the automation is still there before writing.
+describe('saveDefinition deleted elsewhere', () => {
+  it('refuses an edit whose automation was deleted, without recreating it', async () => {
+    const { api, calls } = fakeApi({
+      read: async (target) => {
+        throw new Error(`unknown automation ${target}`);
+      },
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: false,
+      target: 'Kitchen light',
+      next: NEXT,
+      seededHash: 'h1',
+      currentHash: 'h1',
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.conflict, false);
+    assert.equal(result.duplicate, false);
+    assert.equal(result.error, deletedMessage('Kitchen light'));
+    assert.match(result.error, /deleted elsewhere/);
+    assert.deepEqual(saved(calls), [], 'nothing was recreated');
+  });
+
+  it('saves an edit that is still there', async () => {
+    const { api, calls } = fakeApi();
+
+    const result = await saveDefinition({
+      api,
+      creating: false,
+      target: 'Kitchen light',
+      next: NEXT,
+      seededHash: 'h1',
+      currentHash: 'h1',
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(saved(calls), [['save', 'Kitchen light', NEXT, 'h1']]);
+  });
+
+  it('does not read before a create, which has no version to check', async () => {
+    const { api, calls } = fakeApi();
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'New one',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+      calls.filter((call) => call[0] === 'read'),
+      [],
+    );
   });
 });

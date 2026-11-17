@@ -379,6 +379,11 @@ async function save(next, target, seededHash) {
     }
     await load();
     emit('changed');
+  } catch (failure) {
+    // `saveDefinition` turns every transport failure into a sentence, so reaching here means
+    // something outside it failed. The dialog still must not be left silent: a person who cannot
+    // read why a save did not happen has only Cancel → Discard, which throws the edit away.
+    setEditorError(failure?.message ?? 'The save did not go through. Your changes are still here; try again.');
   } finally {
     savingEditor.value = false;
   }

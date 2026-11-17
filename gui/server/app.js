@@ -391,6 +391,33 @@ function sendFile(response, file, immutable = false) {
   response.end(body);
 }
 
+// A refusal the extension sends because the request was wrong, not because the gateway failed. The
+// wire carries the sentence and no code, so the sentence is what the status is decided on. Each
+// pattern is anchored so a message that merely mentions one of these words is not misread.
+const CLIENT_MISTAKES = [
+  { pattern: /^name is required$/, status: 400 },
+  { pattern: /^definition must be an object$/, status: 400 },
+  { pattern: /^definition or a known name is required$/, status: 400 },
+  { pattern: /^request payload must be a JSON object$/, status: 400 },
+  { pattern: /^validation failed: /, status: 400 },
+  { pattern: /^unknown op /, status: 400 },
+  // The definition moved between the read and the write: the caller's copy is stale, not the
+  // gateway broken. The console's own conflict path reads this sentence and offers both recoveries.
+  { pattern: /^definition changed since it was read$/, status: 409 },
+  // A name the console asked about is not there. A missing automation is a 404, not a 502.
+  { pattern: /^unknown automation /, status: 404 },
+];
+
+/**
+ * @param {unknown} error error thrown while answering
+ * @returns {number|undefined} the status a refusal names, or `undefined` for a bridge fault
+ */
+function refusalStatus(error) {
+  if (!error || typeof error !== 'object' || !('op' in error) || error.op === undefined) return undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  return CLIENT_MISTAKES.find(({ pattern }) => pattern.test(message))?.status;
+}
+
 /**
  * @param {unknown} error error thrown while answering
  * @param {http.ServerResponse} response outgoing response
@@ -402,6 +429,7 @@ function sendBridgeError(response, error) {
   let status = 502;
   if (error && typeof error === 'object' && 'timeout' in error && error.timeout) status = 504;
   if (error instanceof BadRequestError) status = 400;
+  else status = refusalStatus(error) ?? status;
   sendJson(response, status, body);
 }
 

@@ -87,3 +87,27 @@ describe('createConflicts', () => {
     assert.equal(createConflicts({ creating: true, target: 'Hallway', names: [] }), false);
   });
 });
+
+// A name that renders the same as another must not become a second automation. NFC and NFD spell
+// the same visible name differently, and a trailing newline renders like no newline at all; both
+// were accepted and both listed as two rows a person cannot tell apart.
+describe('createConflicts near-identical names', () => {
+  const NFC = 'Küche'; // K u U+00FC c h e
+  const NFD = 'Küche'; // K u U+0308 c h e — the same word, decomposed
+
+  it('reports a name that differs only in Unicode normalisation', () => {
+    assert.equal(createConflicts({ creating: true, target: NFD, names: [NFC] }), true);
+    assert.equal(createConflicts({ creating: true, target: NFC, names: [NFD] }), true);
+  });
+
+  it('reports a name that differs only in trailing whitespace', () => {
+    assert.equal(createConflicts({ creating: true, target: 'trailing\n', names: ['trailing'] }), true);
+    assert.equal(createConflicts({ creating: true, target: 'trailing', names: ['trailing\n'] }), true);
+    assert.equal(createConflicts({ creating: true, target: 'trailing  ', names: ['trailing'] }), true);
+  });
+
+  it('still allows a name that really is different', () => {
+    assert.equal(createConflicts({ creating: true, target: 'Kitchen  light', names: ['Kitchen light'] }), false);
+    assert.equal(createConflicts({ creating: true, target: 'kitchen light', names: ['Kitchen light'] }), false);
+  });
+});

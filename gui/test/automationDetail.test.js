@@ -297,6 +297,29 @@ describe('AutomationDetail', () => {
   // W2-02, O1 and O3: the three things that decide whether a newcomer's first save lands. The page
   // exports its two refusals because a server render cannot press Save, so the tests drive the
   // decision the button calls and render the dialog for the seed.
+  // A save that never reached the extension is reported in the same slot every other refusal uses,
+  // and Save is usable again, so the person can press it once the extension is back instead of
+  // escaping through Cancel → Discard.
+  describe('a save that never reached the extension', () => {
+    const TIMEOUT =
+      'the z2auto extension did not answer within 5 seconds. Check that it is installed and that it publishes on zigbee2mqtt/automations.';
+
+    it('shows the sentence in the editor’s error slot and leaves Save enabled', async () => {
+      const html = await render(components.DefinitionEditor, {
+        name: 'Kitchen light',
+        definition: { trigger: [{ entity: 'lamp_hall', action: 'on' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+        hash: 'h1',
+        error: TIMEOUT,
+      });
+      assert.match(html, /role="alert"/);
+      assert.match(html, /the z2auto extension did not answer within 5 seconds/);
+      // `saving` and `submitting` are both false, so the button carries no `disabled` attribute.
+      const saveButton = html.match(/<button[^>]*class="[^"]*fd-btn--primary[^"]*"[^>]*>Save<\/button>/);
+      assert.ok(saveButton, 'the Save button is rendered');
+      assert.doesNotMatch(saveButton[0], /disabled/);
+    });
+  });
+
   describe('the first save', () => {
     /**
      * @returns {Record<string, unknown>} the definition the editor builds from the blank it is given
