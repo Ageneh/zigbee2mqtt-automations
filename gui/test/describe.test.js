@@ -71,6 +71,33 @@ describe('describeTrigger', () => {
     });
   });
 
+  // A definition's trigger has no `kind`: the extension only writes `kind` on the summary of a
+  // `triggered` event. Reading `kind` alone sent every definition trigger down the event branch,
+  // so a sunset automation described as nothing at all.
+  it('describes a definition sun trigger from its own time', () => {
+    assert.deepEqual(describeTrigger({ time: 'sunset', latitude: 52.52, longitude: 13.405 }), {
+      identifier: '',
+      parts: [{ key: 'at', value: 'sunset' }],
+    });
+  });
+
+  it('reads a camel-case sun value in words', () => {
+    assert.deepEqual(describeTrigger({ time: 'sunriseEnd' }).parts, [{ key: 'at', value: 'sunrise end' }]);
+  });
+
+  it('describes a definition clock trigger from its own time', () => {
+    assert.deepEqual(describeTrigger({ time: '07:30:00' }), {
+      identifier: '',
+      parts: [{ key: 'at', value: '07:30:00' }],
+    });
+  });
+
+  it('keeps an event trigger an event trigger when it carries no time', () => {
+    const described = describeTrigger({ entity: 'Lamp', action: 'on' });
+    assert.equal(described.identifier, 'Lamp');
+    assert.deepEqual(described.parts, [{ key: 'action', value: 'turn on' }]);
+  });
+
   it('lists several entities', () => {
     const described = describeTrigger({ entity: ['Lamp', 'Kitchen Plug'], action: 'off' });
     assert.equal(described.identifier, 'Lamp, Kitchen Plug');
@@ -136,6 +163,21 @@ describe('describeAction', () => {
       { key: 'state', value: 'ON' },
       { key: 'off state', value: 'OFF' },
       { key: 'turn off after', value: '30 s' },
+    ]);
+  });
+
+  // A preset payload is a bare string, not an object, so the old object-only path dropped it and
+  // the row said only the entity — a person could not tell whether it turns on or off.
+  it('describes a preset payload in words', () => {
+    assert.deepEqual(describeAction({ entity: 'Downstairs', payload: 'turn_on' }), {
+      identifier: 'Downstairs',
+      parts: [{ key: 'action', value: 'turn on' }],
+    });
+    assert.deepEqual(describeAction({ entity: 'Downstairs', payload: 'turn_off' }).parts, [
+      { key: 'action', value: 'turn off' },
+    ]);
+    assert.deepEqual(describeAction({ entity: 'Downstairs', payload: 'toggle' }).parts, [
+      { key: 'action', value: 'toggle' },
     ]);
   });
 

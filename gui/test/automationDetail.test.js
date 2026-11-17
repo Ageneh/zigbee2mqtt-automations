@@ -103,6 +103,40 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /suncalc/);
   });
 
+  // The definition the engine stores has no `kind` on its trigger; only an event summary does.
+  // The page read `kind` anyway, so a real sunset automation showed `EVENT — no detail` while the
+  // list beside it said `sun`.
+  it('renders a stored sunset definition as a sun event with a readable preset action', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Porch light at dusk',
+      definition: {
+        trigger: [{ time: 'sunset', latitude: 52.52, longitude: 13.405 }],
+        action: [
+          { entity: 'Kitchen lamp', payload: { state: 'ON', brightness: 80 } },
+          { entity: 'Downstairs', payload: 'turn_on' },
+        ],
+      },
+    });
+    assert.match(html, /fd-entry-label">Sun</);
+    assert.match(html, /at sunset/);
+    assert.doesNotMatch(html, /no detail/);
+    assert.match(html, /Kitchen lamp/);
+    assert.match(html, /state ON, brightness 80/);
+    assert.match(html, /Downstairs<\/span>/);
+    assert.match(html, /action turn on/);
+    assert.doesNotMatch(html, /\{/);
+  });
+
+  it('labels a stored clock-time definition as a time trigger', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Morning',
+      definition: { trigger: [{ time: '07:30:00' }], action: [{ scene: 'Evening' }] },
+    });
+    assert.match(html, /fd-entry-label">Time</);
+    assert.match(html, /at 07:30:00/);
+    assert.doesNotMatch(html, /no detail/);
+  });
+
   // WP-14.3: the history panel on this page already said "Hall motion" while the definition rows
   // above it printed the IEEE address, because the page never handed the describer the device
   // list it holds. A device discovery knows now reads as its name; an id no device claims stays

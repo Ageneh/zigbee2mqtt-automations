@@ -4,6 +4,7 @@
 // ordered parts in the reader's vocabulary: `brightness 180`, `is not “OFF”`, `for at least 30 s`.
 // The caller decides how to lay the parts out; this module decides what they say.
 
+import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
 import { humanise } from './format.js';
 
 /**
@@ -73,13 +74,47 @@ function valueText(value) {
 }
 
 /**
- * @param {Record<string, unknown>} payload an action payload
+ * @param {unknown} payload an action payload
  * @param {string} [prefix] prepended to each key, for the payload sent when the action turns off
  * @returns {Array<{key: string, value: string}>} parts in payload order
  */
 function payloadParts(payload, prefix = '') {
+  // A preset payload is a bare string (`turn_on`, `turn_off`, `toggle`), not an object: it names
+  // what the action does, so it reads as the same verb a trigger's action does.
+  if (typeof payload === 'string') {
+    const value = actionPhrase(payload);
+    return value ? [{ key: `${prefix}action`, value }] : [];
+  }
   if (!payload || typeof payload !== 'object') return [];
   return Object.entries(payload).map(([key, value]) => ({ key: `${prefix}${key}`, value: valueText(value) }));
+}
+
+/**
+ * The kind a trigger listens for, from the trigger's own fields.
+ *
+ * A definition's trigger never carries `kind`; it carries `time`, and the fourteen suncalc values
+ * are the ones the engine reads as sun events. An event summary from the extension does carry
+ * `kind`, so that wins when it is there.
+ *
+ * @param {Record<string, any>} trigger trigger as the extension or a definition has it
+ * @returns {'event'|'time'|'suncalc'} the kind the trigger listens for
+ */
+function triggerKind(trigger) {
+  if (trigger.kind === 'time' || trigger.kind === 'suncalc') return trigger.kind;
+  const time = trigger.time;
+  if (time === undefined || time === null || String(time).trim() === '') return 'event';
+  return SUN_CALC_VALUES.includes(String(time).trim()) ? 'suncalc' : 'time';
+}
+
+/**
+ * A sun event in the reader's words: `sunset` stays `sunset`, `sunriseEnd` reads `sunrise end`.
+ *
+ * @param {unknown} time the trigger's `time`
+ * @returns {string} the event, in the words the editor lists it under
+ */
+function sunEventText(time) {
+  const label = sunCalcLabel(String(time).trim());
+  return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
 /**
@@ -94,7 +129,11 @@ function payloadParts(payload, prefix = '') {
  */
 export function describeTrigger(trigger, { devices = [] } = {}) {
   if (!trigger || typeof trigger !== 'object') return { identifier: '', parts: [] };
-  if (trigger.kind === 'time' || trigger.kind === 'suncalc') {
+  const kind = triggerKind(trigger);
+  if (kind === 'suncalc') {
+    return { identifier: '', parts: [{ key: 'at', value: sunEventText(trigger.time) }] };
+  }
+  if (kind === 'time') {
     return { identifier: '', parts: [{ key: 'at', value: valueText(trigger.time) }] };
   }
   const parts = [];

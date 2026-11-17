@@ -63,6 +63,7 @@ export function actionTargetMissing(definition) {
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { describeAction, describeCondition, describeEvent, describeTrigger, eventTypeLabel } from '../describe.js';
+import { triggerKindOf } from '../definitionModel.js';
 import { formatTime, humanise, kindLabel } from '../format.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -159,7 +160,9 @@ function partsText(described) {
  * @returns {string} the row label
  */
 function triggerLabel(trigger, index, total) {
-  const kind = kindWord(trigger?.kind);
+  // A definition's trigger has no `kind`; the fields it carries are what say whether it is a clock
+  // time, a sun event or a device event. Reading `kind` alone labelled every definition `Event`.
+  const kind = kindWord(triggerKindOf(trigger));
   return total > 1 ? `${kind} ${index + 1}` : kind;
 }
 
