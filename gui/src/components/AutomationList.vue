@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, relative, zoneLabel } from '../format.js';
+import { displayText, formatTime, humanise, errorIsCurrent, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -116,7 +116,7 @@ function nextFireTitle(automation) {
   const stamp = formatTime(view.at, props.now);
   const shown = zone ? `${stamp} (${zone})` : stamp;
   if (view.past && view.stale) return `Last known next fire was ${shown}; that time has passed and the console has not heard from the extension since the connection dropped.`;
-  if (view.past) return `Next fire was ${shown}; that time has passed and the extension has not published a newer one.`;
+  if (view.past) return passedNextFireSentence(shown);
   if (view.stale) return `Last known next fire: ${shown}; the console has not heard from the extension since the connection dropped.`;
   return shown;
 }
@@ -185,7 +185,7 @@ function nextFireTitle(automation) {
                 <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
               </div>
               <div v-if="automation.last_error" class="fd-row-sub" data-testid="last-error">
-                <span>Last error {{ relative(automation.last_error.at, now) }} {{ errorText(automation) }}</span>
+                <span>{{ errorIsCurrent(automation) ? 'Last error' : 'Error before the last run' }} {{ relative(automation.last_error.at, now) }} {{ errorText(automation) }}</span>
               </div>
             </td>
             <td>
@@ -205,7 +205,8 @@ function nextFireTitle(automation) {
             <td>
               <span
                 v-if="automation.last_error"
-                class="fd-pill fd-pill--crit"
+                class="fd-pill"
+                :class="errorIsCurrent(automation) ? 'fd-pill--crit' : ''"
                 :title="formatTime(automation.last_error.at)"
               >
                 {{ relative(automation.last_error.at, now) }}

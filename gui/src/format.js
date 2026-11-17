@@ -130,6 +130,33 @@ export function isStaleListState(listState) {
 }
 
 /**
+ * The sentence for a next fire whose instant is behind the clock the console reads. The console
+ * judges it by the browser's clock, which is not the extension's, so a browser clock that runs ahead
+ * gives the same sight as an extension that published nothing newer; the sentence names both.
+ *
+ * @param {string} shown the passed instant as the caller renders it
+ * @returns {string} the sentence
+ */
+export function passedNextFireSentence(shown) {
+  return `Next fire was ${shown}; that time has passed on this browser's clock and the extension has published no newer one. A browser clock that runs ahead looks the same.`;
+}
+
+/**
+ * Whether an automation's last error is still the latest word on it. The engine never clears
+ * `last_error`, so an error older than the last recorded run belongs to something that has since
+ * been followed by a run; it is history, not the current state.
+ *
+ * @param {{last_run?: {at?: string}, last_error?: {at?: string}}} automation one automation summary
+ * @returns {boolean} whether the error is at least as new as the last run, or the two cannot be compared
+ */
+export function errorIsCurrent(automation) {
+  const errorAt = Date.parse(automation?.last_error?.at ?? '');
+  const runAt = Date.parse(automation?.last_run?.at ?? '');
+  if (Number.isNaN(errorAt) || Number.isNaN(runAt)) return true;
+  return errorAt >= runAt;
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the
@@ -150,7 +177,8 @@ export function isStaleListState(listState) {
  * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean}} [context] what the
  *   caller knows beyond the summary: the definition's `active`, its `execute_once`, and whether the
  *   state the summary came with has stopped being republished
- * @returns {{at?: string, past?: boolean, stale?: boolean, reason?: string, short?: string}} the published instant, or why there is none
+ * @returns {{at?: string, past?: boolean, stale?: boolean, reason?: string, short?: string, unexplained?: boolean}} the published
+ *   instant, or why there is none; `unexplained` marks a missing next fire the summary gives no reason for
  */
 export function nextFireView(summary, now = Date.now(), context = {}) {
   if (!summary || typeof summary !== 'object') {
@@ -200,7 +228,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
           at: stamp,
           past: true,
           short: `was ${shown}`,
-          reason: `Next fire was ${shown}; that time has passed and the extension has not published a newer one.`,
+          reason: passedNextFireSentence(shown),
         };
       }
       if (context.stale === true) return { at: stamp, past: false, stale: true };
@@ -208,17 +236,28 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     }
   }
   if (context.executeOnce === true && summary.last_run?.at) {
-    // The engine keeps a spent execute_once only in memory: the file still holds the definition, so
-    // a zigbee2mqtt restart or a reload arms it again. "Will not fire again" is not true.
+    // The engine publishes `active: true` for a spent one-shot and nothing about which trigger
+    // instances are still registered, so the console knows only its page's copy of the definition
+    // and the last run. A restart, a reload, disabling and enabling, and a save each register the
+    // trigger again; a second entity in the trigger may still be armed. It claims neither.
     return {
-      reason: `Ran once at ${formatTime(summary.last_run.at, now)}. execute_once is set, so the extension dropped the trigger that ran from memory. It is armed again when zigbee2mqtt restarts or the automations reload.`,
-      short: 'done until restart',
+      reason: `Last ran at ${formatTime(summary.last_run.at, now)}. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again.`,
+      short: 'may be spent',
     };
   }
   if (summary.kind === 'event') {
+    if (summary.last_run?.at) {
+      // A spent execute_once publishes exactly what an ordinary event automation that has run
+      // publishes. Without the definition the console cannot tell them apart, so it says so.
+      return {
+        reason:
+          'It has no scheduled time. It runs when its event happens, unless it is execute_once and already ran; the extension does not publish whether it is spent.',
+        short: 'not scheduled',
+      };
+    }
     return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'when triggered' };
   }
-  return { reason: 'The extension has not published a next fire for it.', short: 'not published' };
+  return { reason: 'The extension has not published a next fire for it.', short: 'not published', unexplained: true };
 }
 
 /**

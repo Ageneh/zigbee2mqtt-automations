@@ -43,7 +43,7 @@ function render(component, props) {
 }
 
 function text(html) {
-  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 }
 
 // 12:00 Berlin on 17 November 2026.
@@ -66,7 +66,7 @@ describe('execute_once says what the engine keeps (objection 4)', () => {
     });
     assert.match(
       text(html),
-      /next fire Ran once at 7:00:00 AM\. execute_once is set, so the extension dropped the trigger that ran from memory\. It is armed again when zigbee2mqtt restarts or the automations reload\./,
+      /next fire Last ran at 7:00:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed\. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again\./,
     );
     assert.doesNotMatch(html, /will not fire again/);
   });
@@ -75,9 +75,9 @@ describe('execute_once says what the engine keeps (objection 4)', () => {
     const view = nextFireView(SPENT, NOW, { executeOnce: true });
     assert.equal(
       view.reason,
-      'Ran once at 7:00:00 AM. execute_once is set, so the extension dropped the trigger that ran from memory. It is armed again when zigbee2mqtt restarts or the automations reload.',
+      'Last ran at 7:00:00 AM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again.',
     );
-    assert.equal(view.short, 'done until restart');
+    assert.equal(view.short, 'may be spent');
   });
 });
 
@@ -149,7 +149,7 @@ describe('a passed stamp does not blame the extension for the console\'s outage 
 
   it('keeps the extension as the actor while the console is listening', async () => {
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: PASSED, definition: DEFINITION, now: NOW });
-    assert.match(text(html), /next fire was 7:30:00 AM · times shown in Europe\/Berlin · that time has passed and the extension has not published a newer one/);
+    assert.match(text(html), /next fire was 7:30:00 AM · times shown in Europe\/Berlin · that time has passed on this browser's clock and the extension has published no newer one/);
   });
 });
 

@@ -196,9 +196,11 @@ const nextFire = computed(() =>
  * @returns {string|undefined} the sentence, or undefined when there is nothing to explain
  */
 const sunUnavailable = computed(() => {
-  if (!armed.value || nextFire.value.at) return undefined;
+  // A reason the summary or the definition already gives (a spent one-shot, an event automation)
+  // is the answer; the sun sentence is only for a next fire nothing else explains.
+  if (!armed.value || nextFire.value.at || !nextFire.value.unexplained) return undefined;
   const sunTrigger = triggers.value.find((trigger) => triggerKindOf(trigger) === 'suncalc');
-  return sunTrigger ? sunEventUnavailable(sunTrigger, now.value) : undefined;
+  return sunTrigger ? sunEventUnavailable(sunTrigger) : undefined;
 });
 
 /**
@@ -594,7 +596,10 @@ onMounted(load);
         <span class="fd-muted">{{ nextFire.stale ? 'last known: was' : 'was' }} {{ formatTime(nextFire.at, now) }}</span>
         <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
         <span v-if="nextFire.stale" class="fd-muted">· that time has passed and the console has not heard from the extension since the connection dropped</span>
-        <span v-else class="fd-muted">· that time has passed and the extension has not published a newer one</span>
+        <template v-else>
+          <span class="fd-muted">· that time has passed on this browser's clock and the extension has published no newer one</span>
+          <span class="fd-muted">· a browser clock that runs ahead looks the same</span>
+        </template>
       </template>
       <template v-else-if="nextFire.at">
         <span v-if="nextFire.stale" class="fd-muted">last known:</span>
@@ -702,7 +707,12 @@ onMounted(load);
           <span class="fd-spacer" />
           <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
         </div>
-        <div v-if="!runResult" class="fd-note">Press Run now to execute this automation immediately.</div>
+        <div v-if="!runResult" class="fd-note">
+          Press Run now to execute this automation immediately.
+          <template v-if="definition?.execute_once === true">
+            It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
+          </template>
+        </div>
         <!-- Same rule as Test: the run's answer is the surface a person is waiting on. -->
         <div v-else class="fd-stack" role="status" data-testid="run-result">
           <div class="fd-row">

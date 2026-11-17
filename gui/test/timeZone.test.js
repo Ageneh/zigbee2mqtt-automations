@@ -161,7 +161,7 @@ describe('the list shows the published next fire', () => {
     });
     assert.match(html, /<span class="fd-muted">was 1:30:00 AM<\/span>/, 'the cell reads the stamp as one that has passed');
     assert.doesNotMatch(html, /1 h ago/);
-    assert.match(html, /title="Next fire was 1:30:00 AM \(Europe\/Berlin\); that time has passed and the extension has not published a newer one\."/);
+    assert.match(html, /title="Next fire was 1:30:00 AM \(Europe\/Berlin\); that time has passed on this browser&#39;s clock and the extension has published no newer one\. A browser clock that runs ahead looks the same\."/);
   });
 });
 
@@ -206,7 +206,7 @@ describe('the detail page shows the next fire and why one is missing', () => {
       now: NOW,
     });
     assert.match(html, /was 1:30:00 AM/);
-    assert.match(html, /that time has passed and the extension has not published a newer one/);
+    assert.match(html, /that time has passed on this browser&#39;s clock and the extension has published no newer one/);
   });
 
   it('says why an active sun trigger has no next fire', async () => {
@@ -218,8 +218,8 @@ describe('the detail page shows the next fire and why one is missing', () => {
         action: [{ entity: 'lamp', payload: 'turn_on' }],
       },
     });
-    assert.match(html, /The sun does not reach “night” at 52\.52, 13\.405 in (winter|spring|summer|autumn)/);
-    assert.match(html, /cannot fire until it occurs again/);
+    assert.match(html, /The extension published no next fire for the “night” trigger at 52\.52, 13\.405 and does not say why\./);
+    assert.doesNotMatch(html, /does not reach|winter|spring|summer|autumn/);
   });
 
   it('says why a clock time the engine refuses never fires', async () => {

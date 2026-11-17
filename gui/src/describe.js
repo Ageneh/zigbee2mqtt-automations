@@ -117,12 +117,6 @@ function sunEventText(time) {
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
-// The four seasons, by the month that starts them. Only used to say which part of the year a sun
-// event is missing in, so the northern-hemisphere reading is the one worth having: the console
-// cannot know the hemisphere from a definition, and the two places that matter in practice are the
-// ordinary home and a holiday house, both north.
-const SEASON_BY_MONTH = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
-
 /**
  * Where a sun trigger is pointed, as a person reads coordinates.
  *
@@ -137,21 +131,21 @@ function placeText(trigger) {
 }
 
 /**
- * Why a sun trigger has no next fire: the event does not happen at that place in that season.
+ * What to say when a sun trigger has no published next fire and the summary gives no reason.
  *
- * A sun event that does not occur — `night` in a Berlin summer, `sunset` in a polar summer —
- * comes back from the extension as `Invalid Date`, the trigger never arms, and the console showed
- * an active automation with a blank next fire and no reason. This names the event, the place and
- * the season, so a person can tell a broken automation from one waiting for the sun to come back.
+ * The extension publishes no next fire for a sun event that does not occur on the day it looks at,
+ * but it publishes none for other reasons too (a spent one-shot, a rejected definition) and never
+ * says which. The console used to name the
+ * cause, a season and "does not reach", and that was untrue for a spent one-shot, for an event such
+ * as `nadir` that occurs every day, and for a southern place where the season is the other one. It
+ * names what it knows: the event, the place, and that no reason was published.
  *
  * @param {Record<string, any>|undefined} trigger the trigger as the definition has it
- * @param {number} [now] the instant the season is read from, in epoch milliseconds
  * @returns {string|undefined} the sentence, or undefined when the trigger is not a sun event
  */
-export function sunEventUnavailable(trigger, now = Date.now()) {
+export function sunEventUnavailable(trigger) {
   if (!trigger || typeof trigger !== 'object' || triggerKind(trigger) !== 'suncalc') return undefined;
-  const season = SEASON_BY_MONTH[new Date(now).getMonth()];
-  return `The sun does not reach “${sunEventText(trigger.time)}” at ${placeText(trigger)} in ${season}, so this trigger cannot fire until it occurs again.`;
+  return `The extension published no next fire for the “${sunEventText(trigger.time)}” trigger at ${placeText(trigger)} and does not say why. The sun event may not occur there today; the console cannot tell.`;
 }
 
 /**

@@ -272,33 +272,28 @@ describe('sunEventUnavailable', () => {
   // The extension arms nothing when a sun event does not happen at that place that day, and the
   // console used to show an active automation with a blank next fire and no reason. These are the
   // sentences that replaced the blank.
-  const JUNE = Date.parse('2026-06-15T12:00:00Z');
-  const DECEMBER = Date.parse('2026-12-15T12:00:00Z');
-
-  it('names the event, the place and the season', () => {
-    const sentence = sunEventUnavailable({ time: 'night', latitude: 52.52, longitude: 13.405 }, JUNE);
+  it('names the event and the place, and says no reason was published', () => {
+    const sentence = sunEventUnavailable({ time: 'night', latitude: 52.52, longitude: 13.405 });
     assert.equal(
       sentence,
-      'The sun does not reach “night” at 52.52, 13.405 in summer, so this trigger cannot fire until it occurs again.',
+      'The extension published no next fire for the “night” trigger at 52.52, 13.405 and does not say why. The sun event may not occur there today; the console cannot tell.',
     );
   });
 
-  it('reads the season from the month it is asked about', () => {
-    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, DECEMBER), /in winter/);
-    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, Date.parse('2026-03-15T12:00:00Z')), /in spring/);
-    assert.match(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }, Date.parse('2026-10-15T12:00:00Z')), /in autumn/);
+  it('names no season: the console cannot know the hemisphere or that the event is the cause', () => {
+    assert.doesNotMatch(sunEventUnavailable({ time: 'sunset', latitude: 78.22, longitude: 15.65 }), /winter|spring|summer|autumn|does not reach/);
   });
 
   it('speaks of the place in words when the definition names no coordinates', () => {
-    const sentence = sunEventUnavailable({ time: 'nightEnd' }, JUNE);
+    const sentence = sunEventUnavailable({ time: 'nightEnd' });
     assert.match(sentence, /“night end”/);
     assert.match(sentence, /at this place/);
   });
 
   it('says nothing about a trigger that is not a sun event', () => {
-    assert.equal(sunEventUnavailable({ time: '07:30' }, JUNE), undefined);
-    assert.equal(sunEventUnavailable({ entity: 'Lamp', action: 'on' }, JUNE), undefined);
-    assert.equal(sunEventUnavailable(undefined, JUNE), undefined);
+    assert.equal(sunEventUnavailable({ time: '07:30' }), undefined);
+    assert.equal(sunEventUnavailable({ entity: 'Lamp', action: 'on' }), undefined);
+    assert.equal(sunEventUnavailable(undefined), undefined);
   });
 });
 

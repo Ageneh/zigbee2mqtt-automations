@@ -50,7 +50,7 @@ function render(component, props) {
  * @returns {string} the text a person reads, tags removed and whitespace collapsed
  */
 function text(html) {
-  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 }
 
 // 12:00 Berlin on 17 November 2026.
@@ -72,13 +72,13 @@ describe('a past next fire is not shown as upcoming (objection 7)', () => {
     const html = await render(components.AutomationList, { automations: [ROW], loaded: true, connected: true, now: NOW });
     assert.match(
       html,
-      /title="Next fire was 7:30:00 AM \(Europe\/Berlin\); that time has passed and the extension has not published a newer one\."/,
+      /title="Next fire was 7:30:00 AM \(Europe\/Berlin\); that time has passed on this browser&#39;s clock and the extension has published no newer one\. A browser clock that runs ahead looks the same\."/,
     );
   });
 
   it('says the same on the detail page', async () => {
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: ROW, definition: TIME_DEFINITION, now: NOW });
-    assert.match(text(html), /next fire was 7:30:00 AM · times shown in Europe\/Berlin · that time has passed and the extension has not published a newer one/);
+    assert.match(text(html), /next fire was 7:30:00 AM · times shown in Europe\/Berlin · that time has passed on this browser's clock and the extension has published no newer one/);
     assert.doesNotMatch(html, /· 5 h ago/);
   });
 
@@ -206,7 +206,7 @@ describe('a completed run says what it did (objection 8)', () => {
       definition: { execute_once: true, trigger: [{ time: '07:30:00' }], action: [LAMP] },
       now: NOW,
     });
-    assert.match(text(html), /next fire Ran once at 7:30:00 AM\. execute_once is set, so the extension dropped the trigger that ran from memory\. It is armed again when zigbee2mqtt restarts or the automations reload\./);
+    assert.match(text(html), /next fire Last ran at 7:30:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran, and it does not publish whether another trigger of this automation is still armed\. A zigbee2mqtt restart, Reload, disabling and enabling it, or saving it arms it again\./);
     assert.doesNotMatch(html, /has not published a next fire/);
   });
 });
