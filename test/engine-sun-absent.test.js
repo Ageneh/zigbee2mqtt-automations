@@ -149,7 +149,7 @@ describe('a multi-trigger automation names the trigger that is absent', () => {
       const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
       assert.equal(events.length, 1, `one not_armed event, got ${JSON.stringify(events)}`);
       assert.deepEqual(events[0].trigger, { kind: 'suncalc', time: 'night' });
-      assert.match(String(events[0].reason), /^The astronomical night does not happen at latitude 52\.5, longitude 13\.4 on 2026-06-15/);
+      assert.match(String(events[0].reason), /^The astronomical night does not occur at latitude 52\.5, longitude 13\.4 on 2026-06-15/);
       assert.equal(typeof sunSummary(fixture).next_fire, 'string', 'the sunset is still armed today');
     } finally {
       teardown(fixture);
@@ -168,8 +168,34 @@ describe('the reason never claims a cause the engine has not checked', () => {
       assert.equal(summary.next_fire, undefined);
       assert.match(
         String(summary.no_next_fire_reason),
-        /^The end of astronomical night does not happen at latitude 52\.5, longitude 13\.4 on 2026-06-15, so this trigger is not armed today\.$/,
+        /^The end of astronomical night does not occur at latitude 52\.5, longitude 13\.4 on 2026-06-15, so this trigger is not armed today\.$/,
       );
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+describe('the cause comes from the sun all day, not from the event name', () => {
+  // Tromsø, 15 June 2026: polar day. The sunrise never comes because the sun never sets, so the
+  // sentence must say the sun does not set, not that it does not rise.
+  it('says the sun does not set when a rise-side event is missing in polar day', async () => {
+    const fixture = setup({ zone: 'Europe/Oslo', start: '2026-06-15T12:00:00', trigger: { time: 'sunrise', latitude: 69.65, longitude: 18.96 } });
+    try {
+      await fixture.extension.start();
+      assert.equal(sunSummary(fixture).no_next_fire_reason, 'The sun does not set at latitude 69.65, longitude 18.96 on 2026-06-15, so this trigger is not armed today.');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // Tromsø, 15 December 2026: polar night. The sunset never comes because the sun never rises, so the
+  // sentence must say the sun does not rise, not that it does not set.
+  it('says the sun does not rise when a set-side event is missing in polar night', async () => {
+    const fixture = setup({ zone: 'Europe/Oslo', start: '2026-12-15T12:00:00', trigger: { time: 'sunset', latitude: 69.65, longitude: 18.96 } });
+    try {
+      await fixture.extension.start();
+      assert.equal(sunSummary(fixture).no_next_fire_reason, 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today.');
     } finally {
       teardown(fixture);
     }

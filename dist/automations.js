@@ -73,11 +73,6 @@ const LOCALTIME_PATH = '/etc/localtime';
 // armed and no next fire is published, but the automation stays registered and the nightly reload
 // looks the sun up again.
 const NO_SUN_TODAY = 'no-sun-today';
-// The sun events on the morning side and the evening side. A missing event from either set is only
-// called "the sun does not rise" or "the sun does not set" when that sunrise or sunset itself is
-// missing that day; otherwise the sentence names the event, because the sun does rise or set.
-const SUN_DOES_NOT_RISE = new Set(['sunrise', 'sunriseEnd', 'dawn', 'nauticalDawn', 'civilDawn', 'goldenHourEnd', 'nightEnd']);
-const SUN_DOES_NOT_SET = new Set(['sunset', 'sunsetStart', 'dusk', 'nauticalDusk', 'civilDusk', 'goldenHour']);
 // The plain name of each sun event, for the sentence that says the event does not happen on a date.
 const SUN_EVENT_NAMES = {
     solarNoon: 'solar noon',
@@ -710,10 +705,11 @@ class AutomationsExtension {
         return { reason: this.sunUnavailableSentence(absent.trigger), event: String(absent.trigger.time) };
     }
     /**
-     * The sentence for a sun event that does not happen on today's date. It says "the sun does not
-     * rise" or "the sun does not set" only when that sunrise or sunset itself is missing today, which
-     * is the cause the engine can check; otherwise it names the event and claims no cause. The
-     * sentence is true on every day it is shown, so it makes no promise about when the event returns.
+     * The sentence for a sun event that does not happen on today's date. The day is classified by the
+     * sun's own position, not by which event is missing, because a missing sunrise means polar night
+     * and polar day alike: a sun below the horizon at local noon never rises, and a sun above it at
+     * local midnight never sets. Any other absence names the event and claims no cause. The sentence
+     * is true on every day it is shown, so it makes no promise about when the event returns.
      *
      * @param trigger the sun trigger, with numeric latitude and longitude
      * @returns {string} the sentence
@@ -723,30 +719,16 @@ class AutomationsExtension {
         const now = new Date();
         const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         const place = `at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}`;
-        if (SUN_DOES_NOT_RISE.has(event) && this.sunEventMissingOn(trigger, ConfigSunCalc.SUNRISE, now)) {
-            return `The sun does not rise ${place}, so this trigger is not armed today.`;
-        }
-        if (SUN_DOES_NOT_SET.has(event) && this.sunEventMissingOn(trigger, ConfigSunCalc.SUNSET, now)) {
-            return `The sun does not set ${place}, so this trigger is not armed today.`;
-        }
-        return `The ${SUN_EVENT_NAMES[event] ?? event} does not happen ${place}, so this trigger is not armed today.`;
-    }
-    /**
-     * Whether one sun event is absent on a given date at a trigger's place, asked of the same SunCalc
-     * the engine arms with, so the sentence cannot claim a cause the arming did not see.
-     *
-     * @param trigger the sun trigger, with numeric latitude and longitude
-     * @param event the sun event to look up
-     * @param day the date to ask about
-     * @returns {boolean} true when the event has no time that day
-     */
-    sunEventMissingOn(trigger, event, day) {
         const sunCalc = new SunCalc();
-        const elevation = trigger.elevation ? trigger.elevation : 0;
-        const noon = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12);
-        const times = sunCalc.getTimes(noon, trigger.latitude, trigger.longitude, elevation);
-        const at = times[event];
-        return at === undefined || Number.isNaN(at.getTime());
+        const noon = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+        const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0);
+        const noonAltitude = sunCalc.getPosition(noon, trigger.latitude, trigger.longitude).altitude;
+        const midnightAltitude = sunCalc.getPosition(midnight, trigger.latitude, trigger.longitude).altitude;
+        if (noonAltitude < 0)
+            return `The sun does not rise ${place}, so this trigger is not armed today.`;
+        if (midnightAltitude > 0)
+            return `The sun does not set ${place}, so this trigger is not armed today.`;
+        return `The ${SUN_EVENT_NAMES[event] ?? event} does not occur ${place}, so this trigger is not armed today.`;
     }
     /**
      * Tell the event feed, once per absence, about every sun automation that has no event today.
@@ -2785,7 +2767,6 @@ function hoursLater(date, h) {
 }
 class SunCalc {
     // calculates sun position for a given date and latitude/longitude
-    // @ts-ignore: Unused method
     getPosition(date, lat, lng) {
         const lw = rad * -lng, phi = rad * lat, d = toDays(date), c = sunCoords(d), H = siderealTime(d, lw) - c.ra;
         return {
