@@ -178,7 +178,9 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   last-error surface at all, so a run that skipped every action said "Nothing was sent: every action
   was skipped." and nothing about which action or why. A card under the next-fire block now shows
   the record in the list's words: the engine's own text for a failure, the console's sentence for a
-  late or missed trigger, under the list's labels and pill colours. The run note is unchanged.
+  late or missed trigger, under the list's labels and pill colours. The Run panel's live region
+  announces the reason with the outcome, so a screen-reader user hears why the run sent nothing.
+  A skip inside a scene is recorded on the automation that ran it, not on the scene.
 
 ### Added
 

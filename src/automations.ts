@@ -1300,9 +1300,9 @@ class AutomationsExtension {
     return runtime;
   }
 
-  private recordRun(name: string, outcome: string): void {
+  private recordRun(name: string, outcome: string, at = new Date().toISOString()): void {
     if (!name) return;
-    this.runtimeOf(name).last_run = { at: new Date().toISOString(), outcome };
+    this.runtimeOf(name).last_run = { at, outcome };
   }
 
   /**
@@ -1312,10 +1312,11 @@ class AutomationsExtension {
    * @param message the log line, which is what a genuine error is shown as
    * @param kind what this record is: a failure, a late fire, or a missed trigger
    * @param trigger for a late or missed trigger, the trigger and its times
+   * @param at the instant to record, which a run shares with its `last_run` so the record it made is never older than that run
    */
-  private recordError(name: string, message: string, kind: AutomationErrorKind = 'error', trigger?: AutomationError['trigger']): void {
+  private recordError(name: string, message: string, kind: AutomationErrorKind = 'error', trigger?: AutomationError['trigger'], at = new Date().toISOString()): void {
     if (!name) return;
-    const record: AutomationError = { at: new Date().toISOString(), message, kind };
+    const record: AutomationError = { at, message, kind };
     if (trigger) record.trigger = trigger;
     this.runtimeOf(name).last_error = record;
   }
@@ -1751,11 +1752,6 @@ class AutomationsExtension {
     if (instance === undefined) throw new RequestError(`automation ${name} is not registered`, 'not_active');
     const stoppedByCondition = honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition));
     const executed = stoppedByCondition ? [] : this.runActions(instance, instance.action);
-    // A run changes what the summary says about this automation, and the page the owner is looking
-    // at reads that summary: publish it here, before the response, so the outcome and any skip
-    // reason appear without a reload. The condition stop changed nothing but the response, and it
-    // takes the same line rather than leaving the page on a state the run has moved past.
-    this.publishState();
     if (stoppedByCondition) {
       // `actions: []` alone cannot say a condition stopped the run: an automation whose every
       // action was skipped answers the same shape. The flag is what lets the console name the right
@@ -2490,7 +2486,7 @@ class AutomationsExtension {
     return evaluation.result;
   }
 
-  private runActions(automation: EventAutomation, actions: ConfigAction[]): Array<Record<string, unknown>> {
+  private runActions(automation: EventAutomation, actions: ConfigAction[], ownerName = automation.name, at = new Date().toISOString()): Array<Record<string, unknown>> {
     const executed: Array<Record<string, unknown>> = [];
     for (const [index, action] of actions.entries()) {
       // Check if action is scene and run it. A numeric scene name is a valid YAML scalar and must
@@ -2506,12 +2502,12 @@ class AutomationsExtension {
           // console can read all three without a second vocabulary.
           const message = `action[${index}] scene #${sceneName}# not found, so this action was skipped`;
           this.logger.error(`[z2auto] ${message}`);
-          this.recordError(automation.name, message);
+          this.recordError(ownerName, message, 'error', undefined, at);
           continue;
         }
         this.log.warning(`Executing scene: ${sceneName}`);
         executed.push({ scene: sceneName });
-        this.runActions({ name: sceneName } as EventAutomation, toArray(sceneActions) as ConfigAction[]);
+        this.runActions({ name: sceneName } as EventAutomation, toArray(sceneActions) as ConfigAction[], ownerName, at);
         continue;
       }
 
@@ -2523,7 +2519,7 @@ class AutomationsExtension {
         // blank, because this path only logged before.
         const message = `action[${index}] #${action.entity}# not found, so this action was skipped`;
         this.logger.error(`[z2auto] ${message}`);
-        this.recordError(automation.name, message);
+        this.recordError(ownerName, message, 'error', undefined, at);
         continue;
       }
       let data: ConfigActionPayload;
@@ -2541,7 +2537,7 @@ class AutomationsExtension {
           // sent nothing.
           const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
           this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
-          this.recordError(automation.name, message);
+          this.recordError(ownerName, message, 'error', undefined, at);
           continue;
         }
       } else if (typeof action.payload === 'object') {
@@ -2549,7 +2545,7 @@ class AutomationsExtension {
       } else {
         const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
         this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
-        this.recordError(automation.name, message);
+        this.recordError(ownerName, message, 'error', undefined, at);
         continue;
       }
       if (action.logger === 'info') this.logger.info(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
@@ -2576,7 +2572,7 @@ class AutomationsExtension {
       this.recordSpent(automation);
     }
     if (automation.name) {
-      this.recordRun(automation.name, executed.length > 0 ? 'ran' : 'nothing_to_do');
+      this.recordRun(automation.name, executed.length > 0 ? 'ran' : 'nothing_to_do', at);
       this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'ran', actions: executed });
     }
     return executed;

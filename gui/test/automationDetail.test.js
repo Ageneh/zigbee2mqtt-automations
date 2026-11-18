@@ -48,6 +48,16 @@ function render(component, props) {
   return renderToString(createSSRApp({ render: () => h(component, props) }));
 }
 
+/**
+ * The markup of the Run panel's live region, from its opening tag to the History panel after it.
+ *
+ * @param {string} html rendered page markup
+ * @returns {string} the region's markup, so an assertion is scoped to what is announced
+ */
+function runRegion(html) {
+  return html.slice(html.indexOf('data-testid="run-result"'), html.indexOf('data-testid="history-panel"'));
+}
+
 describe('AutomationDetail', () => {
   // WP-06: the pending-for card is a countdown a person reads, so it says what is happening
   // ("waiting to fire", "runs at", "countdown started") rather than naming the engine's timer.
@@ -287,6 +297,60 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /data-testid="last-settle"/);
   });
 
+  // The card is visible, but a screen reader only hears the live region, which said nothing was sent
+  // and nothing about why. The run's own record is read back there, with the outcome it belongs to.
+  it('announces a skipped run with its reason in the run live region', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: false, actions: [] },
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Nothing was sent: every action was skipped\. Action 1 “lamp hall” not found, so this action was skipped/);
+  });
+
+  // A record older than the run is not that run's reason: the engine never clears last_error, so the
+  // region must not read out history as the cause of a press that has just happened.
+  it('does not announce an older error as the reason a run sent nothing', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: false, actions: [] },
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:05:00.000Z', outcome: 'nothing_to_do' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:06:00.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Nothing was sent: every action was skipped\./);
+    assert.doesNotMatch(region, /not found, so this action was skipped/);
+  });
+
+  // The positive control: a run that executes announces its outcome exactly as it did before.
+  it('still announces a run that executes exactly as before', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: true, actions: [{ entity: 'lamp_hall', payload: { state: 'ON' } }] },
+      summary: { name: 'Hall', active: true, last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'ran' } },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, />\s*ran\s*</);
+    assert.match(region, /lamp_hall/);
+    assert.doesNotMatch(region, /Nothing was sent/);
+  });
+
   // WP-06: the history sits two panels below a feed that colours the same four event types, so it
   // has to use the feed's pills: an error reads red and unmet conditions read amber.
   it('colours history rows with the event feed pill vocabulary', async () => {
@@ -316,7 +380,8 @@ describe('AutomationDetail', () => {
   // W2-08: a Test or Run answer is what the person pressed the button for, so each is its own small
   // live region. The section around it also holds a heading and an explanation, which a region on
   // the whole section would read out again on every result.
-  it('announces the Test and Run results without announcing their sections', async () => {    const html = await render(components.AutomationDetail, {
+  it('announces the Test and Run results without announcing their sections', async () => {
+    const html = await render(components.AutomationDetail, {
       name: 'Hall',
       definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
       testResult: { trigger_match: true, triggers: [], conditions: [] },

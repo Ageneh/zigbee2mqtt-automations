@@ -452,6 +452,64 @@ describe('W12 a skipped action records why, in the summary the console reads', (
       teardown(fixture);
     }
   });
+
+  // A skip inside a scene is the outer automation's outcome, not the scene's: the scene is not a
+  // published definition, so a record kept under its name never reaches the console.
+  it('records a skip inside a scene on the automation that ran it', async () => {
+    const fixture = setup({
+      automations: { evening: { trigger: { time: '18:00:00' }, action: [{ scene: 'Evening' }] } },
+      scenes: { Evening: [{ entity: 'desk', payload: 'turn_on' }] },
+    });
+    try {
+      await fixture.extension.start();
+      fixture.host.byId.delete('0x002');
+      const response = request(fixture.host, 'run', { name: 'evening' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'evening');
+      assert.match(summary.last_error.message, /action\[0\]/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /desk/, JSON.stringify(summary));
+      assert.equal(summary.last_error.kind, 'error', JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // The reason must not read as older than the run that made it: the console calls a record older
+  // than last_run history. The clock advances on every read here, so a second read inside the run
+  // would put last_run after the record, which is the failure this pins.
+  it('stamps the run and the reason it records with the same instant', async () => {
+    const fixture = setup({ automations: { gone: { trigger: { time: '18:00:00' }, action: [{ entity: 'desk', payload: 'turn_on' }] } } });
+    try {
+      await fixture.extension.start();
+      fixture.host.byId.delete('0x002');
+      const RealDate = global.Date;
+      global.Date = class AdvancingDate extends RealDate {
+        /**
+         * @param {...unknown} args same arguments as Date
+         */
+        constructor(...args) {
+          if (args.length === 0) {
+            fixture.clock.now += 1;
+            super(fixture.clock.now);
+          } else super(...args);
+        }
+
+        /** @returns {number} the fake current time */
+        static now() {
+          return fixture.clock.now;
+        }
+      };
+      try {
+        assert.equal(request(fixture.host, 'run', { name: 'gone' }).status, 'ok');
+      } finally {
+        global.Date = RealDate;
+      }
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'gone');
+      assert.equal(summary.last_error.at, summary.last_run.at, JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
 });
 
 describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {

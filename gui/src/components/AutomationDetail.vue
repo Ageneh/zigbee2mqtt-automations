@@ -587,13 +587,6 @@ const describedConditions = computed(() =>
 );
 const describedActions = computed(() => actions.value.map((action) => describeAction(action)));
 const describedRun = computed(() => toList(runResult.value?.actions).map((action) => describeAction(action)));
-// A run that sent nothing has two unrelated causes, and the response's `actions: []` is the same
-// for both: a condition stopped it, or every action was skipped. Only the engine's own flag tells
-// them apart, so the note names the cause that happened rather than guessing conditions.
-const runStopNote = computed(() => {
-  if (runResult.value?.conditions_failed === true) return 'The conditions did not pass, so nothing ran.';
-  return 'Nothing was sent: every action was skipped.';
-});
 
 /**
  * The last record the engine published about this automation, in the words the list already uses:
@@ -611,7 +604,7 @@ const lastRecord = computed(() => {
   return {
     label: errorLabel(props.summary),
     at: record.at,
-    text: kind === 'error' ? humanise(record.message, { devices: props.discovery?.devices }) : settleText(record),
+    text: kind === 'error' ? readable(record.message) : settleText(record),
     kind,
   };
 });
@@ -622,6 +615,26 @@ const lastRecordPill = computed(() => {
   if (!lastRecord.value) return '';
   if (lastRecord.value.kind !== 'error') return 'fd-pill--warn';
   return errorIsCurrent(props.summary) ? 'fd-pill--crit' : '';
+});
+
+// The reason a run sent nothing, read from the summary the run republished: only a record that is
+// at least as new as the run itself was made by that run, so an older error the engine never clears
+// is not read out as this run's reason.
+const runSkipReason = computed(() => {
+  if (!runResult.value || runResult.value.ran || runResult.value.conditions_failed === true) return '';
+  const record = lastRecord.value;
+  if (!record || record.kind !== 'error' || !errorIsCurrent(props.summary)) return '';
+  return record.text;
+});
+
+// A run that sent nothing has two unrelated causes, and the response's `actions: []` is the same
+// for both: a condition stopped it, or every action was skipped. Only the engine's own flag tells
+// them apart, so the note names the cause that happened rather than guessing conditions. The note
+// is the live region's text, so a skipped run's reason is announced with the outcome.
+const runStopNote = computed(() => {
+  if (runResult.value?.conditions_failed === true) return 'The conditions did not pass, so nothing ran.';
+  const note = 'Nothing was sent: every action was skipped.';
+  return runSkipReason.value ? `${note} ${runSkipReason.value}` : note;
 });
 
 function toList(value) {
