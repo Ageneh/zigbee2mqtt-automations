@@ -202,6 +202,18 @@ describe('add-on health signal', () => {
   });
 });
 
+describe('add-on version', () => {
+  it('follows the project version in package.json instead of carrying its own line', async () => {
+    // The Supervisor shows the add-on version, and it must be the version the extension reports, so
+    // a reader can tell which build the console is running. One project version, not two lines.
+    const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+    const config = await fs.readFile(path.join(repoRoot, 'config.yaml'), 'utf8');
+    const line = config.match(/^version:\s*"?([^"\n]+)"?\s*$/m);
+    assert.ok(line, 'config.yaml has no version line');
+    assert.equal(line[1].trim(), pkg.version, `config.yaml version must follow package.json (${pkg.version})`);
+  });
+});
+
 describe('add-on caching', () => {
   it('caches content-hashed assets for a year and keeps the shell uncached', async () => {
     const service = await serveDist({

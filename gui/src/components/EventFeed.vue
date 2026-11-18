@@ -70,7 +70,7 @@ onUpdated(() => {
  */
 function pill(type) {
   if (type === 'error') return 'fd-pill--crit';
-  if (type === 'conditions_failed') return 'fd-pill--warn';
+  if (type === 'conditions_failed' || type === 'not_armed') return 'fd-pill--warn';
   if (type === 'ran') return 'fd-pill--ok';
   return '';
 }

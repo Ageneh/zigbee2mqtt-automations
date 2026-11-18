@@ -73,6 +73,12 @@ const LOCALTIME_PATH = '/etc/localtime';
 // armed and no next fire is published, but the automation stays registered and the nightly reload
 // looks the sun up again.
 const NO_SUN_TODAY = 'no-sun-today';
+// The plain words for a sun event that does not happen on a date. A sunrise that never comes is "the
+// sun does not rise"; a sunset that never comes is "the sun does not set"; an astronomical night
+// that never falls is "night does not fall". The words name the thing a person would see, the way the
+// save-time refusal names the event and the coordinates.
+const SUN_DOES_NOT_RISE = new Set(['sunrise', 'sunriseEnd', 'dawn', 'nauticalDawn', 'civilDawn', 'goldenHourEnd', 'nightEnd']);
+const SUN_DOES_NOT_SET = new Set(['sunset', 'sunsetStart', 'dusk', 'nauticalDusk', 'civilDusk', 'goldenHour']);
 // Where an execute_once automation remembers that it ran: beside automations.yaml in the zigbee2mqtt
 // data directory (`/data` in the add-on image), so the memory lives with the definitions and a
 // restart, a reload or a new container with the same data directory keeps it.
@@ -332,6 +338,10 @@ class AutomationsExtension {
     // The occurrence (local date and time key) each time trigger last ran or was settled as missed.
     // One occurrence has one outcome: a clock stepped back across a fired time must not fire it again.
     settledOccurrences = new Map();
+    // The automations already told the event feed that their sun event does not happen today. A polar
+    // night lasts weeks, so the sentence is published once when the absence starts and again only
+    // after the event has come back and gone again; the retained summary carries the reason every day.
+    noSunAnnounced = new Set();
     watchedAt = 0;
     log;
     // The definitions exactly as they are stored in automations.yaml. Kept so `read` can return what
@@ -667,6 +677,73 @@ class AutomationsExtension {
             return NO_SUN_TODAY;
         }
         return at.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    /**
+     * The sentence that explains why a sun automation has no next fire today, and the event it names.
+     * Only an automation registered under NO_SUN_TODAY has one: the sun event does not happen on
+     * today's date, so nothing was armed. The words match the save-time refusal's vocabulary and name
+     * the event, the place and the date, so a person reading the console or the event feed learns why
+     * nothing will fire rather than seeing a blank.
+     *
+     * @param name automation name
+     * @returns {{reason: string, event: string} | undefined} the sentence and the event, or undefined when the sun happens today
+     */
+    noSunDetailFor(name) {
+        const absentToday = (this.timeAutomations[NO_SUN_TODAY] ?? []).some((automation) => automation.name === name);
+        if (!absentToday)
+            return undefined;
+        const definition = this.definitions[name];
+        if (!definition)
+            return undefined;
+        for (const trigger of toArray(definition.trigger ?? [])) {
+            const timeTrigger = trigger;
+            if (timeTrigger && timeTrigger.time !== undefined && Object.values(ConfigSunCalc).includes(String(timeTrigger.time))) {
+                return { reason: this.sunUnavailableSentence(timeTrigger), event: String(timeTrigger.time) };
+            }
+        }
+        return undefined;
+    }
+    /**
+     * The plain sentence for a sun event that does not happen on today's date.
+     *
+     * @param trigger the sun trigger, with numeric latitude and longitude
+     * @returns {string} the sentence
+     */
+    sunUnavailableSentence(trigger) {
+        const event = String(trigger.time);
+        const phrase = SUN_DOES_NOT_RISE.has(event)
+            ? 'The sun does not rise'
+            : SUN_DOES_NOT_SET.has(event)
+                ? 'The sun does not set'
+                : event === ConfigSunCalc.NIGHT
+                    ? 'Night does not fall'
+                    : `The sun event ${event} does not occur`;
+        const now = new Date();
+        const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        return `${phrase} at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}, so this trigger is not armed today; it comes back later in the year.`;
+    }
+    /**
+     * Tell the event feed, once per absence, about every sun automation that has no event today. The
+     * nightly reload runs this after it rebuilds the registrations, and start runs it once after the
+     * first state is published, so a console that connects later reads the retained reason from the
+     * state and the feed shows the episode's first row. On a day every event happens, it publishes
+     * nothing.
+     */
+    announceNoSunToday() {
+        const absent = new Set((this.timeAutomations[NO_SUN_TODAY] ?? []).map((automation) => automation.name));
+        for (const name of absent) {
+            if (this.noSunAnnounced.has(name))
+                continue;
+            const detail = this.noSunDetailFor(name);
+            if (detail === undefined)
+                continue;
+            this.noSunAnnounced.add(name);
+            this.emitEvent({ at: new Date().toISOString(), name, type: 'not_armed', trigger: { kind: 'suncalc', time: detail.event }, reason: detail.reason });
+        }
+        for (const name of [...this.noSunAnnounced]) {
+            if (!absent.has(name))
+                this.noSunAnnounced.delete(name);
+        }
     }
     /**
      * Whether a sun event happens on at least one day of the year at a place. This is the whole save
@@ -1154,6 +1231,13 @@ class AutomationsExtension {
             summary.next_fire = nextFire.iso;
             if (nextFire.shift)
                 summary.next_fire_shift = nextFire.shift;
+        }
+        else {
+            // No next fire: when the cause is a sun event that does not happen today, say so. The console
+            // shows this instead of an unexplained blank.
+            const noSun = this.noSunDetailFor(name);
+            if (noSun)
+                summary.no_next_fire_reason = noSun.reason;
         }
         const spentAt = this.spentAtOf(name);
         if (spentAt)
@@ -1882,6 +1966,8 @@ class AutomationsExtension {
      */
     nightlyReload() {
         this.guard('Reload of time automations', '', () => this.reloadTimeAutomations());
+        // A new day can start or end a polar night, so the feed is told once when the absence begins.
+        this.guard('Sun events without a time today', '', () => this.announceNoSunToday());
         this.startMidnightTimeout();
         this.guard('State publication after the reload', '', () => this.publishState());
     }
@@ -2490,6 +2576,9 @@ class AutomationsExtension {
         });
         // Publish once now so a GUI that connects before the first change sees the current state.
         this.publishState();
+        // A sun event that does not happen today leaves the summary without a next fire; say why once,
+        // after the first state, so the feed explains it rather than the console showing a blank.
+        this.guard('Sun events without a time today', '', () => this.announceNoSunToday());
     }
     async stop() {
         this.logger.debug(`[z2auto] Extension unloading`);

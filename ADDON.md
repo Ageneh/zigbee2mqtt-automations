@@ -3,24 +3,24 @@
 **This repository is private, and this install path is the owner's, not a public one.** Nothing here
 is published to a public URL, there is no public add-on store entry, and no one else can add this
 repository to their Home Assistant. The owner deploys the add-on by hand on their own Home Assistant.
-If you are not the owner, you cannot follow the steps below; to run the console yourself, use
+If you are not the owner, the installation below is not for you; to run the console yourself, use
 "Build and run without Home Assistant" further down, which needs only the console sources.
 
 This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
 `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console image with the
 repository root as its Docker context.
 
-## Install (owner only)
+## Installing it
 
-`repository.yaml` holds an SSH URL on the owner's home network
-(`ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git`). That is deliberate: the URL is not
-public and is not meant to be. For the Supervisor to read it, it needs two things: network
-reachability to that host, and an SSH key the host accepts. Without both, adding the repository
-fails.
+The owner installs this add-on by hand on their own Home Assistant. There is no supported install
+path for anyone else: the repository is private, its `repository.yaml` holds an SSH URL on the
+owner's home network (`ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git`), and the
+Supervisor can read that URL only with network reachability to that host and an SSH key it accepts.
+Nothing is published to a public add-on store, and no one else can add this repository to their Home
+Assistant.
 
-1. In Home Assistant, open **Settings → Add-ons → Add-on store**, open the three-dot menu, choose
-   **Repositories**, and add the repository URL from `repository.yaml`.
-2. Install **z2auto console** and open it from the sidebar.
+If you are not the owner, this section does not apply to you. To run the console yourself, use
+"Build and run without Home Assistant" below, which needs only the console sources.
 
 The add-on is ingress-only. It publishes no host port.
 

@@ -1,5 +1,8 @@
 name: z2auto console
-version: "0.1.0"
+# The add-on follows the project version in package.json instead of carrying its own line, so the
+# Supervisor shows the same version the extension does. A test in gui/test/addon.test.js holds the
+# two equal.
+version: "3.0.1"
 slug: z2auto_console
 description: >-
   Web console for the z2auto automations and scenes extension. Apache-2.0; a fork of

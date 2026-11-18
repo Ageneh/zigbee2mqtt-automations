@@ -133,19 +133,20 @@ function placeText(trigger) {
 /**
  * What to say when a sun trigger has no published next fire and the summary gives no reason.
  *
- * The extension publishes no next fire for a sun event that does not occur on the day it looks at,
- * but it publishes none for other reasons too (a spent one-shot, a rejected definition) and never
- * says which. The console used to name the
- * cause, a season and "does not reach", and that was untrue for a spent one-shot, for an event such
- * as `nadir` that occurs every day, and for a southern place where the season is the other one. It
- * names what it knows: the event, the place, and that no reason was published.
+ * The engine explains the common case itself: a sun event that does not happen on today's date
+ * publishes `no_next_fire_reason`, and the next-fire view shows that sentence. This fallback is for a
+ * payload that carries no reason (an older engine, or a state that lost the field). It names what it
+ * knows: the event, the place, and that no reason came with the summary. It no longer claims the
+ * extension never says why, and it no longer names a cause, a season or "does not reach", which was
+ * untrue for a spent one-shot, for an event such as `nadir` that occurs every day, and for a southern
+ * place where the season is the other one.
  *
  * @param {Record<string, any>|undefined} trigger the trigger as the definition has it
  * @returns {string|undefined} the sentence, or undefined when the trigger is not a sun event
  */
 export function sunEventUnavailable(trigger) {
   if (!trigger || typeof trigger !== 'object' || triggerKind(trigger) !== 'suncalc') return undefined;
-  return `The extension published no next fire for the “${sunEventText(trigger.time)}” trigger at ${placeText(trigger)} and does not say why. The sun event may not occur there today; the console cannot tell.`;
+  return `The extension published no next fire for the “${sunEventText(trigger.time)}” trigger at ${placeText(trigger)} and no reason for it; the sun event may not occur there today.`;
 }
 
 /**
@@ -416,6 +417,10 @@ export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
     const what = trigger.time !== undefined ? `${trigger.kind ?? 'time'} ${valueText(trigger.time)}` : 'trigger';
     return `${what} was due${due ? ` at ${due}` : ''} and was skipped as missed; the action did not run`;
   }
+  if (event.type === 'not_armed') {
+    // The engine publishes this when a sun event does not happen today, with its own plain sentence.
+    return typeof event.reason === 'string' && event.reason ? event.reason : 'it is not armed today';
+  }
   if (event.type === 'triggered') return line(describeTrigger(event.trigger, { devices }));
   return '';
 }
@@ -429,5 +434,6 @@ export function eventTypeLabel(type) {
   if (type === 'ran') return 'ran';
   if (type === 'conditions_failed') return 'conditions not met';
   if (type === 'error') return 'error';
+  if (type === 'not_armed') return 'not armed';
   return type;
 }

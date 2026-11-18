@@ -82,7 +82,7 @@ describe('objection 4: a spent one-shot is not a sun event that does not occur',
     });
     assert.equal(
       text(html).match(/next fire (.*?) Definition/)?.[1],
-      'The extension published no next fire for the “nadir” trigger at 51.5, -0.12 and does not say why. The sun event may not occur there today; the console cannot tell.',
+      'The extension published no next fire for the “nadir” trigger at 51.5, -0.12 and no reason for it; the sun event may not occur there today.',
     );
   });
 
@@ -95,7 +95,7 @@ describe('objection 4: a spent one-shot is not a sun event that does not occur',
       now: Date.parse('2026-12-15T12:00:00.000Z'),
     });
     assert.doesNotMatch(html, /winter|summer|spring|autumn/);
-    assert.match(text(html), /next fire The extension published no next fire for the “night” trigger at -54\.8, -68\.3 and does not say why\./);
+    assert.match(text(html), /next fire The extension published no next fire for the “night” trigger at -54\.8, -68\.3 and no reason for it;/);
   });
 });
 

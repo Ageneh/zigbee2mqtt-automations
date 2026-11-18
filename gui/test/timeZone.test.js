@@ -100,6 +100,14 @@ describe('nextFireView', () => {
     assert.equal(nextFireView({ active: true, kind: 'event' }, NOW).short, 'when triggered');
     assert.equal(nextFireView({ active: true, kind: 'time' }, NOW).short, 'not published');
   });
+
+  it('uses the reason the engine published for an absent sun event', () => {
+    const reason = 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+    const view = nextFireView({ active: true, kind: 'suncalc', no_next_fire_reason: reason }, NOW);
+    assert.equal(view.reason, reason);
+    assert.equal(view.short, 'no sun today');
+    assert.equal(view.unexplained, undefined);
+  });
 });
 
 // The published stamp for 02:30 Europe/Berlin the day the clock falls back: the first 02:30 is the
@@ -218,8 +226,23 @@ describe('the detail page shows the next fire and why one is missing', () => {
         action: [{ entity: 'lamp', payload: 'turn_on' }],
       },
     });
-    assert.match(html, /The extension published no next fire for the “night” trigger at 52\.52, 13\.405 and does not say why\./);
+    assert.match(html, /The extension published no next fire for the “night” trigger at 52\.52, 13\.405 and no reason for it;/);
     assert.doesNotMatch(html, /does not reach|winter|spring|summer|autumn/);
+  });
+
+  it('shows the reason the engine published for an absent sun event', async () => {
+    // The engine now says why itself: the summary carries `no_next_fire_reason` and the page must show
+    // that sentence instead of the "no reason for it" fallback.
+    const reason =
+      'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+    const html = await render(components.AutomationDetail, {
+      name: 'winter sun',
+      summary: { name: 'winter sun', active: true, kind: 'suncalc', no_next_fire_reason: reason },
+      definition: { trigger: [{ time: 'sunrise', latitude: 69.65, longitude: 18.96 }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      now: NOW,
+    });
+    assert.match(html, /The sun does not rise at latitude 69\.65, longitude 18\.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year\./);
+    assert.doesNotMatch(html, /no reason for it/);
   });
 
   it('says why a clock time the engine refuses never fires', async () => {

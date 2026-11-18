@@ -1,0 +1,136 @@
+/**
+ * @description A sun trigger whose event does not happen on a given date (polar night, midnight sun)
+ * must arm nothing and must publish why. This proves the runtime case against the built engine: the
+ * retained summary carries `no_next_fire_reason` and the event feed carries a `not_armed` row, and a
+ * normal day publishes neither. Fake clock, no broker, no network.
+ * @file engine-sun-absent.test.js
+ */
+
+const assert = require('node:assert/strict');
+const { afterEach, describe, it } = require('node:test');
+
+const { FakeClock, createConfigDir, createExtension, createHost, latestState, removeConfigDir, writeConfig } = require('./helpers/harness');
+
+const ENTITIES = [{ ID: '0x001', name: 'lamp' }];
+const LAMP_ON = [{ entity: 'lamp', payload: 'turn_on' }];
+const ORIGINAL_TZ = process.env.TZ;
+
+afterEach(() => {
+  if (ORIGINAL_TZ === undefined) delete process.env.TZ;
+  else process.env.TZ = ORIGINAL_TZ;
+});
+
+/**
+ * Set up one isolated extension with one sun automation.
+ *
+ * @param {{zone: string, start: string, trigger: object}} options setup options
+ * @returns {object} the fixture
+ */
+function setup({ zone, start, trigger }) {
+  process.env.TZ = zone;
+  const clock = new FakeClock(start);
+  clock.install();
+  const dir = createConfigDir();
+  writeConfig('automations.yaml', { sun: { trigger, action: LAMP_ON } });
+  writeConfig('scenes.yaml', {});
+  const host = createHost({ entities: ENTITIES });
+  const extension = createExtension(host);
+  return { clock, dir, host, extension };
+}
+
+/**
+ * @param {object} fixture fixture returned by setup
+ */
+function teardown(fixture) {
+  fixture.clock.restore();
+  removeConfigDir(fixture.dir);
+}
+
+/**
+ * The event records the engine published on the unretained event topic.
+ *
+ * @param {object} fixture fixture returned by setup
+ * @returns {Array<Record<string, unknown>>} the parsed records
+ */
+function publishedEvents(fixture) {
+  return fixture.host.published.filter((entry) => entry.topic === 'automations/event').map((entry) => JSON.parse(entry.payload));
+}
+
+/**
+ * @param {object} fixture fixture returned by setup
+ * @returns {Record<string, any>} the `sun` automation summary from the latest retained state
+ */
+function sunSummary(fixture) {
+  return latestState(fixture.host).automations.find((automation) => automation.name === 'sun');
+}
+
+describe('a sun event that does not happen today', () => {
+  // Tromsø, 15 December 2026: the sun stays below the horizon all day, so sunrise never comes.
+  const POLAR_NIGHT = { zone: 'Europe/Oslo', start: '2026-12-15T12:00:00', trigger: { time: 'sunrise', latitude: 69.65, longitude: 18.96 } };
+
+  it('arms nothing and publishes the reason in the summary', async () => {
+    const fixture = setup(POLAR_NIGHT);
+    try {
+      await fixture.extension.start();
+      const summary = sunSummary(fixture);
+      assert.equal(summary.next_fire, undefined, 'nothing is armed on a day the sun does not rise');
+      assert.equal(
+        summary.no_next_fire_reason,
+        'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('publishes one not_armed event naming the reason, and only one for the absence', async () => {
+    const fixture = setup(POLAR_NIGHT);
+    try {
+      await fixture.extension.start();
+      const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.equal(events.length, 1, `one not_armed event, got ${JSON.stringify(events)}`);
+      assert.equal(events[0].name, 'sun');
+      assert.match(String(events[0].reason), /The sun does not rise at latitude 69\.65, longitude 18\.96/);
+      assert.deepEqual(events[0].trigger, { kind: 'suncalc', time: 'sunrise' });
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+describe('a sun event that happens today', () => {
+  // Berlin, 15 June 2026: an ordinary day with a sunrise.
+  const NORMAL_DAY = { zone: 'Europe/Berlin', start: '2026-06-15T00:00:05', trigger: { time: 'sunrise', latitude: 52.5, longitude: 13.4 } };
+
+  it('publishes no reason and no not_armed event', async () => {
+    const fixture = setup(NORMAL_DAY);
+    try {
+      await fixture.extension.start();
+      const summary = sunSummary(fixture);
+      assert.equal(typeof summary.next_fire, 'string', 'a normal day publishes a next fire');
+      assert.equal(summary.no_next_fire_reason, undefined, 'a normal day publishes no reason');
+      assert.deepEqual(
+        publishedEvents(fixture).filter((event) => event.type === 'not_armed'),
+        [],
+        'a normal day publishes no not_armed event',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+describe('a midnight sun is the same case as a polar night', () => {
+  // Tromsø, 15 June 2026: the sun does not set, so a sunset trigger has nothing to arm.
+  it('names the sunset that does not set', async () => {
+    const fixture = setup({ zone: 'Europe/Oslo', start: '2026-06-15T12:00:00', trigger: { time: 'sunset', latitude: 69.65, longitude: 18.96 } });
+    try {
+      await fixture.extension.start();
+      const summary = sunSummary(fixture);
+      assert.equal(summary.next_fire, undefined);
+      assert.match(String(summary.no_next_fire_reason), /^The sun does not set at latitude 69\.65, longitude 18\.96 on 2026-06-15/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});

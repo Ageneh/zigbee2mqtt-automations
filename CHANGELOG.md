@@ -2,9 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-This file carries two independent version lines: the extension, which follows upstream's numbering
-(`3.0.1`), and the console and add-on, which carry their own (`0.1.0`). Each section names the
-component it belongs to.
+This file tracks the project version, `3.0.1` in `package.json`. The extension and the Home Assistant
+add-on (`config.yaml`) carry that version, so the Supervisor shows the same version the extension
+does. The console package (`gui/package.json`) is not deployed on its own and still carries its own
+`0.1.0`. Each section names the component it belongs to.
 
 ## [Unreleased]
 
@@ -22,6 +23,12 @@ component it belongs to.
   summary carries `definition_hash`, the hash the `read` op returns. A page that read the definition
   earlier compares it with its own copy, so it never pairs one version's trigger line with another
   version's next fire.
+- [add-on]: **The add-on is private, installed by its owner by hand, and its version follows the
+  project.** `ADDON.md` says plainly that the repository is private, that the owner deploys the
+  add-on by hand, and that there is no supported install path for anyone else; the numbered store
+  steps a stranger could not follow are gone. `config.yaml` now carries the project version
+  (`3.0.1`, from `package.json`) instead of its own `0.1.0`, so the Supervisor shows the same version
+  the extension does. A test keeps the two equal.
 - [extension]: **The end of a `between` span is excluded.** `08:00:00-20:00:00` and
   `20:00:00-08:00:00` used to share the second 20:00:00 and the second 08:00:00, so a pair of
   automations written as day and night both ran on the boundary second. Each span now holds its start
@@ -150,6 +157,13 @@ component it belongs to.
 
 ### Added
 
+- [extension]: **A sun trigger whose event does not happen on a given day says so.** When a
+  `sunrise` or `sunset` (or another sun event) does not occur on today's date — a polar night, a
+  midnight sun, or the day a long sunset lands on the next date — nothing is armed, as before, and
+  the engine now publishes the reason: the automation's summary carries `no_next_fire_reason` and the
+  engine records a `not_armed` event naming the event, the place and the date. The console shows the
+  sentence where the next fire would be, and the event feed shows it as a row, instead of a silent
+  gap. On a day the event happens, nothing extra is published.
 - [extension]: The retained state carries `timezone`, the IANA zone the schedule is written in.
 - [console]: The automation page names that zone when it differs from the browser's.
 

@@ -261,6 +261,12 @@ describe('describeEvent', () => {
     );
   });
 
+  it('shows the reason the engine published when a sun event does not happen today', () => {
+    const reason = 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+    assert.equal(describeEvent({ type: 'not_armed', name: 'winter sun', reason }), reason);
+    assert.equal(describeEvent({ type: 'not_armed', name: 'winter sun' }), 'it is not armed today');
+  });
+
   it('describes a trigger', () => {
     assert.equal(describeEvent({ type: 'triggered', trigger: { kind: 'suncalc', time: 'sunset' } }), 'at sunset');
   });
@@ -296,7 +302,7 @@ describe('sunEventUnavailable', () => {
     const sentence = sunEventUnavailable({ time: 'night', latitude: 52.52, longitude: 13.405 });
     assert.equal(
       sentence,
-      'The extension published no next fire for the “night” trigger at 52.52, 13.405 and does not say why. The sun event may not occur there today; the console cannot tell.',
+      'The extension published no next fire for the “night” trigger at 52.52, 13.405 and no reason for it; the sun event may not occur there today.',
     );
   });
 
@@ -323,6 +329,7 @@ describe('eventTypeLabel', () => {
     assert.equal(eventTypeLabel('ran'), 'ran');
     assert.equal(eventTypeLabel('conditions_failed'), 'conditions not met');
     assert.equal(eventTypeLabel('error'), 'error');
+    assert.equal(eventTypeLabel('not_armed'), 'not armed');
   });
 
   it('passes an unknown type through', () => {
