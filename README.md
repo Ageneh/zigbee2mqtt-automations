@@ -107,7 +107,7 @@ Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `
 
 ## Screenshots
 
-Captures of the console running against a local broker. Four come from a small fixture network, the devices and groups zigbee2mqtt reports, five automations and two scenes; the discovery capture comes from a console whose zigbee2mqtt has paired nothing yet.
+Captures of the console running against a local broker. Four come from a small fixture network (the devices and groups zigbee2mqtt reports, five automations and two scenes); the discovery capture comes from a console whose zigbee2mqtt has paired nothing yet.
 
 ![The automations list: five automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
 _The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
