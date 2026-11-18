@@ -7,8 +7,8 @@ The branding comes from `branding/m1-hex-bulb/export/` at the repository root an
 `gui/public/branding/`, because the built app cannot reach outside its own root. Every reference to
 it is relative, so the console keeps its logo, wordmark and favicon when served under a prefix.
 
-Versions: the extension carries upstream's version line (`3.0.1`); the console and the add-on carry
-their own (`0.1.0`). They are released independently.
+Versions: the add-on follows the project version (`3.0.1`) rather than a line of its own, so the
+Supervisor shows the same version the extension does. The console package keeps its own (`0.1.0`).
 
 ## How it fits together
 

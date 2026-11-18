@@ -98,8 +98,8 @@ The extension exposes the console's topic contract under your `base_topic`:
 
 | Topic | Retained | Payload |
 |---|---|---|
-| `<base_topic>/automations/state` | yes | every automation with its active flag, trigger kind, next fire, the hash of the definition that fire came from, pending `for` timer, last run and last record (an error, or a trigger the clock carried past, with its class), plus the scene names |
-| `<base_topic>/automations/event` | no | one record per trigger, failed condition, run and error |
+| `<base_topic>/automations/state` | yes | every automation with its active flag, trigger kind, next fire (with `no_next_fire_reason` when a sun event does not happen today), the hash of the definition that fire came from, pending `for` timer, last run and last record (an error, or a trigger the clock carried past, with its class), plus the scene names |
+| `<base_topic>/automations/event` | no | one record per trigger, failed condition, run, error and `not_armed` (a sun event that does not happen today) |
 | `<base_topic>/automations/request/<op>` | no | a request body; every request carries a `transaction` |
 | `<base_topic>/automations/response/<op>` | no | `{status: "ok" \| "error", data, error?, transaction?}` |
 
