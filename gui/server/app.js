@@ -32,6 +32,12 @@ const MUTATION_REFUSAL =
   'This request is not allowed to change anything. Open the console from the Home Assistant sidebar as an administrator, ' +
   'or send "Authorization: Bearer <token>" with the token set in Z2M_GUI_TOKEN.';
 
+// What the console shows beside a control it will not offer. The same verdict as a refused
+// mutation, in words for a person looking at the page: the bearer token is not something they can
+// add from there, so naming it would only send them after a setting they cannot reach.
+const MUTATION_REFUSAL_NOTICE =
+  'You cannot change anything from this console. Open it from the Home Assistant sidebar as an administrator, and try again.';
+
 // The longest single path segment the console answers. A name it serves is a person's own, so the
 // limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
 const MAX_SEGMENT_LENGTH = 512;
@@ -215,11 +221,13 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       if (segments[0] === 'capabilities' && method === 'GET') {
-        // What this caller may change, answered by the same predicate every mutating route applies.
-        // The console asks before it offers a control that would be refused, so the refusal can
-        // land where the person pressed instead of after they confirmed a dialog. It is a read
-        // route: a caller who may not mutate must be able to ask.
-        sendJson(response, 200, { canMutate: mayMutate(request) });
+        // What this caller may change, answered by the same predicate every mutating route applies,
+        // and in the words the console shows beside a control it will not offer. The console asks
+        // before it offers such a control, so the refusal lands where the person pressed instead of
+        // after they confirmed a dialog. It is a read route: a caller who may not mutate must be
+        // able to ask.
+        const canMutate = mayMutate(request);
+        sendJson(response, 200, canMutate ? { canMutate: true } : { canMutate: false, refusal: MUTATION_REFUSAL_NOTICE });
         return;
       }
       if (segments[0] === 'history' && method === 'GET') {

@@ -245,6 +245,7 @@ onBeforeUnmount(() => {
           :stale="isStaleListState(listState)"
           :has-connected="hasConnected"
           :can-mutate="capabilities?.canMutate"
+          :refusal="capabilities?.refusal"
           :reload-token="reloadToken"
           @back="back"
           @changed="loadState"
@@ -271,6 +272,7 @@ onBeforeUnmount(() => {
         :list-state="listState"
         :has-connected="hasConnected"
         :can-mutate="capabilities?.canMutate"
+        :refusal="capabilities?.refusal"
         @changed="loadState"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />

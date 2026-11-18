@@ -72,7 +72,7 @@ import {
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
 import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
-import { REMOVE_REFUSAL, removeRefusalFor } from '../authorization.js';
+import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -120,9 +120,12 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and the page behaves as it
   // always has rather than refusing someone who may well be an administrator.
   canMutate: { type: Boolean, default: undefined },
+  // The sentence the server refuses a change with, as the capabilities answer carried it, so the
+  // refusal shown before the dialog and the one a refused request would send are one wording.
+  refusal: { type: String, default: '' },
   // Whether the page is already showing a refusal. Same seam as `definition` and `runResult`: a
   // server render cannot press Remove, so this is how the refusal it would have shown can be
-  // inspected. The sentence itself is derived from `canMutate`, never from this value.
+  // inspected. The sentence itself is derived from `canMutate` and `refusal`, never from this value.
   refusedRemoval: { type: String, default: undefined },
 });
 
@@ -140,12 +143,13 @@ const busy = ref(undefined);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
-// Whether the removal the person asked for was refused. The refusal stands until an answer allows
-// the change: an unanswered re-check is not an answer, so a capabilities read that fails while the
-// add-on restarts cannot reopen the dialog that was already refused.
+// Whether the removal the person asked for was refused, and what was said. The refusal stands until
+// an answer allows the change: an unanswered re-check is not an answer, so a capabilities read that
+// fails while the add-on restarts cannot reopen the dialog that was already refused.
 const removalRefused = ref(Boolean(props.refusedRemoval));
+const refusalSentence = ref(props.refusedRemoval);
 const refusedToChange = computed(() => removalRefused.value && props.canMutate !== true);
-const removeRefusal = computed(() => (refusedToChange.value ? REMOVE_REFUSAL : undefined));
+const removeRefusal = computed(() => (refusedToChange.value ? refusalSentence.value || props.refusal || REMOVE_REFUSAL : undefined));
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
@@ -422,9 +426,12 @@ function askRemove() {
   // A caller who cannot change anything would be refused by the server after confirming a removal
   // that was never going to happen. The console already asked what this caller may do, so the
   // refusal lands here, beside the button, and no destructive dialog opens.
-  const refused = removeRefusalFor({ canMutate: props.canMutate });
-  removalRefused.value = refused !== undefined || refusedToChange.value;
-  if (refusedToChange.value) return;
+  const decision = decideRemove({ canMutate: props.canMutate, refusal: props.refusal });
+  if (decision.refuse) {
+    removalRefused.value = true;
+    refusalSentence.value = decision.sentence;
+    return;
+  }
   confirming.value = {
     title: `Remove “${props.name}”?`,
     body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',
@@ -551,6 +558,22 @@ async function reloadSaved() {
   reseedToken.value += 1;
 }
 
+/**
+ * Open the editor on the version the extension holds.
+ *
+ * The rows are seeded from `definition`, which is the copy this page read. When the extension holds
+ * a different version the card says so and withholds it, so opening the editor on that copy would
+ * show the very version the card just called out of date, and a save from it would carry the stale
+ * hash and land in a conflict. Re-reading first is what makes the card's promise true; a read that
+ * fails keeps the editor shut and leaves its reason on screen rather than opening a copy it could
+ * not verify.
+ */
+async function startEditing() {
+  await load();
+  if (error.value) return;
+  editing.value = true;
+}
+
 function closeEditor() {
   editing.value = false;
   editorError.value = undefined;
@@ -629,7 +652,7 @@ onMounted(load);
         >
           Run now
         </button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="editing = true">Edit</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEditing">Edit</button>
         <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove">Remove</button>
       </template>
     </div>
@@ -694,9 +717,9 @@ onMounted(load);
            describing two versions at once; the next fire is the current half, so the stale half is
            not shown and the card says which one it withheld and how to read it. -->
       <div v-if="definitionIsStale" class="fd-card fd-note" role="status" data-testid="definition-stale">
-        The extension holds a different version of this automation than the one this page loaded, so the
-        trigger, conditions and actions this page read are out of date and are not shown. The next fire above
-        is the current one. Reload from disk, or open Edit, to read the version the extension holds.
+        This page and the extension disagree about this automation's version, so the trigger, conditions and
+        actions this page read are not the ones the extension holds, and they are not shown. Reload from disk,
+        or open Edit, to read the extension's copy.
       </div>
 
       <div v-if="!definitionIsStale" class="fd-stack">

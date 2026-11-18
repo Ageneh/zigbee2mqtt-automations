@@ -178,11 +178,16 @@ describe('the capabilities route answers what this caller may change', () => {
     const answer = await (await fetch(`${origin}/api/capabilities`, { headers: NON_ADMIN })).json();
     assert.equal(answer.canMutate, false);
     assert.equal((await call(MUTATING_ROUTES[0], NON_ADMIN)).status, 403, 'the answer matches the refusal');
+    // The sentence the console shows is the server's, so the two places cannot drift apart. It
+    // speaks to a person looking at a page: the bearer token is not something they can add there.
+    assert.match(answer.refusal, /Home Assistant sidebar as an administrator/);
+    assert.doesNotMatch(answer.refusal, /Authorization: Bearer/, 'the page cannot carry a header');
   });
 
   it('answers yes for a Home Assistant administrator, who then gets through', async () => {
     const answer = await (await fetch(`${origin}/api/capabilities`, { headers: ADMIN })).json();
     assert.equal(answer.canMutate, true);
+    assert.equal(answer.refusal, undefined, 'nothing to refuse, so nothing to say');
     assert.equal((await call(MUTATING_ROUTES[0], ADMIN)).status, 200, 'the answer matches the acceptance');
   });
 

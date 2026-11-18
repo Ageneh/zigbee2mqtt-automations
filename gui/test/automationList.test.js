@@ -309,6 +309,15 @@ describe('a trigger the clock carried past is not an error', () => {
     assert.doesNotMatch(html, /fd-pill--crit/);
   });
 
+  it('calls the column what it now carries: a failure or a note', async () => {
+    // The heading framed an intended behaviour as a fault, which is the framing the change exists to
+    // remove. The pill colours still say which of the two a row is.
+    const html = await render(components.AutomationList, { automations: [LATE], loaded: true, listState: 'ready', now: NOW });
+    assert.match(html, /<th scope="col">Last error or note<\/th>/);
+    assert.doesNotMatch(html, /<th scope="col">Last error<\/th>/);
+    assert.match(text(html), /Ran late 25 min ago/);
+  });
+
   it('still renders a genuine error as an error, in the critical pill', async () => {
     // The positive control: the class decides the rendering, so a save refusal reads exactly as it
     // did before the change.

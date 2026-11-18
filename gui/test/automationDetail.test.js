@@ -388,9 +388,31 @@ describe('AutomationDetail — one card describes one version', () => {
       now: NOW,
     });
     assert.doesNotMatch(html, new RegExp(TRIGGER_LINE), 'the old version’s trigger line is not shown');
-    assert.match(html, /data-testid="next-fire"/, 'the current next fire still shows');
+    assert.match(html, /data-testid="next-fire"/, 'the published next fire still shows');
     assert.match(html, /data-testid="definition-stale"/, 'and the card says which half it withheld');
-    assert.match(html, /are out of date and are not shown/);
+    assert.match(html, /This page and the extension disagree about this automation/);
+    assert.match(html, /are not the ones the extension holds, and they are not shown/);
+    // The hash says the two disagree, not which of them moved, so the note must not name a culprit
+    // and must not call the next fire current: when the page holds the newer copy it is the older.
+    assert.doesNotMatch(html, /The extension holds a different version/);
+    assert.doesNotMatch(html, /is the current one/);
+  });
+
+  it('says the same thing when the page holds the newer copy and the summary lags', async () => {
+    // The reverse direction: the definition was re-read after the change, so the page is newer than
+    // the published next fire. An equality check cannot tell the two apart, so the note names the
+    // disagreement rather than the culprit in both directions.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { ...FRESH, definition_hash: 'v1' },
+      definition: DEFINITION,
+      definitionHash: 'v2',
+      now: NOW,
+    });
+    assert.match(html, /data-testid="definition-stale"/);
+    assert.match(html, /This page and the extension disagree about this automation/);
+    assert.doesNotMatch(html, /is the current one/);
+    assert.doesNotMatch(html, /The extension holds a different version/);
   });
 
   it('shows both halves when they are the same version', async () => {

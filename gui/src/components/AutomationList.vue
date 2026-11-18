@@ -195,7 +195,10 @@ function nextFireTitle(automation) {
             <th scope="col">Type</th>
             <th scope="col">Next fire</th>
             <th scope="col">Last run</th>
-            <th scope="col">Last error</th>
+            <!-- The column carries a failure and, beside it, the note that a trigger fired late or was
+                 skipped. Calling the whole column "Last error" framed an intended behaviour as a
+                 fault, which is what this change exists to stop. -->
+            <th scope="col">Last error or note</th>
           </tr>
         </thead>
         <tbody>
@@ -236,7 +239,7 @@ function nextFireTitle(automation) {
               <span v-if="nextFireIsCurrent(automation)">{{ nextFireText(automation) }}</span>
               <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
             </td>
-            <td class="fd-value" :title="formatTime(automation.last_run?.at)">
+            <td class="fd-value" :title="formatTime(automation.last_run?.at, props.now)">
               {{ relative(automation.last_run?.at, now) }}
               <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
             </td>
@@ -245,7 +248,7 @@ function nextFireTitle(automation) {
                 v-if="automation.last_error"
                 class="fd-pill"
                 :class="errorPill(automation)"
-                :title="formatTime(automation.last_error.at)"
+                :title="formatTime(automation.last_error.at, props.now)"
               >
                 {{ relative(automation.last_error.at, now) }}
               </span>

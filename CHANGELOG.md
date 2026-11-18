@@ -53,18 +53,27 @@ component it belongs to.
   `Ran late … The 15:00:00 trigger fired 5 min late.` or
   `Missed … The 17:00:00 trigger did not run: it was skipped as missed.` in the warning voice. It
   stays visible: a trigger that misses every night is a real fault. Genuine errors are unchanged, and
-  the event feed now names how late a late fire ran.
+  the event feed now names how late a late fire ran. The column is headed **Last error or note**,
+  because it carries both and a failure heading made an intended behaviour read as a fault.
 - [console]: **The detail card no longer describes two versions of one automation.** After a change
   made outside the console, the card paired a trigger line from the definition it had read with a
   next fire computed from the newer one. It compares the published `definition_hash` with its own
-  copy and, when they differ, withholds the trigger, conditions and actions and says the next fire is
-  the current half and how to read the rest. An extension that publishes no hash is treated as
-  unknown, never as current.
+  copy and, when they differ, withholds the trigger, conditions and actions and says the two
+  disagree. It does not say which of them moved: the hash cannot tell, and naming the wrong half
+  would present the older next fire as the current one. An extension that publishes no hash is
+  treated as unknown, never as current. **Edit** re-reads the definition before it opens, so the
+  note's "Reload from disk, or open Edit" names two actions that both show the extension's copy
+  rather than the stale one.
 - [console]: **Remove asks before it opens the confirmation.** The console reads what this caller may
   change from the new `GET /api/capabilities` route, which answers from the same predicate the
-  mutating routes apply. A caller who cannot remove reads the refusal beside the button they pressed,
-  with no destructive dialog; a caller who can remove sees the dialog unchanged. The answer is read
-  on load and after every reconnect, and nothing is remembered across a page load.
+  mutating routes apply, and carries the sentence to show. A caller who cannot remove reads the
+  refusal beside the button they pressed, with no destructive dialog; a caller who can remove sees
+  the dialog unchanged. The answer is read on load and after every reconnect, and nothing is
+  remembered across a page load. Only Remove asks first: it is the one control whose confirmation
+  exists to prevent an irreversible action, so a refusal after the confirmation costs the person
+  their trust in the dialog. Save, Disable, Run, Reload and pairing still refuse after the press,
+  where the refusal is a sentence about the request rather than a dialog the person already agreed
+  to.
 - [extension]: A clock trigger whose time the clock skips fires once, at the end of the skipped hour.
   A `02:30:00` trigger on the day Europe moves from 02:00 to 03:00 ran at 03:30; it now runs at
   03:00:00. The published summary carries `next_fire_shift` (the written time, the time it fires and

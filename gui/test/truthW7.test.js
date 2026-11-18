@@ -178,10 +178,7 @@ describe('objection 9: the record’s class decides how it reads, its age only w
   it('still shows a failure newer than the last run as the last error, in the critical pill', async () => {
     const failing = { ...FAILED, last_error: { ...FAILED.last_error, at: '2026-11-17T09:00:00.000Z' } };
     const html = await render(components.AutomationList, { automations: [failing], loaded: true, connected: true, listState: 'live', now: NOW });
-    // The pill's tooltip is the error's own clock time. `formatTime` decides "today" from the
-    // machine's clock, not from the `now` this render was given, so the date prefix comes and goes
-    // with the day the suite runs: the time is the part that must be the record's.
-    assert.match(html, /<span class="fd-pill--crit fd-pill" title="[^"]*10:00:00 AM">2 h ago<\/span>/);
+    assert.match(html, /<span class="fd-pill--crit fd-pill" title="10:00:00 AM">2 h ago<\/span>/);
     assert.match(text(html), /Last error 2 h ago Action 1 payload off/);
   });
 });
