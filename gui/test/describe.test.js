@@ -99,6 +99,26 @@ describe('describeTrigger', () => {
     });
   });
 
+  it('names how late a clock trigger ran', () => {
+    // The engine carries the lateness on the trigger it fired, and the event feed is where a person
+    // reads what happened. Without this the feed renders a late fire as an ordinary one.
+    assert.deepEqual(describeTrigger({ time: '07:30:00', late_ms: 45_000 }), {
+      identifier: '',
+      parts: [
+        { key: 'at', value: '07:30:00' },
+        { key: '', value: '45 s late' },
+      ],
+    });
+  });
+
+  it('says nothing about lateness for a trigger that ran on time', () => {
+    // The positive control for the branch above: a fire with no lateness must read as it always did.
+    assert.deepEqual(describeTrigger({ time: '07:30:00', late_ms: 0 }), {
+      identifier: '',
+      parts: [{ key: 'at', value: '07:30:00' }],
+    });
+  });
+
   it('keeps an event trigger an event trigger when it carries no time', () => {
     const described = describeTrigger({ entity: 'Lamp', action: 'on' });
     assert.equal(described.identifier, 'Lamp');

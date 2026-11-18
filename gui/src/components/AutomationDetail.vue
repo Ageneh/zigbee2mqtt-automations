@@ -1,4 +1,10 @@
 <script>
+import { nextTick as nextTickForScroll } from 'vue';
+import { beginEditing } from '../editorState.js';
+import { removeRequest } from '../authorization.js';
+import { definitionStaleness } from '../format.js';
+import { resolveConflict, saveDefinition } from '../saveFlow.js';
+
 // The two refusals the first save needs live here, next to the page rather than in the editor
 // dialog: the dialog decides whether a row is empty, and these decide whether the row the person
 // built can ever fire. Exported because a server render cannot press Save, so the tests call the
@@ -57,6 +63,265 @@ export function actionTargetMissing(definition) {
   const actions = Array.isArray(definition?.action) ? definition.action : [];
   return actions.length === 0 || actions.every((action) => action?.entity === undefined && action?.scene === undefined);
 }
+
+/**
+ * The page's actions, in one object a test can drive without a browser.
+ *
+ * Every button that changes something goes through here, so the component holds no second copy of
+ * the logic and a test exercises the same functions the page calls. `state` is the page's own
+ * reactive handles; a test passes plain objects with a `value`, and the real page passes its refs.
+ *
+ * @param {{api: object, props: object, state: object}} input the request layer, the page's props and
+ *   its reactive handles
+ * @returns {object} the actions the buttons and the page's own lifecycle call
+ */
+export function createDetailActions({ api, props, state }) {
+  const {
+    active,
+    busy,
+    confirming,
+    creating,
+    definition,
+    editorConflict,
+    editorError,
+    editing,
+    emit,
+    error,
+    hash,
+    history,
+    loadedHash,
+    refusalSentence,
+    refusedToChange,
+    removalRefused,
+    reseedToken,
+    runResult,
+    savingEditor,
+    testResult,
+  } = state;
+
+  /**
+   * Put a refusal in the editor's error slot and bring it into view.
+   *
+   * The slot sits at the top of the dialog and Save at the bottom of a body that scrolls, so a
+   * person who scrolled down to review their action presses a button that re-enables and nothing
+   * else. The scroll is a DOM step rather than a component one because the slot belongs to the
+   * dialog: the page only knows the message it hands over.
+   *
+   * @param {string|undefined} message the sentence to show, or `undefined` to clear the slot
+   * @param {{conflict?: boolean}} [options] whether the slot also offers the reload
+   */
+  function setEditorError(message, { conflict = false } = {}) {
+    editorError.value = message;
+    editorConflict.value = conflict;
+    if (!message) return;
+    revealEditorError();
+  }
+
+  async function revealEditorError() {
+    if (typeof document === 'undefined') return;
+    await nextTickForScroll();
+    const alert = document.querySelector('.fd-scrim .fd-error');
+    if (typeof alert?.scrollIntoView === 'function') alert.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function load() {
+    if (creating.value) return;
+    try {
+      const disk = await resolveConflict('load', { api, target: props.name });
+      definition.value = disk.definition;
+      loadedHash.value = disk.hash;
+      hash.value = disk.hash;
+      history.value = await api.history(props.name, 40);
+      // A result computed against the previous definition says nothing about this one.
+      testResult.value = undefined;
+      runResult.value = undefined;
+      error.value = undefined;
+    } catch (failure) {
+      error.value = failure.message;
+    }
+  }
+
+  async function act(label, work) {
+    busy.value = label;
+    try {
+      await work();
+      await load();
+      emit('changed');
+      error.value = undefined;
+    } catch (failure) {
+      // The message, never the structured details: a person cannot read a JSON dump, and the
+      // server already puts what it wants said into the message.
+      error.value = failure.message;
+    } finally {
+      busy.value = undefined;
+    }
+  }
+
+  function toggle() {
+    return act('toggle', () => (active.value ? api.disable(props.name) : api.enable(props.name)));
+  }
+
+  function askRemove() {
+    // A caller who cannot change anything would be refused by the server after confirming a removal
+    // that was never going to happen. The console already asked what this caller may do, so the
+    // refusal lands here, beside the button, and no destructive dialog opens. A refusal already
+    // standing keeps it shut even when a later capabilities read failed: an unanswered question is
+    // not a licence to reopen the dialog the refusal closed.
+    const request = removeRequest({ canMutate: props.canMutate, refusal: props.refusal, name: props.name });
+    if (request.refusal) {
+      removalRefused.value = true;
+      refusalSentence.value = request.refusal;
+      return;
+    }
+    if (refusedToChange.value) return;
+    confirming.value = request.confirmation;
+  }
+
+  async function confirmRemove() {
+    confirming.value = undefined;
+    await act('remove', async () => {
+      await api.remove(props.name, hash.value);
+      emit('back');
+    });
+  }
+
+  /**
+   * Save the definition the editor built. Every refusal lands in the editor's own error slot: the
+   * page banner is behind the dialog scrim, where the person cannot read it. The decision itself
+   * lives in saveFlow.js, which refuses a duplicate name before writing anything.
+   *
+   * @param {Record<string, unknown>} next the definition to save
+   * @param {string} target the name to save it under
+   * @param {string|undefined} seededHash the hash the editor's rows were built from
+   */
+  async function save(next, target, seededHash) {
+    setEditorError(undefined);
+    // Both of these are refused before the request, because the request would refuse them too and
+    // the person would pay a round-trip to read the same sentence. A trigger with no criterion never
+    // fires; an action with a payload but no entity or scene has nothing to switch.
+    const withoutCriterion = firstTriggerWithoutCriterion(next);
+    if (withoutCriterion !== -1) {
+      setEditorError(triggerCriterionMessage(withoutCriterion));
+      return;
+    }
+    if (actionTargetMissing(next)) {
+      setEditorError(ACTION_REQUIRED_MESSAGE);
+      return;
+    }
+    savingEditor.value = true;
+    try {
+      const result = await saveDefinition({
+        api,
+        creating: creating.value,
+        target,
+        next,
+        seededHash,
+        currentHash: hash.value,
+      });
+      if (!result.ok) {
+        // A conflict keeps the rows the person typed and takes only the hash now on disk, so the
+        // next save really replaces that version. Re-reading the whole definition here would reseed
+        // the editor and throw the edit away — the defect this path exists to remove. A duplicate
+        // leaves the dialog exactly as it is, with the name the person typed still in it.
+        if (result.conflict) {
+          try {
+            const disk = await resolveConflict('keep', { api, target });
+            hash.value = disk.hash;
+          } catch (failure) {
+            // The hash could not be adopted, so a second save would be refused again. Say why
+            // rather than leave the person pressing a button whose refusal they cannot act on.
+            setEditorError(failure.message);
+            return;
+          }
+          setEditorError(result.error, { conflict: true });
+          return;
+        }
+        setEditorError(result.error);
+        return;
+      }
+      editing.value = false;
+      if (creating.value) {
+        emit('created', target);
+        emit('changed');
+        return;
+      }
+      await load();
+      emit('changed');
+    } catch (failure) {
+      // `saveDefinition` turns every transport failure into a sentence, so reaching here means
+      // something outside it failed. The dialog still must not be left silent: a person who cannot
+      // read why a save did not happen has only Cancel → Discard, which throws the edit away.
+      setEditorError(failure?.message ?? 'The save did not go through. Your changes are still here; try again.');
+    } finally {
+      savingEditor.value = false;
+    }
+  }
+
+  /**
+   * The person chose the version on disk over their own: read it, adopt it, and reseed the editor
+   * from it. This is the only place the rows are re-derived while the editor is open, which is why
+   * it is the only place the reseed token is bumped.
+   */
+  async function reloadSaved() {
+    setEditorError(undefined);
+    await load();
+    if (error.value) {
+      setEditorError(error.value);
+      return;
+    }
+    reseedToken.value += 1;
+  }
+
+  async function readForEdit() {
+    await load();
+    return { ok: !error.value, definition: definition.value };
+  }
+
+  /**
+   * Open the editor on the version the extension holds.
+   *
+   * The rows are seeded from `definition`, which is the copy this page read. When the extension
+   * holds a different version the card says so and withholds it, so opening the editor on that copy
+   * would show the very version the card just called out of date, and a save from it would carry
+   * the stale hash and land in a conflict. Re-reading first is what makes the card's promise true;
+   * a read that fails keeps the editor shut and leaves its reason on screen rather than opening a
+   * copy it could not verify.
+   */
+  async function startEditing() {
+    // One read at a time: a second press while the first is still in flight would open the editor on
+    // whichever read lands last, and the button is disabled only once this one has set the state.
+    if (busy.value) return;
+    busy.value = 'edit';
+    try {
+      const opening = await beginEditing({ creating: creating.value, read: readForEdit });
+      if (!opening.open) return;
+      definition.value = opening.definition;
+      editing.value = true;
+    } finally {
+      busy.value = undefined;
+    }
+  }
+
+  /**
+   * Whether this page's copy of the definition is the extension's current version.
+   *
+   * It compares the version of the copy on screen, never the save token: a conflict moves the token
+   * to the version on disk while the copy the person read stays where it was.
+   *
+   * @returns {{stale: boolean, withheld: boolean, note: string|undefined}} the comparison and what
+   *   the card owes the reader
+   */
+  function staleness() {
+    return definitionStaleness({
+      published: props.summary?.definition_hash,
+      loadedHash: loadedHash.value,
+      operation: busy.value,
+      saving: savingEditor.value,
+    });
+  }
+
+  return { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, toggle };
+}
 </script>
 
 <script setup>
@@ -71,10 +336,9 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { beginEditing } from '../editorState.js';
-import { definitionStaleness, displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
-import { removeRequest, REMOVE_REFUSAL } from '../authorization.js';
-import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
+import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { REMOVE_REFUSAL } from '../authorization.js';
+import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
@@ -172,6 +436,44 @@ const triggers = computed(() => toList(definition.value?.trigger));
 const conditions = computed(() => toList(definition.value?.condition));
 const actions = computed(() => toList(definition.value?.action));
 
+// Whether the extension arms this automation. The definition on disk is the current answer, unless
+// the extension publishes a different version: then the copy says nothing about the live state and
+// the published summary is the only answer. A page whose definition has not loaded yet falls back to
+// the summary too, so an inactive automation never shows a next fire while the read is in flight.
+const active = computed(() => {
+  const fromDefinition = definitionIsStale.value ? undefined : definition.value?.active;
+  if (fromDefinition !== undefined) return fromDefinition !== false;
+  return props.summary?.active !== false;
+});
+
+const pageActions = createDetailActions({
+  api,
+  props,
+  state: {
+    active,
+    busy,
+    confirming,
+    creating,
+    definition,
+    editorConflict,
+    editorError,
+    editing,
+    emit,
+    error,
+    hash,
+    history,
+    loadedHash,
+    refusalSentence,
+    refusedToChange,
+    removalRefused,
+    reseedToken,
+    runResult,
+    savingEditor,
+    testResult,
+  },
+});
+const { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, toggle } = pageActions;
+
 /**
  * Whether the extension holds a different version of this automation than the one the page loaded.
  *
@@ -187,30 +489,12 @@ const actions = computed(() => toList(definition.value?.action));
  *
  * @returns {boolean} true when the page's copy is known not to be the extension's current version
  */
-const staleness = computed(() =>
-  definitionStaleness({
-    published: props.summary?.definition_hash,
-    loadedHash: loadedHash.value,
-    operation: busy.value,
-    saving: savingEditor.value,
-  }),
-);
-const definitionIsStale = computed(() => staleness.value.stale);
+const definitionIsStale = computed(() => staleness().stale);
 // The note and the withholding come from one comparison, so a card that hides its rows always says
 // why. A change this page is making right now is not a disagreement with the extension, so the note
 // waits for the re-read to land.
-const definitionWithheld = computed(() => staleness.value.withheld);
-const staleNote = computed(() => staleness.value.note);
-
-// Whether the extension arms this automation. The definition on disk is the current answer, unless
-// the extension publishes a different version: then the copy says nothing about the live state and
-// the published summary is the only answer. A page whose definition has not loaded yet falls back to
-// the summary too, so an inactive automation never shows a next fire while the read is in flight.
-const active = computed(() => {
-  const fromDefinition = definitionIsStale.value ? undefined : definition.value?.active;
-  if (fromDefinition !== undefined) return fromDefinition !== false;
-  return props.summary?.active !== false;
-});
+const definitionWithheld = computed(() => staleness().withheld);
+const staleNote = computed(() => staleness().note);
 const pendingFor = computed(() => props.summary?.pending_for);
 // What the definition on disk says about `active`, once it has loaded. Beside the engine's published
 // `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
@@ -377,43 +661,6 @@ function actionLabel(index) {
   return `Action ${index + 1}`;
 }
 
-async function load() {
-  if (creating.value) return;
-  try {
-    const disk = await resolveConflict('load', { api, target: props.name });
-    definition.value = disk.definition;
-    loadedHash.value = disk.hash;
-    hash.value = disk.hash;
-    history.value = await api.history(props.name, 40);
-    // A result computed against the previous definition says nothing about this one.
-    testResult.value = undefined;
-    runResult.value = undefined;
-    error.value = undefined;
-  } catch (failure) {
-    error.value = failure.message;
-  }
-}
-
-async function act(label, work) {
-  busy.value = label;
-  try {
-    await work();
-    await load();
-    emit('changed');
-    error.value = undefined;
-  } catch (failure) {
-    // The message, never the structured details: a person cannot read a JSON dump, and the
-    // server already puts what it wants said into the message.
-    error.value = failure.message;
-  } finally {
-    busy.value = undefined;
-  }
-}
-
-function toggleActive() {
-  act('toggle', () => (active.value ? api.disable(props.name) : api.enable(props.name)));
-}
-
 function test() {
   busy.value = 'test';
   api
@@ -445,169 +692,6 @@ function run() {
     .finally(() => {
       busy.value = undefined;
     });
-}
-
-function askRemove() {
-  // A caller who cannot change anything would be refused by the server after confirming a removal
-  // that was never going to happen. The console already asked what this caller may do, so the
-  // refusal lands here, beside the button, and no destructive dialog opens.
-  const request = removeRequest({ canMutate: props.canMutate, refusal: props.refusal, name: props.name });
-  if (request.refusal) {
-    removalRefused.value = true;
-    refusalSentence.value = request.refusal;
-    return;
-  }
-  confirming.value = request.confirmation;
-}
-
-async function confirmRemove() {
-  confirming.value = undefined;
-  await act('remove', async () => {
-    await api.remove(props.name, hash.value);
-    emit('back');
-  });
-}
-
-/**
- * Put a refusal in the editor's error slot and bring it into view.
- *
- * The slot sits at the top of the dialog and Save at the bottom of a body that scrolls, so a person
- * who scrolled down to review their action presses a button that re-enables and nothing else. The
- * scroll is a DOM step rather than a component one because the slot belongs to the dialog: the page
- * only knows the message it hands over.
- *
- * @param {string|undefined} message the sentence to show, or `undefined` to clear the slot
- * @param {{conflict?: boolean}} [options] whether the slot also offers the reload
- */
-function setEditorError(message, { conflict = false } = {}) {
-  editorError.value = message;
-  editorConflict.value = conflict;
-  if (!message) return;
-  revealEditorError();
-}
-
-async function revealEditorError() {
-  if (typeof document === 'undefined') return;
-  await nextTick();
-  const alert = document.querySelector('.fd-scrim .fd-error');
-  if (typeof alert?.scrollIntoView === 'function') alert.scrollIntoView({ block: 'nearest' });
-}
-
-/**
- * Save the definition the editor built. Every refusal lands in the editor's own error slot: the
- * page banner is behind the dialog scrim, where the person cannot read it. The decision itself
- * lives in saveFlow.js, which refuses a duplicate name before writing anything.
- *
- * @param {Record<string, unknown>} next the definition to save
- * @param {string} target the name to save it under
- * @param {string|undefined} seededHash the hash the editor's rows were built from
- */
-async function save(next, target, seededHash) {
-  setEditorError(undefined);
-  // Both of these are refused before the request, because the request would refuse them too and
-  // the person would pay a round-trip to read the same sentence. A trigger with no criterion never
-  // fires; an action with a payload but no entity or scene has nothing to switch.
-  const withoutCriterion = firstTriggerWithoutCriterion(next);
-  if (withoutCriterion !== -1) {
-    setEditorError(triggerCriterionMessage(withoutCriterion));
-    return;
-  }
-  if (actionTargetMissing(next)) {
-    setEditorError(ACTION_REQUIRED_MESSAGE);
-    return;
-  }
-  savingEditor.value = true;
-  try {
-    const result = await saveDefinition({
-      api,
-      creating: creating.value,
-      target,
-      next,
-      seededHash,
-      currentHash: hash.value,
-    });
-    if (!result.ok) {
-      // A conflict keeps the rows the person typed and takes only the hash now on disk, so the
-      // next save really replaces that version. Re-reading the whole definition here would reseed
-      // the editor and throw the edit away — the defect this path exists to remove. A duplicate
-      // leaves the dialog exactly as it is, with the name the person typed still in it.
-      if (result.conflict) {
-        try {
-          const disk = await resolveConflict('keep', { api, target });
-          hash.value = disk.hash;
-        } catch (failure) {
-          // The hash could not be adopted, so a second save would be refused again. Say why rather
-          // than leave the person pressing a button whose refusal they cannot act on.
-          setEditorError(failure.message);
-          return;
-        }
-        setEditorError(result.error, { conflict: true });
-        return;
-      }
-      setEditorError(result.error);
-      return;
-    }
-    editing.value = false;
-    if (creating.value) {
-      emit('created', target);
-      emit('changed');
-      return;
-    }
-    await load();
-    emit('changed');
-  } catch (failure) {
-    // `saveDefinition` turns every transport failure into a sentence, so reaching here means
-    // something outside it failed. The dialog still must not be left silent: a person who cannot
-    // read why a save did not happen has only Cancel → Discard, which throws the edit away.
-    setEditorError(failure?.message ?? 'The save did not go through. Your changes are still here; try again.');
-  } finally {
-    savingEditor.value = false;
-  }
-}
-
-/**
- * The person chose the version on disk over their own: read it, adopt it, and reseed the editor
- * from it. This is the only place the rows are re-derived while the editor is open, which is why
- * it is the only place the reseed token is bumped.
- */
-async function reloadSaved() {
-  setEditorError(undefined);
-  await load();
-  if (error.value) {
-    setEditorError(error.value);
-    return;
-  }
-  reseedToken.value += 1;
-}
-
-/**
- * Open the editor on the version the extension holds.
- *
- * The rows are seeded from `definition`, which is the copy this page read. When the extension holds
- * a different version the card says so and withholds it, so opening the editor on that copy would
- * show the very version the card just called out of date, and a save from it would carry the stale
- * hash and land in a conflict. Re-reading first is what makes the card's promise true; a read that
- * fails keeps the editor shut and leaves its reason on screen rather than opening a copy it could
- * not verify.
- */
-async function readForEdit() {
-  await load();
-  return { ok: !error.value, definition: definition.value };
-}
-
-async function startEditing() {
-  // One read at a time: a second press while the first is still in flight would open the editor on
-  // whichever read lands last, and the button is disabled only once this one has set the state.
-  if (busy.value) return;
-  busy.value = 'edit';
-  try {
-    const opening = await beginEditing({ creating: creating.value, read: readForEdit });
-    if (!opening.open) return;
-    definition.value = opening.definition;
-    editing.value = true;
-  } finally {
-    busy.value = undefined;
-  }
 }
 
 function closeEditor() {
@@ -687,7 +771,7 @@ onMounted(load);
       <button class="fd-btn fd-btn--sm" @click="emit('back')">← All automations</button>
       <div class="fd-spacer" />
       <template v-if="!creating">
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="toggleActive">
+        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="toggle">
           {{ active ? 'Disable' : 'Enable' }}
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
@@ -879,7 +963,7 @@ onMounted(load);
       </div>
     </div>
 
-    <div v-if="confirming && canMutate !== false" class="fd-scrim">
+    <div v-if="confirming && canMutate !== false && !refusedToChange" class="fd-scrim">
       <div
         ref="confirmRef"
         class="fd-dialog"

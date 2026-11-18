@@ -270,6 +270,20 @@ describe('SceneList — a caller who cannot remove is never shown the confirmati
     assert.match(html, /data-testid="remove-refusal"/);
   });
 
+  it('keeps the dialog shut while a refusal stands, even when the capabilities answer was lost', async () => {
+    // The banner says the change is refused. A dialog opening beside it would be the same bug seen
+    // twice: a read that failed during a restart is not an answer that allows the removal.
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      confirmName: 'evening',
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+    assert.doesNotMatch(html, /role="dialog"/);
+    assert.doesNotMatch(html, /This removes the scene from scenes\.yaml/);
+  });
+
   it('takes the refusal away once capabilities answer that this caller may change', async () => {
     const html = await render(components.SceneList, {
       scenes: ['evening'],

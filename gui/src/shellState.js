@@ -221,16 +221,16 @@ export function startShell({
    * Ask what this browser may change.
    *
    * It is read when the console loads and again after every reconnect, and never remembered across
-   * a page load: a token can be set or removed while the page is open, and the add-on restarts. An
-   * answer that never arrives leaves the question unanswered, which is not a refusal — the controls
-   * stay as they are and the server refuses what it always refused.
+   * a page load: a token can be set or removed while the page is open, and the add-on restarts. A
+   * read that fails is not an answer, so the last one stands: a caller who was already refused must
+   * not become allowed because a re-check could not be heard.
    */
   async function loadCapabilities() {
     if (!capabilities || typeof api.capabilities !== 'function') return;
     try {
       capabilities.value = await api.capabilities();
     } catch {
-      capabilities.value = undefined;
+      // the last known answer stands
     }
   }
 

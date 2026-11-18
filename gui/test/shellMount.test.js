@@ -346,4 +346,23 @@ describe('startShell: what this browser may change is read on load and after a r
     assert.equal(refs.capabilities.value, undefined, 'the controls stay as they were');
     dispose();
   });
+
+  it('keeps the last answer when a later re-read fails, so a refusal is not undone', async () => {
+    // A failed re-read is not an answer. Turning a known "no" into "unanswered" would let a caller
+    // who was already refused reopen the destructive dialog while the banner still refused them.
+    let answer = { canMutate: false };
+    const { refs, api, subscribe, stream } = shellWithCapabilities(() =>
+      answer === undefined ? Promise.reject(new Error('the console is restarting')) : Promise.resolve(answer),
+    );
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.capabilities.value.canMutate, false);
+
+    answer = undefined;
+    stream.handlers.onError();
+    stream.handlers.onOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(refs.capabilities.value.canMutate, false, 'the last answer stands');
+    dispose();
+  });
 });

@@ -169,7 +169,8 @@ export function describeTrigger(trigger, { devices = [] } = {}) {
     // The engine says how late a trigger the clock carried past actually ran. Without this the
     // event feed renders a late fire as an ordinary one, and the only place the lateness showed was
     // the error column, which reads as a failure.
-    const late = durationText(Number(trigger.late_ms));
+    const lateMs = Number(trigger.late_ms);
+    const late = lateMs > 0 ? durationText(lateMs) : '';
     if (late !== '') parts.push({ key: '', value: `${late} late` });
     return { identifier: '', parts };
   }

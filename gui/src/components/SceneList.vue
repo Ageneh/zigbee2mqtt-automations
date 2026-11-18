@@ -281,13 +281,16 @@ async function run(name) {
 
 function askRemove(name) {
   // The server would refuse this caller's removal after they confirmed it. The console already
-  // asked what this caller may do, so the refusal lands on the scene's own card instead.
+  // asked what this caller may do, so the refusal lands on the scene's own card instead. A refusal
+  // already standing keeps the dialog shut even when a later capabilities read failed: an
+  // unanswered question is not a licence to reopen the dialog the refusal closed.
   const decision = decideRemove({ canMutate: props.canMutate, refusal: props.refusal });
   if (decision.refuse) {
     removalRefused.value = name;
     refusalSentence.value = decision.sentence;
     return;
   }
+  if (refusedToChange.value) return;
   confirming.value = { name };
 }
 
@@ -486,7 +489,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
       </div>
     </div>
 
-    <div v-if="confirming && canMutate !== false" class="fd-scrim">
+    <div v-if="confirming && canMutate !== false && !refusedToChange" class="fd-scrim">
       <div
         ref="confirmRef"
         class="fd-dialog"

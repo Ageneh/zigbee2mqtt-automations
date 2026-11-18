@@ -560,3 +560,172 @@ describe('AutomationDetail — a caller who cannot remove is refused where they 
   });
 });
 
+describe('AutomationDetail — the actions the buttons call', () => {
+  // The page's buttons cannot be pressed in a server render, so the actions behind them are driven
+  // here through the same factory the page instantiates over its own refs. These are the real
+  // functions the buttons call, over a stubbed request layer.
+  const SERVER_SENTENCE = 'You cannot change anything from this console. Open it from the Home Assistant sidebar as an administrator, and try again.';
+  const DEFINITION = { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
+
+  /**
+   * @param {{canMutate?: boolean, name?: string, api?: object, removalRefused?: boolean, summary?: object}} [options]
+   *   the capabilities answer, the automation's name, the request layer, whether a refusal stands,
+   *   and the summary the extension published
+   * @returns {{actions: object, state: object}} the actions and the state they act on
+   */
+  function harness({ canMutate, name = 'evening', api = {}, removalRefused = false, summary } = {}) {
+    const state = {
+      active: { value: true },
+      busy: { value: undefined },
+      confirming: { value: undefined },
+      creating: { value: false },
+      definition: { value: DEFINITION },
+      editorConflict: { value: false },
+      editorError: { value: undefined },
+      editing: { value: false },
+      emit: () => {},
+      error: { value: undefined },
+      hash: { value: 'v1' },
+      history: { value: [] },
+      loadedHash: { value: 'v1' },
+      refusalSentence: { value: removalRefused ? SERVER_SENTENCE : undefined },
+      removalRefused: { value: removalRefused },
+      reseedToken: { value: 0 },
+      runResult: { value: undefined },
+      savingEditor: { value: false },
+      testResult: { value: undefined },
+    };
+    state.refusedToChange = { get value() { return state.removalRefused.value && canMutate !== true; } };
+    const actions = firstSave.createDetailActions({ api, props: { name, canMutate, refusal: SERVER_SENTENCE, summary }, state });
+    return { actions, state };
+  }
+
+  it('refuses Remove beside the button, and offers no dialog, to a caller who may not remove', () => {
+    const calls = [];
+    const { actions, state } = harness({ canMutate: false, api: { remove: () => calls.push('remove') } });
+    actions.askRemove();
+    assert.equal(state.confirming.value, undefined, 'no destructive dialog opens');
+    assert.equal(state.removalRefused.value, true);
+    assert.equal(state.refusalSentence.value, SERVER_SENTENCE);
+    assert.deepEqual(calls, [], 'nothing destructive was called');
+  });
+
+  it('keeps the dialog shut while a refusal stands, even when the capabilities answer was lost', () => {
+    // The console re-asks after every reconnect. A read that fails during an add-on restart is not
+    // an answer, and the sentence on screen still says the change is refused.
+    const calls = [];
+    const { actions, state } = harness({ canMutate: undefined, removalRefused: true, api: { remove: () => calls.push('remove') } });
+    actions.askRemove();
+    assert.equal(state.confirming.value, undefined);
+    assert.deepEqual(calls, []);
+  });
+
+  it('offers the dialog unchanged to a caller who may remove', () => {
+    // The positive control: the same press for a caller the answer allows.
+    const { actions, state } = harness({ canMutate: true });
+    actions.askRemove();
+    assert.equal(state.confirming.value.title, 'Remove “evening”?');
+    assert.match(state.confirming.value.body, /cannot be undone/);
+  });
+
+  it('re-reads the extension’s copy before Edit opens, and seeds the editor from it', async () => {
+    const disk = { definition: { trigger: [{ time: '22:00:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] }, hash: 'v2' };
+    const order = [];
+    const api = {
+      read: async () => {
+        order.push('read');
+        return disk;
+      },
+      history: async () => [],
+    };
+    const { actions, state } = harness({ api });
+    await actions.startEditing();
+    assert.deepEqual(order, ['read'], 'the read ran before the editor opened');
+    assert.equal(state.editing.value, true);
+    assert.equal(state.definition.value, disk.definition, 'the rows are seeded from the copy just read');
+  });
+
+  it('keeps the editor shut when the read it makes fails', async () => {
+    const api = {
+      read: async () => {
+        throw new Error('the console is restarting');
+      },
+      history: async () => [],
+    };
+    const { actions, state } = harness({ api });
+    await actions.startEditing();
+    assert.equal(state.editing.value, false);
+    assert.equal(state.error.value, 'the console is restarting');
+  });
+
+  it('covers its re-read while saving, so a save made here is never a disagreement', async () => {
+    // The extension publishes the new hash before the page's re-read returns. The save flag is what
+    // keeps that window from reading as a change made out of band.
+    const savingDuringRead = [];
+    const api = {
+      validate: async () => ({ valid: true }),
+      save: async () => {},
+      read: async () => {
+        savingDuringRead.push(state.savingEditor.value);
+        return { definition: DEFINITION, hash: 'v2' };
+      },
+      history: async () => [],
+    };
+    const { actions, state } = harness({ api });
+    await actions.save(DEFINITION, 'evening', 'v1');
+    assert.deepEqual(savingDuringRead, [true], 'the save is still in flight while its re-read runs');
+    assert.equal(state.savingEditor.value, false, 'and it is cleared once the save settles');
+    assert.equal(state.editing.value, false);
+  });
+
+  it('compares the version on screen, never the save token a conflict adopted', () => {
+    // A conflict moves the token to the version on disk while the copy on screen stays the one the
+    // person read. Comparing the token would call that copy current and pair it with a fresh fire.
+    const { actions, state } = harness({ summary: { definition_hash: 'v2' } });
+    state.loadedHash.value = 'v1';
+    state.hash.value = 'v2';
+    const result = actions.staleness();
+    assert.equal(result.stale, true, 'the copy on screen is the older one');
+    assert.equal(result.withheld, true);
+    assert.match(result.note, /hold different versions of this automation/);
+  });
+
+  it('covers its own save and toggle in the staleness comparison, but not Test or Run', () => {
+    // The extension publishes the new hash before the page's own re-read returns. A save or a toggle
+    // is the page's own change; Test and Run change nothing and must not hide the note.
+    const { actions, state } = harness({ summary: { definition_hash: 'v2' } });
+    state.loadedHash.value = 'v1';
+
+    state.savingEditor.value = true;
+    assert.deepEqual(actions.staleness(), { stale: true, withheld: false, note: undefined });
+
+    state.savingEditor.value = false;
+    state.busy.value = 'toggle';
+    assert.equal(actions.staleness().withheld, false);
+
+    for (const operation of ['test', 'run']) {
+      state.busy.value = operation;
+      assert.equal(actions.staleness().withheld, true, `${operation} is not a change`);
+      assert.match(actions.staleness().note, /hold different versions of this automation/);
+    }
+  });
+
+  it('marks its own toggle as pending from the press through the re-read', async () => {
+    // The card reads the operation to decide whether the copies disagree. Test and Run are not
+    // changes; a toggle is, and its re-read is part of the change.
+    const busyDuring = [];
+    const api = {
+      disable: async () => busyDuring.push(state.busy.value),
+      read: async () => {
+        busyDuring.push(state.busy.value);
+        return { definition: DEFINITION, hash: 'v1' };
+      },
+      history: async () => [],
+    };
+    const { actions, state } = harness({ api });
+    await actions.toggle();
+    assert.deepEqual(busyDuring, ['toggle', 'toggle'], 'the write and its re-read are both covered');
+    assert.equal(state.busy.value, undefined, 'and the page is free again afterwards');
+  });
+});
+
