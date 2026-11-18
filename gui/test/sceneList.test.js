@@ -96,6 +96,16 @@ describe('SceneList', () => {
     assert.equal(described.parts[0].value, 'neither an entity nor a scene');
   });
 
+  // W13: a blank `entity:` or `scene:` key is null, and a blank list item is no entry at all. Each
+  // names nothing and must read that way instead of as a payload with no name.
+  it('describes a blank entity, a blank scene and a blank entry as naming nothing', () => {
+    for (const entry of [{ entity: null }, { scene: null }, null]) {
+      const described = components.describeEntry(entry);
+      assert.equal(described.identifier, '');
+      assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+    }
+  });
+
   it('says the extension has not published anything yet (list-state waiting)', async () => {
     const html = await render(components.SceneList, { scenes: [], listState: 'waiting' });
     assert.match(html, /The automations extension has not published on zigbee2mqtt\/automations yet\./);

@@ -130,13 +130,12 @@ describe('humanise', () => {
     assert.equal(humanise(''), '');
   });
 
-  // W13: a blank YAML value reaches the console as `#null#`, and a missing one as `#undefined#`.
-  // Neither may print its word into a sentence a person reads, and neither is a name.
-  it('describes a marker that carries no value instead of printing undefined or null', () => {
-    assert.equal(humanise('action[0] #undefined# not found'), 'Action 1 an empty value not found');
+  // W13: a blank YAML value reaches the console as `#null#` in the positions that hold something
+  // other than a name — a duration, a time — and must not print its word into a sentence.
+  it('describes a marker that carries no value instead of printing null', () => {
     assert.equal(humanise('turn_off_after #null# is not a number of seconds'), 'turn off after an empty value is not a number of seconds');
-    assert.doesNotMatch(humanise('action[0] #undefined# not found'), /undefined/);
-    assert.doesNotMatch(humanise('turn_off_after #null# is not a number of seconds'), /null|no name/);
+    assert.equal(humanise('trigger for #null# is not a number of seconds'), 'trigger for an empty value is not a number of seconds');
+    assert.doesNotMatch(humanise('trigger for #null# is not a number of seconds'), /null|no name/);
   });
 });
 

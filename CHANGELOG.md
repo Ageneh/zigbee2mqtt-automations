@@ -202,6 +202,8 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   `Action 1 "undefined" not found`. The loader now logs an error naming the wrong shape, and an
   entry that has neither an entity nor a scene is reported as such. Such an entry also runs as
   `has neither an entity nor a scene, so this action was skipped` instead of naming `undefined`.
+  A blank list item, and a blank `entity:` or `scene:` key, are named and skipped the same way at
+  run time, so one bad entry no longer throws out of the run and drops the entries after it.
 - [extension]: **An automation the extension rejected at load publishes why.** The summary carries
   `load_error`, the first validation issue in the shape the `reload` answer reports (`path` and
   `message`), so the console can say what is wrong instead of listing the automation as merely

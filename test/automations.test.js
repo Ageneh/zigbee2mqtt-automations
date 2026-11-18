@@ -640,6 +640,61 @@ describe('W13 a run carries every action it skipped', () => {
   });
 });
 
+// W13: scenes.yaml is only logged at load, so a blank entry, a blank entity and a blank scene all
+// reach the run. Each is named and skipped; none throws out of the run or drops the entries after it.
+describe('W13 a blank scene entry is named, not thrown', () => {
+  it('skips a blank entry and a blank entity and still runs the rest', async () => {
+    const fixture = setup({ scenes: { Odd: [null, { entity: null }, { entity: 'lamp', payload: 'turn_on' }] } });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'scene_run', { name: 'Odd' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(response.data.skipped.map((entry) => entry.index), [0, 1], JSON.stringify(response.data));
+      assert.match(response.data.skipped[0].message, /is not an object/);
+      assert.match(response.data.skipped[1].message, /neither an entity nor a scene/);
+      assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/lamp/set', payload: { state: 'ON' } }], 'the entry after them still ran');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('skips a blank scene name as an entry that names nothing', async () => {
+    const fixture = setup({ scenes: { Odd: [{ scene: null }] } });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'scene_run', { name: 'Odd' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.skipped.length, 1, JSON.stringify(response.data));
+      assert.match(response.data.skipped[0].message, /neither an entity nor a scene/);
+      assert.doesNotMatch(response.data.skipped[0].message, /null/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('carries a blank scene entry up to the automation run instead of dropping it', async () => {
+    const fixture = setup({
+      automations: { evening: { trigger: { time: '18:00:00' }, action: [{ scene: 'Odd' }, { entity: 'lamp', payload: 'turn_on' }] } },
+      scenes: { Odd: [null] },
+    });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'run', { name: 'evening' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(response.data.actions.at(-1), { entity: 'lamp', payload: { state: 'ON' } }, 'the action after the scene still ran');
+      assert.equal(response.data.skipped.length, 1, JSON.stringify(response.data));
+      const event = fixture.host.published
+        .filter((entry) => entry.topic === 'automations/event')
+        .map((entry) => JSON.parse(entry.payload))
+        .filter((record) => record.type === 'ran')
+        .pop();
+      assert.equal(event.skipped.length, 1, 'the run event carries the blank entry');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 // W13: a scenes.yaml written as `{ "Name": { "entries": [...] } }` instead of the documented
 // `{ "Name": [...] }` loaded without a word and then ran as `Action 1 "undefined" not found`.
 describe('W13 a wrongly shaped scene says what is wrong', () => {

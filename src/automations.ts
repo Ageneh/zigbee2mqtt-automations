@@ -1227,7 +1227,7 @@ class AutomationsExtension {
         push(path, 'action is empty');
         continue;
       }
-      if (!action.entity && action.scene === undefined) {
+      if (!action.entity && (action.scene === undefined || action.scene === null)) {
         push(path, 'action entity or action scene not defined');
         continue;
       }
@@ -1238,7 +1238,7 @@ class AutomationsExtension {
       if (action.entity && !action.payload) {
         push(path, 'action payload not defined');
       }
-      if (action.scene !== undefined && !this.scenes[String(action.scene)]) {
+      if (action.scene !== undefined && action.scene !== null && !this.scenes[String(action.scene)]) {
         push(path, `action scene #${action.scene}# not found`);
       }
       if (action.turn_off_after !== undefined && !isDurationInSeconds(action.turn_off_after)) {
@@ -1853,12 +1853,12 @@ class AutomationsExtension {
     for (const [index, entry] of entries.entries()) {
       const action = entry as ConfigSceneAction;
       if (!action || typeof action !== 'object') throw new RequestError(`entry ${index} is not an object`, 'invalid_definition');
-      if (!action.entity && action.scene === undefined) throw new RequestError(`entry ${index} has neither entity nor scene`, 'invalid_definition');
+      if (!action.entity && (action.scene === undefined || action.scene === null)) throw new RequestError(`entry ${index} has neither entity nor scene`, 'invalid_definition');
       if (action.entity && !this.zigbee.resolveEntity(action.entity)) {
         throw new RequestError(`entry ${index} entity #${action.entity}# not found`, 'invalid_definition');
       }
       if (action.entity && !action.payload) throw new RequestError(`entry ${index} payload not defined`, 'invalid_definition');
-      if (action.scene !== undefined && !this.scenes[String(action.scene)]) {
+      if (action.scene !== undefined && action.scene !== null && !this.scenes[String(action.scene)]) {
         throw new RequestError(`entry ${index} scene #${action.scene}# not found`, 'invalid_definition');
       }
       // The automation path already refuses this; a scene turned the entity off after ~1 ms (FIX-17).
@@ -2566,9 +2566,18 @@ class AutomationsExtension {
     const executed: Array<Record<string, unknown>> = [];
     const skipped: SkippedAction[] = [];
     for (const [index, action] of actions.entries()) {
+      // A blank list item parses to null, and reading a field off it threw out of the whole run.
+      if (!action || typeof action !== 'object') {
+        const message = `action[${index}] is not an object, so this action was skipped`;
+        this.logger.error(`[z2auto] ${message}`);
+        this.recordError(ownerName, message, 'error', undefined, at);
+        skipped.push({ index, message });
+        continue;
+      }
       // Check if action is scene and run it. A numeric scene name is a valid YAML scalar and must
-      // not fall through to the entity path, where resolveEntity(undefined) throws (T-40).
-      if (action.scene !== undefined) {
+      // not fall through to the entity path, where resolveEntity(undefined) throws (T-40). A blank
+      // `scene:` key is null and names no scene, so it belongs to the same path as a missing one.
+      if (action.scene !== undefined && action.scene !== null) {
         const sceneName = String(action.scene);
         const sceneActions = this.scenes[sceneName];
         // A scene deleted after the definition was written must skip this action, not throw:
@@ -2594,7 +2603,7 @@ class AutomationsExtension {
       // An entry with neither an entity nor a scene names nothing to send. The old path reached
       // resolveEntity(undefined) and printed `#undefined#` into a user-facing sentence, so this one
       // describes the entry as what it is instead.
-      if (action.entity === undefined) {
+      if (action.entity === undefined || action.entity === null) {
         const message = `action[${index}] has neither an entity nor a scene, so this action was skipped`;
         this.logger.error(`[z2auto] ${message}`);
         this.recordError(ownerName, message, 'error', undefined, at);

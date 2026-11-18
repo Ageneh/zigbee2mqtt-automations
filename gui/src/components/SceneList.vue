@@ -43,8 +43,11 @@ export function sceneButtonLabel(verb, name) {
  */
 export function describeEntry(entry) {
   // An entry that names neither an entity nor a scene is not runnable, and it used to render as
-  // `no detail`: describe it as what it is, in the same words the extension's own reason uses.
-  if (entry && typeof entry === 'object' && entry.entity === undefined && entry.scene === undefined) {
+  // `no detail`: describe it as what it is, in the same words the extension's own reason uses. A
+  // blank YAML value arrives as null, and a blank list item as no entry at all.
+  const namesNothing =
+    !entry || typeof entry !== 'object' || ((entry.entity === undefined || entry.entity === null) && (entry.scene === undefined || entry.scene === null));
+  if (namesNothing) {
     return { identifier: '', parts: [{ key: '', value: 'neither an entity nor a scene' }] };
   }
   const described = describeAction(entry);
