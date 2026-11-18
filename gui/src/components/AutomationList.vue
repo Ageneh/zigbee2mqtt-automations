@@ -211,7 +211,7 @@ function nextFireTitle(automation) {
                 @click="emit('open', automation.name)"
               >{{ displayName(automation.name) }}</button>
               <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
-              <!-- Below 900 px the next fire, last run and last error columns are hidden; this
+              <!-- Below 900 px the next fire, last run and last record columns are hidden; this
                    line is where their information stays readable, which is the width a person
                    holds while standing in front of the light that did not come on. -->
               <div class="fd-row-sub">

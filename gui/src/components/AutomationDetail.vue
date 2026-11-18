@@ -125,7 +125,8 @@ const props = defineProps({
   refusal: { type: String, default: '' },
   // Whether the page is already showing a refusal. Same seam as `definition` and `runResult`: a
   // server render cannot press Remove, so this is how the refusal it would have shown can be
-  // inspected. The sentence itself is derived from `canMutate` and `refusal`, never from this value.
+  // inspected. It seeds the flag and the sentence; a live refusal takes the sentence from the
+  // server's `refusal`, falling back to the fixed wording.
   refusedRemoval: { type: String, default: undefined },
 });
 

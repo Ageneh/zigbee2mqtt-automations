@@ -113,7 +113,8 @@ const props = defineProps({
   refusal: { type: String, default: '' },
   // The scene whose card is already showing a refusal, as `{ name, message }`. Same reason as
   // `confirmName`: a server render cannot press Remove, so this is how the refusal it would have
-  // shown can be inspected. The sentence itself is derived from `canMutate` and `refusal`.
+  // shown can be inspected. It seeds the flag and the sentence; a live refusal takes the sentence
+  // from the server's `refusal`, falling back to the fixed wording.
   refusedRemoval: { type: Object, default: undefined },
 });
 
