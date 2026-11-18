@@ -291,8 +291,10 @@ export function definitionStaleness({ published, loadedHash, operation, saving }
  * engine publishes the instant it will fire, so the console renders that and never derives one.
  *
  * An inactive automation publishes none — the engine arms only active ones. `inactive` covers two
- * different facts, and the summary alone cannot tell them apart; a caller that holds the definition
- * says which through `context.definitionActive`, and the sentence then says it is that copy's word.
+ * different facts, and the summary alone cannot tell them apart. A caller that holds a definition
+ * whose `active` is off names that copy through `context.definitionActive`, so the sentence reads as
+ * that copy's word; a copy that reads on cannot tell a definition disabled since it was read from one
+ * the engine rejected at load, so the sentence names both and points at Edit.
  *
  * A stamp is shown as current only when it is ahead of `now` and the state it came with is live. A
  * stamp that has passed reads as what it was, and a stamp from a state the console has stopped
@@ -321,13 +323,10 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
         short: 'disabled',
       };
     }
-    if (context.definitionActive === true) {
-      return {
-        reason:
-          'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so it is not the definition the extension holds, and the extension has not armed it. That is the last known definition, so reload the page or open Edit to check.',
-        short: 'not armed',
-      };
-    }
+    // A definition that reads active while the extension publishes inactive is two facts the page
+    // cannot tell apart: disabled since this copy was read, or rejected when the extension loaded
+    // it. The copy is the one the extension holds in the second case, so the page says both causes
+    // and sends the reader to Edit to see which, the same sentence the list already shows.
     return {
       reason: 'Not armed: it is disabled in its definition or the extension rejected it when it loaded it. Open it to see which.',
       short: 'inactive',

@@ -327,12 +327,13 @@ describe('a disabled automation and a rejected one are told apart (objection 8)'
     assert.match(text(html), /next fire Disabled: active is false in the definition this page loaded, and the extension publishes no next fire\./);
   });
 
-  it('says the definition on screen is not the one the extension holds, as last known, when the definition is on but the engine published it inactive', async () => {
+  it('names both causes on the detail page when the definition is on but the engine published it inactive', async () => {
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: TIME_DEFINITION, now: NOW });
     assert.match(
       text(html),
-      /next fire Not armed: the extension publishes no next fire for it\. The definition this page loaded has active on, so it is not the definition the extension holds, and the extension has not armed it\. That is the last known definition, so reload the page or open Edit to check\./,
+      /next fire Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\./,
     );
+    assert.doesNotMatch(html, /not the definition the extension holds/);
     assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.doesNotMatch(html, />\s*active\s*</);
   });

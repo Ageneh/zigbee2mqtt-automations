@@ -192,15 +192,28 @@ describe('AutomationDetail', () => {
   });
 
   // WP-06: "nothing ran" is the answer to a question the person did not ask. The panel has to say
-  // why nothing ran, which is that the conditions were not met.
-  it('explains that nothing ran because the conditions did not pass', async () => {
-    const html = await render(components.AutomationDetail, {
+  // why nothing ran. The response's empty action list is the same for a condition stop and for every
+  // action being skipped, so the note must name the cause the engine reported, not assume conditions.
+  it('names conditions only when the engine reported a condition stop', async () => {
+    const definition = { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] };
+    const stopped = await render(components.AutomationDetail, {
       name: 'Hall',
-      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      definition,
+      runResult: { ran: false, actions: [], conditions_failed: true },
+    });
+    assert.match(stopped, /nothing ran/);
+    assert.match(stopped, /The conditions did not pass, so nothing ran\./);
+
+    // No conditions in the definition, and every action skipped: the run sent nothing, but the
+    // conditions were never the reason, so the note must not blame them.
+    const skipped = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ scene: 'Gone' }] },
       runResult: { ran: false, actions: [] },
     });
-    assert.match(html, /nothing ran/);
-    assert.match(html, /The conditions did not pass, so nothing ran\./);
+    assert.match(skipped, /nothing ran/);
+    assert.match(skipped, /Nothing was sent: every action was skipped\. See Last error for which\./);
+    assert.doesNotMatch(skipped, /conditions did not pass/);
   });
 
   // WP-06: the history sits two panels below a feed that colours the same four event types, so it

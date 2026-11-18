@@ -97,8 +97,10 @@ describe('disabled and failed come from the published state, and a guess says so
     assert.doesNotMatch(html, /Disabled|disabled<|failed/);
   });
 
-  it('does not call it failed while the page holds a definition that is on and the engine published it inactive', async () => {
-    // Disabled from another tab after this page loaded: the page still holds `active: true`.
+  it('names both causes for a definition that reads on while the engine publishes it inactive', async () => {
+    // The page holds `active: true` and the engine publishes inactive: either the definition was
+    // disabled after this copy was read, or the engine rejected it at load. The page cannot tell
+    // them apart, so it says both and points at Edit rather than asserting a stale copy.
     const html = await render(components.AutomationDetail, {
       name: 'c',
       summary: { name: 'c', active: false, kind: 'time', entities: [] },
@@ -109,8 +111,9 @@ describe('disabled and failed come from the published state, and a guess says so
     assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.equal(
       text(html).match(/next fire (.*?) Definition/)?.[1],
-      'Not armed: the extension publishes no next fire for it. The definition this page loaded has active on, so it is not the definition the extension holds, and the extension has not armed it. That is the last known definition, so reload the page or open Edit to check.',
+      'Not armed: it is disabled in its definition or the extension rejected it when it loaded it. Open it to see which.',
     );
+    assert.doesNotMatch(html, /not the definition the extension holds/);
   });
 
   it('still says disabled when the published state and the definition agree', async () => {

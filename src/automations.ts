@@ -1750,7 +1750,10 @@ class AutomationsExtension {
     const [instance] = this.instancesOf(name);
     if (instance === undefined) throw new RequestError(`automation ${name} is not registered`, 'not_active');
     if (honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition))) {
-      return { ran: false, actions: [] };
+      // A condition stopped the run. `actions: []` alone cannot say that: an automation whose every
+      // action was skipped answers the same shape. The flag is what lets the console name the right
+      // cause instead of blaming conditions that did not exist.
+      return { ran: false, actions: [], conditions_failed: true };
     }
     const executed = this.runActions(instance, instance.action);
     return { ran: executed.length > 0, actions: executed };

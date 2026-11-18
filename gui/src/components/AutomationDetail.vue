@@ -587,6 +587,13 @@ const describedConditions = computed(() =>
 );
 const describedActions = computed(() => actions.value.map((action) => describeAction(action)));
 const describedRun = computed(() => toList(runResult.value?.actions).map((action) => describeAction(action)));
+// A run that sent nothing has two unrelated causes, and the response's `actions: []` is the same
+// for both: a condition stopped it, or every action was skipped. Only the engine's own flag tells
+// them apart, so the note names the cause that happened rather than guessing conditions.
+const runStopNote = computed(() => {
+  if (runResult.value?.conditions_failed === true) return 'The conditions did not pass, so nothing ran.';
+  return 'Nothing was sent: every action was skipped. See Last error for which.';
+});
 
 function toList(value) {
   if (value === undefined) return [];
@@ -938,7 +945,7 @@ onMounted(load);
           <div class="fd-row">
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
-          <div v-if="!runResult.ran" class="fd-note">The conditions did not pass, so nothing ran.</div>
+          <div v-if="!runResult.ran" class="fd-note">{{ runStopNote }}</div>
           <div v-for="(described, index) in describedRun" :key="`ra${index}`" class="fd-row--entry">
             <span class="fd-entry-label">{{ actionLabel(index) }}</span>
             <div>

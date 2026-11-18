@@ -306,6 +306,37 @@ describe('FIX-15 a missing scene is skipped, not thrown', () => {
   });
 });
 
+describe('a run that sent nothing reports why, so the console does not guess conditions', () => {
+  it('marks a condition stop and leaves an all-actions-skipped run unmarked', async () => {
+    const fixture = setup({
+      automations: {
+        // Condition is false at the fixture's clock time (10:00), so honouring it stops the run.
+        gated: { trigger: { time: '18:00:00' }, condition: [{ between: '20:00:00-22:00:00' }], action: LAMP_ON },
+        // No condition at all, and its only action names a scene that is removed after load: every
+        // action is skipped at run time, which answers the same empty shape a condition stop does.
+        broken: { trigger: { time: '18:00:00' }, action: [{ scene: 'Solo' }] },
+      },
+      scenes: { Solo: [{ entity: 'lamp', payload: 'turn_on' }] },
+    });
+    try {
+      await fixture.extension.start();
+      const gated = request(fixture.host, 'run', { name: 'gated', honour_conditions: true });
+      assert.equal(gated.status, 'ok', JSON.stringify(gated));
+      assert.deepEqual(gated.data, { ran: false, actions: [], conditions_failed: true }, 'a condition stop says so');
+
+      assert.equal(request(fixture.host, 'scene_remove', { name: 'Solo' }).status, 'ok');
+      const broken = request(fixture.host, 'run', { name: 'broken', honour_conditions: true });
+      assert.equal(broken.status, 'ok', JSON.stringify(broken));
+      assert.equal(broken.data.ran, false, JSON.stringify(broken.data));
+      assert.deepEqual(broken.data.actions, [], 'the skipped action sent nothing');
+      assert.equal(broken.data.conditions_failed, undefined, 'no condition failed, so the run must not blame one');
+      assert.deepEqual(sends(fixture), [], 'neither run reached a device');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {
   it('fires both after the midnight reload tick', async () => {
     const fixture = setup({
