@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { createApp } from '../server/app.js';
 import { BROKER_ERROR_FALLBACK, describeMqttError } from '../server/mqttLog.js';
 
@@ -207,10 +208,8 @@ describe('add-on version', () => {
     // The Supervisor shows the add-on version, and it must be the version the extension reports, so
     // a reader can tell which build the console is running. One project version, not two lines.
     const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8'));
-    const config = await fs.readFile(path.join(repoRoot, 'config.yaml'), 'utf8');
-    const line = config.match(/^version:\s*"?([^"\n]+)"?\s*$/m);
-    assert.ok(line, 'config.yaml has no version line');
-    assert.equal(line[1].trim(), pkg.version, `config.yaml version must follow package.json (${pkg.version})`);
+    const config = yaml.load(await fs.readFile(path.join(repoRoot, 'config.yaml'), 'utf8'));
+    assert.equal(config.version, pkg.version, `config.yaml version must follow package.json (${pkg.version})`);
   });
 });
 

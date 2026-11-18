@@ -102,10 +102,10 @@ describe('nextFireView', () => {
   });
 
   it('uses the reason the engine published for an absent sun event', () => {
-    const reason = 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+    const reason = 'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
     const view = nextFireView({ active: true, kind: 'suncalc', no_next_fire_reason: reason }, NOW);
     assert.equal(view.reason, reason);
-    assert.equal(view.short, 'no sun today');
+    assert.equal(view.short, 'not armed today');
     assert.equal(view.unexplained, undefined);
   });
 });
@@ -234,14 +234,14 @@ describe('the detail page shows the next fire and why one is missing', () => {
     // The engine now says why itself: the summary carries `no_next_fire_reason` and the page must show
     // that sentence instead of the "no reason for it" fallback.
     const reason =
-      'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+      'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
     const html = await render(components.AutomationDetail, {
       name: 'winter sun',
       summary: { name: 'winter sun', active: true, kind: 'suncalc', no_next_fire_reason: reason },
       definition: { trigger: [{ time: 'sunrise', latitude: 69.65, longitude: 18.96 }], action: [{ entity: 'lamp', payload: 'turn_on' }] },
       now: NOW,
     });
-    assert.match(html, /The sun does not rise at latitude 69\.65, longitude 18\.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year\./);
+    assert.match(html, /The sunrise does not occur at latitude 69\.65, longitude 18\.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year\./);
     assert.doesNotMatch(html, /no reason for it/);
   });
 

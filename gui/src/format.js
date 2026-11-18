@@ -392,10 +392,10 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     }
     return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'when triggered' };
   }
-  // The engine explains a missing next fire when it knows the cause: a sun event that does not happen
-  // today (a polar night, a midnight sun). Show its own sentence rather than the unexplained blank.
+  // The engine explains a missing next fire with a sentence that names the absent event and asserts
+  // no physical cause. Show its own sentence rather than the unexplained blank.
   if (typeof summary.no_next_fire_reason === 'string' && summary.no_next_fire_reason.trim() !== '') {
-    return { reason: summary.no_next_fire_reason, short: 'no sun today' };
+    return { reason: summary.no_next_fire_reason, short: 'not armed today' };
   }
   return { reason: 'The extension has not published a next fire for it.', short: 'not published', unexplained: true };
 }

@@ -262,7 +262,7 @@ describe('describeEvent', () => {
   });
 
   it('shows the reason the engine published when a sun event does not happen today', () => {
-    const reason = 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
+    const reason = 'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.';
     assert.equal(describeEvent({ type: 'not_armed', name: 'winter sun', reason }), reason);
     assert.equal(describeEvent({ type: 'not_armed', name: 'winter sun' }), 'it is not armed today');
   });
