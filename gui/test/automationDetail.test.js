@@ -316,6 +316,27 @@ describe('AutomationDetail', () => {
     assert.match(region, /Nothing was sent: every action was skipped\. Action 1 “lamp hall” not found, so this action was skipped/);
   });
 
+  // A scene action counts as run before its entries do, so a run whose only action is a scene that
+  // skipped every entry answers ran:true while nothing was sent. The reason still belongs to this
+  // run, and the region must announce it rather than leave it to the card outside the live region.
+  it('announces the reason when a run reports ran but a scene entry was skipped', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Evening',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ scene: 'Evening' }] },
+      runResult: { ran: true, actions: [{ scene: 'Evening' }] },
+      summary: {
+        name: 'Evening',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'ran' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, />\s*ran\s*</);
+    assert.match(region, /Action 1 “desk” not found, so this action was skipped/);
+  });
+
   // A record older than the run is not that run's reason: the engine never clears last_error, so the
   // region must not read out history as the cause of a press that has just happened.
   it('does not announce an older error as the reason a run sent nothing', async () => {
@@ -349,6 +370,7 @@ describe('AutomationDetail', () => {
     assert.match(region, />\s*ran\s*</);
     assert.match(region, /lamp_hall/);
     assert.doesNotMatch(region, /Nothing was sent/);
+    assert.doesNotMatch(region, /was skipped/, 'a run with no skip record announces only its outcome');
   });
 
   // WP-06: the history sits two panels below a feed that colours the same four event types, so it

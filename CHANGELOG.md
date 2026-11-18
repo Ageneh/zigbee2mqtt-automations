@@ -179,8 +179,9 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   was skipped." and nothing about which action or why. A card under the next-fire block now shows
   the record in the list's words: the engine's own text for a failure, the console's sentence for a
   late or missed trigger, under the list's labels and pill colours. The Run panel's live region
-  announces the reason with the outcome, so a screen-reader user hears why the run sent nothing.
-  A skip inside a scene is recorded on the automation that ran it, not on the scene.
+  announces the outcome and then the reason whenever this run recorded one, including a run that
+  reports it ran because a scene action counts as run before its entries do. A skip inside a scene
+  is recorded on the automation that ran it, not on the scene.
 
 ### Added
 

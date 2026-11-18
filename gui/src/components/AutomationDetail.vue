@@ -617,11 +617,12 @@ const lastRecordPill = computed(() => {
   return errorIsCurrent(props.summary) ? 'fd-pill--crit' : '';
 });
 
-// The reason a run sent nothing, read from the summary the run republished: only a record that is
-// at least as new as the run itself was made by that run, so an older error the engine never clears
-// is not read out as this run's reason.
+// The reason this run recorded, read from the summary it republished: only a record at least as new
+// as the run itself was made by that run, so an older error the engine never clears is not read out
+// as this run's reason. A run can record a skip and still report actions: a scene action counts as
+// run before its entries do, so the response's `ran` flag cannot decide whether there is a reason.
 const runSkipReason = computed(() => {
-  if (!runResult.value || runResult.value.ran || runResult.value.conditions_failed === true) return '';
+  if (!runResult.value || runResult.value.conditions_failed === true) return '';
   const record = lastRecord.value;
   if (!record || record.kind !== 'error' || !errorIsCurrent(props.summary)) return '';
   return record.text;
@@ -997,6 +998,7 @@ onMounted(load);
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
           <div v-if="!runResult.ran" class="fd-note">{{ runStopNote }}</div>
+          <div v-else-if="runSkipReason" class="fd-note">{{ runSkipReason }}</div>
           <div v-for="(described, index) in describedRun" :key="`ra${index}`" class="fd-row--entry">
             <span class="fd-entry-label">{{ actionLabel(index) }}</span>
             <div>
