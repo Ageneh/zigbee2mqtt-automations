@@ -12,17 +12,10 @@ repository root as its Docker context.
 
 ## Installing it
 
-The owner installs this add-on by hand on their own Home Assistant. There is no supported install
-path for anyone else: the repository is private, its `repository.yaml` holds an SSH URL on the
-owner's home network (`ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git`), and the
-Supervisor can read that URL only with network reachability to that host and an SSH key it accepts.
-Nothing is published to a public add-on store, and no one else can add this repository to their Home
-Assistant.
-
-If you are not the owner, this section does not apply to you. To run the console yourself, use
-"Build and run without Home Assistant" below, which needs only the console sources.
-
-The add-on is ingress-only. It publishes no host port.
+The owner installs this add-on by hand. `repository.yaml` holds an SSH URL on the owner's home
+network (`ssh://git@192.168.178.59/Henock/zigbee2mqtt-automations.git`), and the Supervisor can read
+that URL only with network reachability to that host and an SSH key it accepts. The add-on is
+ingress-only. It publishes no host port.
 
 ## Who can change things
 
@@ -53,19 +46,19 @@ A request may change something in exactly one of two ways.
    users reaches the mutating routes. With no `Z2M_GUI_TOKEN` set, nothing but ingress can mutate:
    the default is to refuse.
 
-Anything else gets `403` with this sentence: *This request is not allowed to change anything. Open
+Anything else gets `403` with this sentence: _This request is not allowed to change anything. Open
 the console from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer
-<token>" with the token set in Z2M_GUI_TOKEN.* The add-on itself sets no token, so inside Home
+<token>" with the token set in Z2M_GUI_TOKEN._ The add-on itself sets no token, so inside Home
 Assistant ingress is the only way in.
 
 ## Options
 
-| Option | Default | Meaning |
-|---|---|---|
-| `mqtt_url` | `mqtt://core-mosquitto:1883` | Broker URL. `core-mosquitto` is the Mosquitto add-on's host name; change it when the broker runs elsewhere. |
-| `mqtt_base_topic` | `zigbee2mqtt` | Base topic of the zigbee2mqtt instance whose automations the console manages. |
-| `mqtt_username` | empty | Broker user name, when the broker requires one. |
-| `mqtt_password` | empty | Broker password, when the broker requires one. |
+| Option            | Default                      | Meaning                                                                                                     |
+| ----------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `mqtt_url`        | `mqtt://core-mosquitto:1883` | Broker URL. `core-mosquitto` is the Mosquitto add-on's host name; change it when the broker runs elsewhere. |
+| `mqtt_base_topic` | `zigbee2mqtt`                | Base topic of the zigbee2mqtt instance whose automations the console manages.                               |
+| `mqtt_username`   | empty                        | Broker user name, when the broker requires one.                                                             |
+| `mqtt_password`   | empty                        | Broker password, when the broker requires one.                                                              |
 
 `run.sh` maps each option to the environment variable the console already reads, and sets the three
 container defaults: `Z2M_GUI_BIND=0.0.0.0`, `Z2M_GUI_PORT=8099`, `Z2M_GUI_CONFIG_DIR=/data`. An
@@ -75,10 +68,10 @@ empty optional value leaves the service's own default in place.
 
 The console answers two status routes, and they mean different things.
 
-| Route | Answers 200 when | Used by |
-|---|---|---|
-| `/api/health` | The process is running and serving. It stays 200 with the broker down and with no extension connected. | The Supervisor watchdog, through `watchdog: http://[HOST]:[PORT:8099]/api/health` in `config.yaml`. |
-| `/api/ready` | The console can do its job: the broker is connected **and** the extension has published its state. Answers 503 otherwise. | You, and a reverse proxy that decides whether to send traffic here. |
+| Route         | Answers 200 when                                                                                                          | Used by                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `/api/health` | The process is running and serving. It stays 200 with the broker down and with no extension connected.                    | The Supervisor watchdog, through `watchdog: http://[HOST]:[PORT:8099]/api/health` in `config.yaml`. |
+| `/api/ready`  | The console can do its job: the broker is connected **and** the extension has published its state. Answers 503 otherwise. | You, and a reverse proxy that decides whether to send traffic here.                                 |
 
 The watchdog uses `/api/health`, not `/api/ready`, on purpose. A dead broker or a missing extension
 does not come back from a restart, so pointing the watchdog at readiness would only restart the
