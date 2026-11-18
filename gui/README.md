@@ -124,8 +124,9 @@ that packaging it needed no rewrite:
 
 ## Screens
 
-- **Automations** — name, active state, trigger kind, next fire, last run and the latest record: a
-  failure, or a trigger that ran late or was missed, each in its own words and colour.
+- **Automations** — name, active state, trigger kind, next fire (or the engine's reason when a sun
+  event does not happen today), last run and the latest record: a failure, or a trigger that ran late
+  or was missed, each in its own words and colour.
 - **Automation detail** — the definition, a test panel (trigger match and every condition, running
   nothing), a run panel, the history for that automation, and enable, disable, edit and remove.
   Editing is structured and goes through `validate` then `save`; **Edit** re-reads the definition
@@ -135,7 +136,8 @@ that packaging it needed no rewrite:
 - **Scenes** — list, run, create, edit, remove.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, and a
   pairing panel that opens and closes zigbee2mqtt's permit-join window.
-- **Event feed** — the live stream of triggers, failed conditions, runs and errors.
+- **Event feed** — the live stream of triggers, failed conditions, runs, errors and a not-armed row
+  for each sun event that does not happen today.
 
 ## Tests
 

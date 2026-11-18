@@ -160,10 +160,11 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 - [extension]: **A sun trigger whose event does not happen on a given day says so.** When a
   `sunrise` or `sunset` (or another sun event) does not occur on today's date — a polar night, a
   midnight sun, or the day a long sunset lands on the next date — nothing is armed, as before, and
-  the engine now publishes the reason: the automation's summary carries `no_next_fire_reason` and the
-  engine records a `not_armed` event naming the event, the place and the date. The console shows the
-  sentence where the next fire would be, and the event feed shows it as a row, instead of a silent
-  gap. On a day the event happens, nothing extra is published.
+  the engine now publishes the reason: the automation's summary carries `no_next_fire_reason` naming
+  every absent event in definition order, and the engine records one `not_armed` event per absent
+  trigger, naming the event, the place and the date. The console shows the sentence where the next
+  fire would be, and the event feed shows one row per absent event, instead of a silent gap. On a day
+  the event happens, nothing extra is published.
 - [extension]: The retained state carries `timezone`, the IANA zone the schedule is written in.
 - [console]: The automation page names that zone when it differs from the browser's.
 
