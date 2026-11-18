@@ -336,7 +336,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, errorIsCurrent, errorKind, errorLabel, formatTime, humanise, kindLabel, nextFireView, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -595,6 +595,35 @@ const runStopNote = computed(() => {
   return 'Nothing was sent: every action was skipped.';
 });
 
+/**
+ * The last record the engine published about this automation, in the words the list already uses:
+ * a failure in the engine's own text, a late or missed trigger in the console's. The page had no
+ * surface for it at all, so a run that skipped every action said nothing was sent and nothing about
+ * which action or why. The record is read from the published summary, so a manual run shows here as
+ * soon as the engine republishes the state.
+ *
+ * @returns {{label: string, at: string, text: string, kind: string}|undefined} the record, or undefined when the engine has published none
+ */
+const lastRecord = computed(() => {
+  const record = props.summary?.last_error;
+  if (!record) return undefined;
+  const kind = errorKind(record);
+  return {
+    label: errorLabel(props.summary),
+    at: record.at,
+    text: kind === 'error' ? humanise(record.message, { devices: props.discovery?.devices }) : settleText(record),
+    kind,
+  };
+});
+
+// The pill the record wears, decided as the list decides it: a late or missed trigger is a warning,
+// and a failure a later run has superseded is not the current state, so it carries no critical pill.
+const lastRecordPill = computed(() => {
+  if (!lastRecord.value) return '';
+  if (lastRecord.value.kind !== 'error') return 'fd-pill--warn';
+  return errorIsCurrent(props.summary) ? 'fd-pill--crit' : '';
+});
+
 function toList(value) {
   if (value === undefined) return [];
   return Array.isArray(value) ? value : [value];
@@ -841,6 +870,15 @@ onMounted(load);
       <span class="fd-muted">
         · about {{ relative(pendingFor.fires_at, now) }}; the extension counts elapsed time, so a clock change does not move it
       </span>
+    </div>
+
+    <!-- The last record the engine published, in the list's words. A run that skipped every action
+         records why, and this is where the owner reads it: the Run panel says only that nothing was
+         sent, so without this card the reason had nowhere to appear. -->
+    <div v-if="lastRecord" class="fd-card fd-row fd-row-wrap" :data-testid="lastRecord.kind === 'error' ? 'last-error' : 'last-settle'">
+      <span class="fd-label">{{ lastRecord.label }}</span>
+      <span class="fd-pill" :class="lastRecordPill" :title="formatTime(lastRecord.at, now)">{{ relative(lastRecord.at, now) }}</span>
+      <span>{{ lastRecord.text }}</span>
     </div>
 
     <div v-if="definition && !creating" class="fd-panel fd-stack">

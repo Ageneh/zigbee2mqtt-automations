@@ -1487,13 +1487,19 @@ class AutomationsExtension {
         const [instance] = this.instancesOf(name);
         if (instance === undefined)
             throw new RequestError(`automation ${name} is not registered`, 'not_active');
-        if (honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition))) {
-            // A condition stopped the run. `actions: []` alone cannot say that: an automation whose every
+        const stoppedByCondition = honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition));
+        const executed = stoppedByCondition ? [] : this.runActions(instance, instance.action);
+        // A run changes what the summary says about this automation, and the page the owner is looking
+        // at reads that summary: publish it here, before the response, so the outcome and any skip
+        // reason appear without a reload. The condition stop changed nothing but the response, and it
+        // takes the same line rather than leaving the page on a state the run has moved past.
+        this.publishState();
+        if (stoppedByCondition) {
+            // `actions: []` alone cannot say a condition stopped the run: an automation whose every
             // action was skipped answers the same shape. The flag is what lets the console name the right
             // cause instead of blaming conditions that did not exist.
             return { ran: false, actions: [], conditions_failed: true };
         }
-        const executed = this.runActions(instance, instance.action);
         return { ran: executed.length > 0, actions: executed };
     }
     opHistory(payload) {
@@ -2206,7 +2212,7 @@ class AutomationsExtension {
     }
     runActions(automation, actions) {
         const executed = [];
-        for (const action of actions) {
+        for (const [index, action] of actions.entries()) {
             // Check if action is scene and run it. A numeric scene name is a valid YAML scalar and must
             // not fall through to the entity path, where resolveEntity(undefined) throws (T-40).
             if (action.scene !== undefined) {
@@ -2216,8 +2222,10 @@ class AutomationsExtension {
                 // toArray(undefined) is [undefined], and reading it ended the rest of the action list
                 // (FIX-15).
                 if (sceneActions === undefined) {
-                    const message = `scene #${sceneName}# not found`;
-                    this.logger.error(`[z2auto] ${message} so ignoring this action`);
+                    // The reason names the action the same way the other two skip paths do, so one card in the
+                    // console can read all three without a second vocabulary.
+                    const message = `action[${index}] scene #${sceneName}# not found, so this action was skipped`;
+                    this.logger.error(`[z2auto] ${message}`);
                     this.recordError(automation.name, message);
                     continue;
                 }
@@ -2229,7 +2237,12 @@ class AutomationsExtension {
             // Check if action is entity and run it
             const entity = this.zigbee.resolveEntity(action.entity);
             if (!entity) {
-                this.logger.error(`[z2auto] Entity #${action.entity}# not found so ignoring this action`);
+                // A device that left zigbee2mqtt after the definition was written is skipped, and the run
+                // records which action and why: a manual run that sent nothing is otherwise an unexplained
+                // blank, because this path only logged before.
+                const message = `action[${index}] #${action.entity}# not found, so this action was skipped`;
+                this.logger.error(`[z2auto] ${message}`);
+                this.recordError(automation.name, message);
                 continue;
             }
             let data;
@@ -2246,8 +2259,11 @@ class AutomationsExtension {
                 }
                 else {
                     // Skip this action only: a `return` here used to drop every later action and the
-                    // execute_once removal as well (T-19).
-                    this.logger.error(`[z2auto] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
+                    // execute_once removal as well (T-19). The reason is recorded so the run can say why it
+                    // sent nothing.
+                    const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
+                    this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
+                    this.recordError(automation.name, message);
                     continue;
                 }
             }
@@ -2255,7 +2271,9 @@ class AutomationsExtension {
                 data = action.payload;
             }
             else {
-                this.logger.error(`[z2auto] Run automation [${automation.name}] for entity #${action.entity}# error: payload can be turn_on turn_off toggle or an object`);
+                const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
+                this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
+                this.recordError(automation.name, message);
                 continue;
             }
             if (action.logger === 'info')

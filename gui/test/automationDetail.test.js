@@ -217,6 +217,76 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(skipped, /conditions did not pass/);
   });
 
+  // W12: the page had no last-record surface at all, so the reason a run skipped its every action
+  // had nowhere to appear. The card reads the published summary in the list's words: the engine's
+  // own text, humanised, under the label the list already uses.
+  it('shows the published skip reason in the list words', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    assert.match(html, /data-testid="last-error"/);
+    assert.match(html, /Last error/);
+    assert.match(html, /Action 1/);
+    assert.match(html, /“lamp hall” not found, so this action was skipped/);
+    assert.doesNotMatch(html, /#lamp_hall#/, 'the record is shown as words, not as the engine log line');
+  });
+
+  // The record's class decides its wording, exactly as in the list: a missed trigger is a note, not
+  // a failure, and the console writes its own sentence rather than reprinting the engine's log line.
+  it('shows a late or missed record in the console own sentence, not as a failure', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_error: {
+          at: '2026-11-18T10:00:00.000Z',
+          kind: 'missed',
+          message: 'trigger #08:00:00# was missed',
+          trigger: { time: '08:00:00', due_at: '2026-11-18T08:00:00.000Z' },
+        },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    assert.match(html, /data-testid="last-settle"/);
+    assert.match(html, /Missed/);
+    assert.match(html, /The 08:00:00 trigger did not run: it was skipped as missed\./);
+    assert.doesNotMatch(html, /was missed/, 'the engine log line is not reprinted');
+  });
+
+  // An error a later run has since followed is history, not the current state: the list says so with
+  // its label and withholds the critical pill, and the page must not disagree with it.
+  it('marks an error a later run superseded, as the list does', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:05:00.000Z', outcome: 'ran' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:06:00.000Z'),
+    });
+    assert.match(html, /Error before the last run/);
+    assert.doesNotMatch(html, /fd-pill--crit/);
+  });
+
+  // The positive control: an automation the engine has published no record for shows no card, so
+  // the page is unchanged for everything that never skipped an action.
+  it('shows no record card when the engine published none', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', summary: { name: 'Hall', active: true } });
+    assert.doesNotMatch(html, /data-testid="last-error"/);
+    assert.doesNotMatch(html, /data-testid="last-settle"/);
+  });
+
   // WP-06: the history sits two panels below a feed that colours the same four event types, so it
   // has to use the feed's pills: an error reads red and unmet conditions read amber.
   it('colours history rows with the event feed pill vocabulary', async () => {
@@ -246,8 +316,7 @@ describe('AutomationDetail', () => {
   // W2-08: a Test or Run answer is what the person pressed the button for, so each is its own small
   // live region. The section around it also holds a heading and an explanation, which a region on
   // the whole section would read out again on every result.
-  it('announces the Test and Run results without announcing their sections', async () => {
-    const html = await render(components.AutomationDetail, {
+  it('announces the Test and Run results without announcing their sections', async () => {    const html = await render(components.AutomationDetail, {
       name: 'Hall',
       definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
       testResult: { trigger_match: true, triggers: [], conditions: [] },

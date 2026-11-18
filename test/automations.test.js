@@ -337,6 +337,123 @@ describe('a run that sent nothing reports why, so the console does not guess con
   });
 });
 
+// W12: a skipped action only logged before, so a manual run that sent nothing left the summary with
+// an outcome and no reason. Every skip path now records the action and the reason in the one record
+// the console already reads, and the run publishes it.
+describe('W12 a skipped action records why, in the summary the console reads', () => {
+  it('names the action and the reason when its entity is no longer there', async () => {
+    const fixture = setup({
+      automations: {
+        gone: {
+          trigger: { entity: 'lamp', state: 'ON' },
+          action: [
+            { entity: 'lamp', payload: 'turn_on' },
+            { entity: 'desk', payload: 'turn_on' },
+          ],
+        },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      // The device leaves zigbee2mqtt after the definition was written: it resolved at load, so the
+      // definition was accepted, and it does not resolve at run time.
+      fixture.host.byId.delete('0x001');
+      const response = request(fixture.host, 'run', { name: 'gone' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/desk/set', payload: { state: 'ON' } }], 'the sibling action still ran');
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'gone');
+      assert.match(summary.last_error.message, /action\[0\]/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /lamp/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /skipped/, JSON.stringify(summary));
+      assert.equal(summary.last_error.kind, 'error', JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('names the action and the payload a target will not accept', async () => {
+    const fixture = setup({
+      automations: {
+        odd: { trigger: { time: '18:00:00' }, action: [{ entity: 'lamp', payload: 42 }] },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'run', { name: 'odd' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(response.data, { ran: false, actions: [] }, 'the run answers the shape it always did');
+      assert.deepEqual(sends(fixture), [], 'a refused payload reached no device');
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'odd');
+      assert.match(summary.last_error.message, /action\[0\]/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /42/, 'the reason names the payload it refused');
+      assert.match(summary.last_error.message, /turn_on/, 'the reason names what the target accepts');
+      assert.equal(summary.last_error.kind, 'error', JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('names the action and the reason when its scene is no longer there', async () => {
+    const fixture = setup({
+      automations: {
+        bedtime: { trigger: { time: '18:00:00' }, action: [{ scene: 'Solo' }] },
+      },
+      scenes: { Solo: [{ entity: 'lamp', payload: 'turn_on' }] },
+    });
+    try {
+      await fixture.extension.start();
+      assert.equal(request(fixture.host, 'scene_remove', { name: 'Solo' }).status, 'ok');
+      const response = request(fixture.host, 'run', { name: 'bedtime' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'bedtime');
+      assert.match(summary.last_error.message, /action\[0\]/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /Solo/, JSON.stringify(summary));
+      assert.match(summary.last_error.message, /skipped/, JSON.stringify(summary));
+      assert.equal(summary.last_error.kind, 'error', JSON.stringify(summary));
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('publishes the run so a reader sees the outcome without reloading', async () => {
+    const fixture = setup({
+      automations: {
+        pair: { trigger: { time: '18:00:00' }, action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      const before = fixture.host.published.filter((entry) => entry.topic === 'automations/state').length;
+      assert.equal(request(fixture.host, 'run', { name: 'pair' }).status, 'ok');
+      const published = fixture.host.published.filter((entry) => entry.topic === 'automations/state');
+      assert.ok(published.length > before, 'the run republished the summary the page reads');
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'pair');
+      assert.equal(summary.last_run.outcome, 'ran', 'the published summary carries this run');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('still reports a run that executes exactly as it does today', async () => {
+    const fixture = setup({
+      automations: {
+        pair: { trigger: { time: '18:00:00' }, action: [{ entity: 'lamp', payload: 'turn_on' }] },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'run', { name: 'pair' });
+      assert.deepEqual(response.data, { ran: true, actions: [{ entity: 'lamp', payload: { state: 'ON' } }] }, JSON.stringify(response));
+      assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/lamp/set', payload: { state: 'ON' } }]);
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'pair');
+      assert.equal(summary.last_run.outcome, 'ran', JSON.stringify(summary));
+      assert.equal(summary.last_error, undefined, 'a run that sent its actions records no error');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {
   it('fires both after the midnight reload tick', async () => {
     const fixture = setup({

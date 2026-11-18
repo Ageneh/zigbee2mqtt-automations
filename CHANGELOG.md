@@ -167,6 +167,18 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   copy: the page says the definition is disabled, or the extension rejected it when it loaded it, and
   points at Edit. The list keeps its own sentence, "Open it to see which", because its reader is
   somewhere else.
+- [extension]: **A skipped action records why, in the summary the console reads.** Three paths in
+  `runActions` skipped an action and only wrote a log line: an entity that no longer resolves, a
+  payload the target will not accept, and a scene that is gone. All three now write the automation's
+  `last_error` in the shape the other errors use, naming the action by position (`action[0]`, shown
+  as "Action 1") and the reason, so the list column and the detail card can say why a run sent
+  nothing. A manual run also publishes the summary it changed, so the outcome and the reason appear
+  without a reload; the `run` response is unchanged.
+- [console]: **The detail page shows the last record the engine published.** The page had no
+  last-error surface at all, so a run that skipped every action said "Nothing was sent: every action
+  was skipped." and nothing about which action or why. A card under the next-fire block now shows
+  the record in the list's words: the engine's own text for a failure, the console's sentence for a
+  late or missed trigger, under the list's labels and pill colours. The run note is unchanged.
 
 ### Added
 
