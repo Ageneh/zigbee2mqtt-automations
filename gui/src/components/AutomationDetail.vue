@@ -503,7 +503,6 @@ const definitionActive = computed(() => (definition.value ? definition.value.act
 // Whether the definition this page read is a one-shot, once it has loaded. A stale copy says nothing
 // about the version the extension holds, so nothing the card states about a run's cost may read it.
 const executeOnce = computed(() => (definitionIsStale.value ? undefined : definition.value?.execute_once === true));
-// An engine rejection: the definition is on, and the engine published it inactive.
 // Whether the extension arms it, as far as the page can say. The published summary is live and the
 // definition is a copy read once, so the summary wins whenever there is one; the definition answers
 // only while nothing has been published.
