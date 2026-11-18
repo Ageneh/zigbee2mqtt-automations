@@ -113,7 +113,7 @@ Captures of the console running against a local broker. Four come from a small f
 _The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
 
 ![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
-_One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit beside it, so what the engine will do next and what it did last are on the same page._
+_One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
 
 ![The scenes page listing two scenes and the entries each one holds](docs/screenshots/03-scenes.png)
 _Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
