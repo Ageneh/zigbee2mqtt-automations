@@ -23,12 +23,13 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   summary carries `definition_hash`, the hash the `read` op returns. A page that read the definition
   earlier compares it with its own copy, so it never pairs one version's trigger line with another
   version's next fire.
-- [add-on]: **The add-on is private, installed by its owner by hand, and its version follows the
-  project.** `ADDON.md` says plainly that the repository is private, that the owner deploys the
-  add-on by hand, and that there is no supported install path for anyone else; the numbered store
-  steps a stranger could not follow are gone. `config.yaml` now carries the project version
-  (`3.0.1`, from `package.json`) instead of its own `0.1.0`, so the Supervisor shows the same version
-  the extension does. A test keeps the two equal.
+- [add-on]: **The add-on is public and installs from the Home Assistant add-on store.** The
+  repository is published at `https://github.com/Ageneh/zigbee2mqtt-automations`, and
+  `repository.yaml` declares that URL, so anyone can add it as a custom repository (Settings →
+  Add-ons → Add-on store → ⋮ → Repositories) and install the add-on from the store. `ADDON.md` gives
+  the steps and states that a live Supervisor has not run them yet. The add-on version follows the
+  project: `config.yaml` carries the project version (`3.0.1`, from `package.json`) instead of its own
+  `0.1.0`, so the Supervisor shows the same version the extension does. A test keeps the two equal.
 - [extension]: **The end of a `between` span is excluded.** `08:00:00-20:00:00` and
   `20:00:00-08:00:00` used to share the second 20:00:00 and the second 08:00:00, so a pair of
   automations written as day and night both ran on the boundary second. Each span now holds its start

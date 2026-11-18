@@ -104,8 +104,9 @@ the token set in Z2M_GUI_TOKEN."
 ## Home Assistant add-on
 
 The add-on is packaged at the repository root (`config.yaml`, `repository.yaml`, `run.sh`,
-`Dockerfile`). The add-on is private and installed by the owner only; it is not a public add-on.
-`ADDON.md` records how. The console itself, documented above, runs without it. The service was built so
+`Dockerfile`). The add-on is public: add `https://github.com/Ageneh/zigbee2mqtt-automations` as a
+custom repository in the Home Assistant add-on store and install it from there. `ADDON.md` records
+the steps. The console itself, documented above, runs without it. The service was built so
 that packaging it needed no rewrite:
 
 - The port is configuration, default `8099`, never `80`.
