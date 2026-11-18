@@ -50,15 +50,7 @@ export function describeEntry(entry) {
   if (namesNothing) {
     return { identifier: '', parts: [{ key: '', value: 'neither an entity nor a scene' }] };
   }
-  const described = describeAction(entry);
-  const preset = typeof entry?.payload === 'string' ? humanise(entry.payload) : '';
-  if (preset === '') return described;
-  // A string payload is already named as an action by `describeAction` (`action turn off`), so
-  // prefixing the preset would state the same instruction twice: `turn off · action turn off`.
-  // The action form stays, because it is what tells a reader this entry sends a command rather
-  // than a state (`state ON · brightness 140`).
-  if (described.parts.length > 0) return described;
-  return { identifier: described.identifier, parts: [{ key: '', value: preset }] };
+  return describeAction(entry);
 }
 
 /** What a scene card says when the read failed. It never claims the scene has no entries. */
