@@ -405,6 +405,17 @@ watch(confirming, async (value) => {
   }
 });
 
+// An answer that allows the change retires the refusal, so a later unanswered re-check cannot bring
+// the old sentence back and the dialog stays available to a caller who may now use it.
+watch(
+  () => props.canMutate,
+  (value) => {
+    if (value !== true) return;
+    removalRefused.value = undefined;
+    refusalSentence.value = undefined;
+  },
+);
+
 onMounted(load);
 
 onBeforeUnmount(() => clearTimeout(entriesTimer));

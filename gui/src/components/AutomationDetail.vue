@@ -195,6 +195,9 @@ const pendingFor = computed(() => props.summary?.pending_for);
 // `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
 // left it on and the engine refused to arm it).
 const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
+// Whether the definition this page read is a one-shot, once it has loaded. A stale copy says nothing
+// about the version the extension holds, so nothing the card states about a run's cost may read it.
+const executeOnce = computed(() => (definitionIsStale.value ? undefined : definition.value?.execute_once === true));
 // An engine rejection: the definition is on, and the engine published it inactive.
 // Whether the extension arms it, as far as the page can say. The published summary is live and the
 // definition is a copy read once, so the summary wins whenever there is one; the definition answers
@@ -231,7 +234,7 @@ const shift = computed(() => shiftNote(props.summary, props.engineZone));
 const nextFire = computed(() =>
   nextFireView(props.summary ?? { active: active.value }, now.value, {
     definitionActive: definitionIsStale.value ? undefined : definitionActive.value,
-    executeOnce: definitionIsStale.value ? undefined : definition.value?.execute_once === true,
+    executeOnce: executeOnce.value,
     stale: props.stale,
     hasConnected: props.hasConnected,
   }),
@@ -603,6 +606,17 @@ watch(confirming, async (value) => {
   }
 });
 
+// An answer that allows the change retires the refusal, so a later unanswered re-check cannot bring
+// the old sentence back and the dialog stays available to a caller who may now use it.
+watch(
+  () => props.canMutate,
+  (value) => {
+    if (value !== true) return;
+    removalRefused.value = false;
+    refusalSentence.value = undefined;
+  },
+);
+
 // A reload from disk while the editor is open replaces the version the rows were built from. The
 // rows stay (that is the point of the conflict path), but the person is told the disk moved, so
 // the next save is a choice they made rather than an overwrite they never saw.
@@ -801,7 +815,7 @@ onMounted(load);
         </div>
         <div v-if="!runResult" class="fd-note">
           Press Run now to execute this automation immediately.
-          <template v-if="!definitionIsStale && definition?.execute_once === true">
+          <template v-if="executeOnce">
             It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
           </template>
         </div>
