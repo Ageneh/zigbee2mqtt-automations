@@ -157,7 +157,7 @@ export function errorIsCurrent(automation) {
 }
 
 /**
- * A span of time as a reader says it: `330 s` under a minute, `5 min` from there on.
+ * A span of time as a reader says it: `45 s` under a minute, `5 min` from there on.
  *
  * @param {number} ms the span in milliseconds
  * @returns {string} the span in words

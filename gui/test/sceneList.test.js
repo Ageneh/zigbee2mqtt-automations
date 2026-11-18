@@ -261,6 +261,15 @@ describe('SceneList — a caller who cannot remove is never shown the confirmati
     assert.doesNotMatch(html, /role="dialog"/);
   });
 
+  it('keeps the refusal when the capabilities answer is lost, not only when it says no', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      refusedRemoval: { name: 'evening' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+  });
+
   it('takes the refusal away once capabilities answer that this caller may change', async () => {
     const html = await render(components.SceneList, {
       scenes: ['evening'],

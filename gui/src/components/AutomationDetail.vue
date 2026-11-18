@@ -72,7 +72,7 @@ import {
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
 import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
-import { removeRefusalFor } from '../authorization.js';
+import { REMOVE_REFUSAL, removeRefusalFor } from '../authorization.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -140,13 +140,12 @@ const busy = ref(undefined);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
-// Whether the removal the person asked for was refused. The sentence itself is derived from what
-// the console currently knows about this caller, so a later answer that allows the change takes the
-// refusal away instead of leaving a sentence on screen that is no longer true.
+// Whether the removal the person asked for was refused. The refusal stands until an answer allows
+// the change: an unanswered re-check is not an answer, so a capabilities read that fails while the
+// add-on restarts cannot reopen the dialog that was already refused.
 const removalRefused = ref(Boolean(props.refusedRemoval));
-const removeRefusal = computed(() =>
-  removalRefused.value ? removeRefusalFor({ canMutate: props.canMutate }) : undefined,
-);
+const refusedToChange = computed(() => removalRefused.value && props.canMutate !== true);
+const removeRefusal = computed(() => (refusedToChange.value ? REMOVE_REFUSAL : undefined));
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
 const confirmRef = ref(undefined);
@@ -161,36 +160,6 @@ let confirmFocus;
 const triggers = computed(() => toList(definition.value?.trigger));
 const conditions = computed(() => toList(definition.value?.condition));
 const actions = computed(() => toList(definition.value?.action));
-// Whether the extension arms this automation. The definition on disk is the current answer; a page
-// whose definition has not loaded yet falls back to what the extension last published, so an
-// inactive automation never shows a next fire while the read is in flight.
-const active = computed(() => {
-  const fromDefinition = definition.value?.active;
-  if (fromDefinition !== undefined) return fromDefinition !== false;
-  return props.summary?.active !== false;
-});
-const pendingFor = computed(() => props.summary?.pending_for);
-// What the definition on disk says about `active`, once it has loaded. Beside the engine's published
-// `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
-// left it on and the engine refused to arm it).
-const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
-// An engine rejection: the definition is on, and the engine published it inactive.
-// Whether the extension arms it, as far as the page can say. The published summary is live and the
-// definition is a copy read once, so the summary wins whenever there is one; the definition answers
-// only while nothing has been published.
-const armed = computed(() => (props.summary ? props.summary.active !== false : active.value));
-// What the header pill says. `disabled` needs both sources to agree. A published-inactive summary
-// beside a definition that is on is a guess at a refusal, so the pill says only "not armed" and the
-// card says the rest and says it is last known.
-const statusLabel = computed(() => {
-  if (armed.value) return 'active';
-  return props.summary && definitionActive.value === true ? 'not armed' : 'disabled';
-});
-
-// The clock the page measures against. It ticks, so a page left open across midnight recomputes
-// the next fire instead of keeping the one it computed yesterday.
-const now = ref(props.now ?? Date.now());
-let clockTimer;
 
 /**
  * Whether the extension holds a different version of this automation than the one the page loaded.
@@ -207,6 +176,39 @@ const definitionIsStale = computed(() => {
   const published = props.summary?.definition_hash;
   return typeof published === 'string' && typeof hash.value === 'string' && published !== hash.value;
 });
+
+// Whether the extension arms this automation. The definition on disk is the current answer, unless
+// the extension publishes a different version: then the copy says nothing about the live state and
+// the published summary is the only answer. A page whose definition has not loaded yet falls back to
+// the summary too, so an inactive automation never shows a next fire while the read is in flight.
+const active = computed(() => {
+  const fromDefinition = definitionIsStale.value ? undefined : definition.value?.active;
+  if (fromDefinition !== undefined) return fromDefinition !== false;
+  return props.summary?.active !== false;
+});
+const pendingFor = computed(() => props.summary?.pending_for);
+// What the definition on disk says about `active`, once it has loaded. Beside the engine's published
+// `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
+// left it on and the engine refused to arm it).
+const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
+// An engine rejection: the definition is on, and the engine published it inactive.
+// Whether the extension arms it, as far as the page can say. The published summary is live and the
+// definition is a copy read once, so the summary wins whenever there is one; the definition answers
+// only while nothing has been published.
+const armed = computed(() => (props.summary ? props.summary.active !== false : active.value));
+// What the header pill says. `disabled` needs both sources to agree. A published-inactive summary
+// beside a definition that is on is a guess at a refusal, so the pill says only "not armed" and the
+// card says the rest and says it is last known. A stale copy cannot make that guess: it describes a
+// version the extension no longer holds.
+const statusLabel = computed(() => {
+  if (armed.value) return 'active';
+  return props.summary && !definitionIsStale.value && definitionActive.value === true ? 'not armed' : 'disabled';
+});
+
+// The clock the page measures against. It ticks, so a page left open across midnight recomputes
+// the next fire instead of keeping the one it computed yesterday.
+const now = ref(props.now ?? Date.now());
+let clockTimer;
 
 /**
  * The next moment this automation fires, exactly as the extension published it.
@@ -421,8 +423,8 @@ function askRemove() {
   // that was never going to happen. The console already asked what this caller may do, so the
   // refusal lands here, beside the button, and no destructive dialog opens.
   const refused = removeRefusalFor({ canMutate: props.canMutate });
-  removalRefused.value = refused !== undefined;
-  if (refused !== undefined) return;
+  removalRefused.value = refused !== undefined || refusedToChange.value;
+  if (refusedToChange.value) return;
   confirming.value = {
     title: `Remove “${props.name}”?`,
     body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',

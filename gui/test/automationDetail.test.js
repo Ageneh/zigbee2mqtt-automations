@@ -454,6 +454,37 @@ describe('AutomationDetail — one card describes one version', () => {
     assert.match(html, /The extension has not published a next fire for it/);
   });
 
+  it('does not claim a rejection or offer Disable from a stale copy', async () => {
+    // The owner disabled it from another device: the summary is the current state, the page's copy
+    // still says active. The pill and the toolbar must speak about the live state, not the copy.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { name: 'evening', active: false, kind: 'time', definition_hash: 'v2' },
+      definition: { active: true, trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.match(html, />\s*disabled\s*</, 'the pill says disabled, not that the extension rejected it');
+    assert.doesNotMatch(html, /not armed/);
+    assert.match(html, />\s*Enable\s*</, 'the toggle offers the action that is actually next');
+    assert.doesNotMatch(html, />\s*Disable\s*</);
+    const runButton = html.match(/<button[^>]*>[\s\S]*?Run now/)?.[0] ?? '';
+    assert.match(runButton, /disabled/, 'Run now is not offered for an automation the extension has not registered');
+  });
+
+  it('still calls a rejected automation not armed when the copy is the current version', async () => {
+    // The positive control: the same render with matching hashes keeps the rejection reading.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      summary: { name: 'evening', active: false, kind: 'time', definition_hash: 'v1' },
+      definition: { active: true, trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      definitionHash: 'v1',
+      now: NOW,
+    });
+    assert.match(html, /not armed/);
+    assert.match(html, />\s*Disable\s*</);
+  });
+
   it('still explains an unexplained next fire from the copy when it is the current version', async () => {
     // The positive control for both tests above: the same definition, same hash, so the sentence
     // the card withholds only when the copy is stale still shows.
@@ -480,6 +511,16 @@ describe('AutomationDetail — a caller who cannot remove is refused where they 
     assert.match(html, /You cannot change anything from this console\./);
     assert.doesNotMatch(html, /role="dialog"/, 'no destructive confirm is offered');
     assert.doesNotMatch(html, /cannot be undone/);
+  });
+
+  it('keeps the refusal when the capabilities answer is lost, not only when it says no', async () => {
+    // The console re-asks after every reconnect. A read that fails during an add-on restart is not
+    // an answer, and must not reopen the dialog that was already refused.
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      refusedRemoval: 'You cannot change anything from this console.',
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
   });
 
   it('takes the refusal away once capabilities answer that this caller may change', async () => {

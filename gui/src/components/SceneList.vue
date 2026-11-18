@@ -1,7 +1,7 @@
 <script>
 import { describeAction } from '../describe.js';
 import { displayText, humanise } from '../format.js';
-import { removeRefusalFor } from '../authorization.js';
+import { REMOVE_REFUSAL, removeRefusalFor } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
 /**
@@ -186,16 +186,14 @@ const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
 const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
-// Which scene's removal was refused. The sentence is derived from what the console currently knows
-// about this caller, so a later answer that allows the change takes the refusal away instead of
-// leaving a sentence on screen that is no longer true.
+// Which scene's removal was refused. The refusal stands until an answer allows the change; an
+// unanswered re-check is not an answer, so a capabilities read that fails while the add-on restarts
+// must not reopen the dialog that was already refused.
 const removalRefused = ref(props.refusedRemoval?.name);
-const removeRefusal = computed(() => {
-  const message = removeRefusalFor({ canMutate: props.canMutate });
-  return removalRefused.value !== undefined && message !== undefined
-    ? { name: removalRefused.value, message }
-    : undefined;
-});
+const refusedToChange = computed(() => removalRefused.value !== undefined && props.canMutate !== true);
+const removeRefusal = computed(() =>
+  refusedToChange.value ? { name: removalRefused.value, message: REMOVE_REFUSAL } : undefined,
+);
 const editor = ref(props.draft);
 const runResult = ref(props.runResult);
 const editorRef = ref(undefined);
@@ -278,8 +276,9 @@ function askRemove(name) {
   // The server would refuse this caller's removal after they confirmed it. The console already
   // asked what this caller may do, so the refusal lands on the scene's own card instead.
   const refused = removeRefusalFor({ canMutate: props.canMutate });
-  removalRefused.value = refused !== undefined ? name : undefined;
-  if (refused !== undefined) return;
+  if (refused !== undefined) removalRefused.value = name;
+  if (refusedToChange.value) return;
+  removalRefused.value = undefined;
   confirming.value = { name };
 }
 
