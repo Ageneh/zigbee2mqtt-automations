@@ -510,6 +510,42 @@ describe('W12 a skipped action records why, in the summary the console reads', (
       teardown(fixture);
     }
   });
+
+  // A scene is not a published automation, so its record has nowhere to ride unless the scene entry
+  // itself carries it. A person who pressed Run on the scene reads the reason there.
+  it('publishes the reason a scene run skipped its every entry with the scene', async () => {
+    const fixture = setup({ scenes: { Evening: [{ entity: 'desk', payload: 'turn_on' }] } });
+    try {
+      await fixture.extension.start();
+      fixture.host.byId.delete('0x002');
+      const response = request(fixture.host, 'scene_run', { name: 'Evening' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(response.data, { ran: false, actions: [] }, 'the run answers the shape it always did');
+      const scene = latestState(fixture.host).scenes.find((entry) => entry.name === 'Evening');
+      assert.match(scene.last_error.message, /action\[0\]/, JSON.stringify(scene));
+      assert.match(scene.last_error.message, /desk/, JSON.stringify(scene));
+      assert.equal(scene.last_error.kind, 'error', JSON.stringify(scene));
+      assert.equal(scene.last_run.outcome, 'nothing_to_do', JSON.stringify(scene));
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // The positive control: a scene run that sent its entries publishes its outcome and no record.
+  it('publishes a scene run that executed with no record', async () => {
+    const fixture = setup({ scenes: { Evening: [{ entity: 'lamp', payload: 'turn_on' }] } });
+    try {
+      await fixture.extension.start();
+      const response = request(fixture.host, 'scene_run', { name: 'Evening' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.ran, true, JSON.stringify(response.data));
+      const scene = latestState(fixture.host).scenes.find((entry) => entry.name === 'Evening');
+      assert.equal(scene.last_run.outcome, 'ran', JSON.stringify(scene));
+      assert.equal(scene.last_error, undefined, 'a scene run that sent its entries records no error');
+    } finally {
+      teardown(fixture);
+    }
+  });
 });
 
 describe('FIX-16 time triggers at 00:00:00 and 00:00:01 fire', () => {

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { displayText, formatTime, humanise, errorIsCurrent, errorKind, errorLabel, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, errorKind, errorLabel, errorPill, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -74,19 +74,6 @@ function errorText(automation) {
  */
 function errorSentence(automation) {
   return errorKind(automation.last_error) === 'error' ? errorText(automation) : settleText(automation.last_error);
-}
-
-/**
- * The pill's colour. A late or missed trigger is a warning the owner should see, never the critical
- * pill a failure wears; a failure keeps the distinction between a current one and one a later run
- * has superseded.
- *
- * @param {Record<string, any>} automation one automation summary
- * @returns {string} the pill modifier
- */
-function errorPill(automation) {
-  if (errorKind(automation.last_error) !== 'error') return 'fd-pill--warn';
-  return errorIsCurrent(automation) ? 'fd-pill--crit' : '';
 }
 
 /**

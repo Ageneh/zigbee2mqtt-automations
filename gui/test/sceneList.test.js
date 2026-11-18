@@ -42,6 +42,20 @@ function render(component, props) {
   return renderToString(createSSRApp({ render: () => h(component, props) }));
 }
 
+/**
+ * The markup of a scene's Run row, so an assertion is scoped to what is announced rather than the
+ * whole page.
+ *
+ * @param {string} html rendered page markup
+ * @returns {string} the row's markup, or an empty string when no row was rendered
+ */
+function runRow(html) {
+  const start = html.indexOf('data-testid="scene-run"');
+  if (start === -1) return '';
+  const end = html.indexOf('</section>', start);
+  return html.slice(start, end === -1 ? undefined : end);
+}
+
 describe('SceneList', () => {
   it('never shows a loading line above scenes the shell already supplies (M1)', async () => {
     const html = await render(components.SceneList, { scenes: ['evening'], listState: 'loading' });
@@ -211,6 +225,66 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
       runResult: { name: 'evening', result: { ran: false, actions: [] } },
     });
     assert.match(html, /nothing ran[\s\S]*?0 actions sent/);
+  });
+
+  // W12: a scene whose every entry was skipped sent nothing and used to say only that. The reason
+  // the extension records for the scene is announced with the outcome, from the summary it
+  // republished after the run.
+  it('announces the reason a scene run sent nothing', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: false, actions: [] }, publishedBefore: '2026-11-18T09:59:00.000Z' },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+          last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /nothing ran/);
+    assert.match(row, /Action 1 “desk” not found, so this action was skipped/);
+  });
+
+  // The positive control: a scene run that executes announces only its outcome, even with an older
+  // record still published. The engine never clears a record, so the one on screen belongs to a run
+  // this one has since followed and must not be read out as its reason.
+  it('announces only the outcome of a scene run that executed', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] }, publishedBefore: '2026-11-18T09:00:00.000Z' },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'ran' },
+          last_error: { at: '2026-11-18T09:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /ran/);
+    assert.match(row, /1 action sent/);
+    assert.doesNotMatch(row, /not found/);
+  });
+
+  // The state frame arrives after the run's own answer, so a summary that has not moved on since
+  // the press is the pre-run one and its record belongs to the earlier run.
+  it('does not announce a reason from the summary the page held before the press', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: false, actions: [] }, publishedBefore: '2026-11-18T10:00:00.000Z' },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+          last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /nothing ran/);
+    assert.doesNotMatch(row, /not found, so this action was skipped/);
   });
 });
 

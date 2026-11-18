@@ -997,7 +997,9 @@ class AutomationsExtension {
             automations: Object.keys(this.definitions)
                 .sort()
                 .map((name) => this.summaryFor(name)),
-            scenes: Object.keys(this.scenes).sort(),
+            scenes: Object.keys(this.scenes)
+                .sort()
+                .map((name) => this.sceneSummaryFor(name)),
         };
         this.publish(this.stateTopic, JSON.stringify(payload), true);
     }
@@ -1270,6 +1272,22 @@ class AutomationsExtension {
         const pending = this.pendingForOf(name);
         if (pending)
             summary.pending_for = pending;
+        return summary;
+    }
+    /**
+     * The published view of one scene: its name and the last run and record kept under it. A scene
+     * run records in the same runtime map as an automation's, so a run that skipped every entry has
+     * its reason here, and publishing it is what lets the scene page say why nothing was sent.
+     *
+     * @param name the scene's name
+     */
+    sceneSummaryFor(name) {
+        const summary = { name };
+        const runtime = this.runtime.get(name);
+        if (runtime?.last_run)
+            summary.last_run = runtime.last_run;
+        if (runtime?.last_error)
+            summary.last_error = runtime.last_error;
         return summary;
     }
     /**

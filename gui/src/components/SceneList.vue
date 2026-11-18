@@ -1,6 +1,6 @@
 <script>
 import { describeAction } from '../describe.js';
-import { displayText, humanise } from '../format.js';
+import { displayText, errorIsCurrent, errorKind, humanise, summaryFollowsRun } from '../format.js';
 import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
@@ -85,6 +85,10 @@ import { listStateText, plural } from '../shellState.js';
 
 const props = defineProps({
   scenes: { type: Array, default: () => [] },
+  // Each scene as the extension publishes it: its name and the last run and record kept under it.
+  // Same seam as `runResult`: a server render cannot press Run, so this is how the reason a run sent
+  // nothing can be inspected without a browser.
+  sceneSummaries: { type: Array, default: () => [] },
   discovery: { type: Object, default: undefined },
   // The shell's one answer about the extension's published state. The page renders it instead of
   // guessing from its own request: a "loading" line above a populated list was the console saying
@@ -154,6 +158,20 @@ const showLoadingLine = computed(() => props.scenes.length === 0 && props.listSt
 const showEmptyLine = computed(
   () => props.scenes.length === 0 && (props.listState === 'empty' || props.listState === 'ready'),
 );
+
+// Why the scene's run sent nothing, read from the summary the extension republished after it. The
+// reason is announced whatever the run's own `ran` flag says: a scene whose every entry was skipped
+// answers `ran: false`, and a scene that sent some entries still has one to explain.
+const runReason = computed(() => {
+  if (!runResult.value) return undefined;
+  const summary = sceneSummary(runResult.value.name);
+  if (!summary || !summaryFollowsRun(summary, runResult.value.publishedBefore)) return undefined;
+  // The engine never clears a record, so one older than the last run was followed by a run that
+  // did not write it; it is history, not this run's reason.
+  const record = summary.last_error;
+  if (!record || errorKind(record) !== 'error' || !errorIsCurrent(summary)) return undefined;
+  return humanise(record.message, { devices: props.discovery?.devices });
+});
 
 /**
  * @param {string} name one scene's name
@@ -266,10 +284,23 @@ async function act(label, work) {
   }
 }
 
+/**
+ * The scene summary the extension published, for one scene.
+ *
+ * @param {string} name the scene's name
+ * @returns {Record<string, any>|undefined} the summary, or undefined when the extension published none
+ */
+function sceneSummary(name) {
+  return props.sceneSummaries.find((summary) => summary?.name === name);
+}
+
 async function run(name) {
   busy.value = 'run';
+  // The engine republishes the run's state after its own answer arrives, so the summary on screen
+  // now is still the pre-run one; the reason is read only from the frame that follows.
+  const publishedBefore = sceneSummary(name)?.last_run?.at;
   try {
-    runResult.value = { name, result: await api.sceneRun(name) };
+    runResult.value = { name, result: await api.sceneRun(name), publishedBefore };
     error.value = undefined;
   } catch (failure) {
     error.value = failure.message;
@@ -485,6 +516,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
             {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
           </span>
           <span class="fd-muted"> {{ plural(runResult.result?.actions?.length ?? 0, 'action', 'actions') }} sent </span>
+          <span v-if="runReason" class="fd-muted">· {{ runReason }}</span>
         </div>
       </div>
     </div>

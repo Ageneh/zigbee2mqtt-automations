@@ -357,6 +357,48 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(region, /not found, so this action was skipped/);
   });
 
+  // The state frame arrives after the run's own answer, so the summary on screen when the answer
+  // lands is still the pre-run one. A record read from it was written by the earlier run, and
+  // announcing it would name the previous run's reason for a press that has just happened.
+  it('does not announce a reason from the summary the page held before the press', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: false, actions: [] },
+      publishedBeforeRun: '2026-11-18T10:00:00.000Z',
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Nothing was sent: every action was skipped\./);
+    assert.doesNotMatch(region, /not found, so this action was skipped/);
+  });
+
+  // The positive control for the test above: once the summary has moved on since the press, its
+  // record is this run's and is announced.
+  it('announces the reason once the summary has moved on since the press', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: false, actions: [] },
+      publishedBeforeRun: '2026-11-18T09:59:00.000Z',
+      summary: {
+        name: 'Hall',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+        last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Nothing was sent: every action was skipped\. Action 1 “lamp hall” not found, so this action was skipped/);
+  });
+
   // The positive control: a run that executes announces its outcome exactly as it did before.
   it('still announces a run that executes exactly as before', async () => {
     const html = await render(components.AutomationDetail, {

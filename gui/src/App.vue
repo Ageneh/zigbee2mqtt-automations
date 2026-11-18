@@ -60,7 +60,13 @@ const now = ref(Date.now());
 let clockTimer;
 
 const automations = computed(() => state.value?.automations ?? []);
-const scenes = computed(() => state.value?.scenes ?? []);
+// The extension publishes each scene with the run it last made and the record that run left. The
+// name is all the pickers and the card list need; the summary is what the Run answer reads. An
+// older extension publishes bare names, which carry no record but still name their scene.
+const sceneSummaries = computed(() =>
+  (state.value?.scenes ?? []).map((scene) => (typeof scene === 'string' ? { name: scene } : scene)),
+);
+const scenes = computed(() => sceneSummaries.value.map((scene) => scene.name));
 const engineZoneName = computed(() => engineZone(state.value));
 const loaded = computed(() => state.value !== undefined);
 const devices = computed(() => discovery.value?.devices ?? []);
@@ -268,6 +274,7 @@ onBeforeUnmount(() => {
       <SceneList
         v-else-if="view === 'scenes'"
         :scenes="scenes"
+        :scene-summaries="sceneSummaries"
         :discovery="discovery"
         :list-state="listState"
         :has-connected="hasConnected"

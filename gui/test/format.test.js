@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, relative, summaryFollowsRun } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -263,5 +263,38 @@ describe('definitionStaleness', () => {
       assert.equal(state.withheld, true);
       assert.match(state.note, /hold different versions of this automation/);
     }
+  });
+});
+
+describe('errorPill', () => {
+  // One rule, read by the list and the detail page: a late or missed trigger is a warning, a failure
+  // is critical only while it is still the current state.
+  it('warns for a late or missed trigger and never calls it critical', () => {
+    const record = { at: '2026-11-17T10:00:00.000Z', kind: 'missed', message: 'trigger #08:00:00# was missed' };
+    assert.equal(errorPill({ last_error: record }), 'fd-pill--warn');
+    assert.equal(errorPill({ last_error: { ...record, kind: 'late' } }), 'fd-pill--warn');
+  });
+
+  it('calls a current failure critical and one a later run superseded not', () => {
+    const record = { at: '2026-11-17T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' };
+    assert.equal(errorPill({ last_run: { at: '2026-11-17T10:00:00.000Z' }, last_error: record }), 'fd-pill--crit');
+    assert.equal(errorPill({ last_run: { at: '2026-11-17T10:05:00.000Z' }, last_error: record }), '');
+  });
+});
+
+describe('summaryFollowsRun', () => {
+  // The engine's state frame arrives after the run's own answer, so a summary that has not moved on
+  // since the press still describes the run before it.
+  it('accepts a summary republished after the press and rejects the pre-run one', () => {
+    const before = '2026-11-17T10:00:00.000Z';
+    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, before), true);
+    assert.equal(summaryFollowsRun({ last_run: { at: before } }, before), false);
+    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T09:59:59.000Z' } }, before), false);
+  });
+
+  it('makes no claim when there was no summary to begin with', () => {
+    // The positive control: the first run after a page load has no earlier instant to compare.
+    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, undefined), true);
+    assert.equal(summaryFollowsRun(undefined, undefined), true);
   });
 });

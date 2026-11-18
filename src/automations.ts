@@ -515,6 +515,15 @@ type AutomationSummary = {
   definition_hash?: string;
 };
 
+// A scene is not a registered automation, so it has no triggers or next fire. What it does have is
+// the run the console can ask for, and the record that run made, which is what the scene page needs
+// to say why a run sent nothing.
+type SceneSummary = {
+  name: string;
+  last_run?: { at: string; outcome: string };
+  last_error?: AutomationError;
+};
+
 type RequestResponse = {
   status: 'ok' | 'error';
   data?: unknown;
@@ -1272,7 +1281,9 @@ class AutomationsExtension {
       automations: Object.keys(this.definitions)
         .sort()
         .map((name) => this.summaryFor(name)),
-      scenes: Object.keys(this.scenes).sort(),
+      scenes: Object.keys(this.scenes)
+        .sort()
+        .map((name) => this.sceneSummaryFor(name)),
     };
     this.publish(this.stateTopic, JSON.stringify(payload), true);
   }
@@ -1529,6 +1540,21 @@ class AutomationsExtension {
     if (spentAt) summary.spent_at = spentAt;
     const pending = this.pendingForOf(name);
     if (pending) summary.pending_for = pending;
+    return summary;
+  }
+
+  /**
+   * The published view of one scene: its name and the last run and record kept under it. A scene
+   * run records in the same runtime map as an automation's, so a run that skipped every entry has
+   * its reason here, and publishing it is what lets the scene page say why nothing was sent.
+   *
+   * @param name the scene's name
+   */
+  private sceneSummaryFor(name: string): SceneSummary {
+    const summary: SceneSummary = { name };
+    const runtime = this.runtime.get(name);
+    if (runtime?.last_run) summary.last_run = runtime.last_run;
+    if (runtime?.last_error) summary.last_error = runtime.last_error;
     return summary;
   }
 

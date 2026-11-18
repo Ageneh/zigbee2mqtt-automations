@@ -198,6 +198,38 @@ export function errorLabel(automation) {
 }
 
 /**
+ * The pill a record wears. A late or missed trigger is a warning the owner should see, never the
+ * critical pill a failure wears; a failure keeps the distinction between a current one and one a
+ * later run has superseded. The list and the detail page both read this one rule, so the two never
+ * disagree about the same record.
+ *
+ * @param {{last_run?: {at?: string}, last_error?: {at?: string, kind?: string}}} automation one automation summary
+ * @returns {string} the pill modifier
+ */
+export function errorPill(automation) {
+  if (errorKind(automation?.last_error) !== 'error') return 'fd-pill--warn';
+  return errorIsCurrent(automation) ? 'fd-pill--crit' : '';
+}
+
+/**
+ * Whether a summary was republished after a run was pressed, so the record it carries was written
+ * by that run rather than left over from the one before it. The engine's state frame reaches the
+ * console after the run's own answer, so the summary on screen at that moment is still the pre-run
+ * one; a record read from it belongs to the earlier run and must not be announced as this one's.
+ *
+ * @param {{last_run?: {at?: string}}|undefined} automation the summary the console holds
+ * @param {string|undefined} before the `last_run.at` that summary held when the run was pressed
+ * @returns {boolean} whether the summary has moved on since the press
+ */
+export function summaryFollowsRun(automation, before) {
+  if (before === undefined) return true;
+  const runAt = Date.parse(automation?.last_run?.at ?? '');
+  const beforeAt = Date.parse(before);
+  if (Number.isNaN(runAt) || Number.isNaN(beforeAt)) return true;
+  return runAt > beforeAt;
+}
+
+/**
  * What happened to a trigger the clock carried past, in the reader's words.
  *
  * The console writes this from the published class and its structured times rather than reprinting

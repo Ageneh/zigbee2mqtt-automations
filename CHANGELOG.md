@@ -181,7 +181,11 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   late or missed trigger, under the list's labels and pill colours. The Run panel's live region
   announces the outcome and then the reason whenever this run recorded one, including a run that
   reports it ran because a scene action counts as run before its entries do. A skip inside a scene
-  is recorded on the automation that ran it, not on the scene.
+  is recorded on the automation that ran it, not on the scene. The reason is read only from the
+  state frame that follows the press, so a record the page already held is never announced as this
+  run's reason. The Scenes page gets the same treatment: `automations/state` now publishes each
+  scene with its name, last run and last record, and a scene's Run row announces why nothing was
+  sent. The scene Run response is unchanged.
 
 ### Added
 
