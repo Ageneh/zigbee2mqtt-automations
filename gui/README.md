@@ -22,7 +22,7 @@ ever talks to this service; it never speaks MQTT itself and never reaches the in
 The extension exposes everything under `<base_topic>/automations/`. The **Web console** section of
 the root [README.md](../README.md#web-console) owns that contract: the topic table, the payload of
 each one, and the operations a request can name. This service mirrors it and adds nothing to the
-wire, and the console maps each of its REST routes onto one of those operations.
+wire, and the console reaches each of those operations through its REST routes.
 
 The service also reads zigbee2mqtt's own retained bridge topics, `<base_topic>/bridge/devices`,
 `/groups`, `/info` and `/state`, to build the device and group pickers, and it makes exactly one write
