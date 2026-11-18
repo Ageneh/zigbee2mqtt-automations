@@ -82,6 +82,22 @@ describe('SceneList', () => {
     assert.equal(described.parts[0].value, 'turn on');
   });
 
+  // W15: a preset payload is itself a sentence about the action, and the preset prefix said it a
+  // second time — `kitchen_strip · turn off · action turn off`. The action form stays, because it
+  // is what tells a command entry apart from one that sends a state.
+  it('says a preset payload once, never `turn off · action turn off`', () => {
+    const described = components.describeEntry({ entity: 'kitchen_strip', payload: 'turn_off' });
+    const entryLine = [described.identifier, ...described.parts.map((part) => `${part.key} ${part.value}`.trim())].join(' · ');
+    assert.equal(entryLine, 'kitchen_strip · action turn off');
+    assert.doesNotMatch(entryLine, /turn off · action turn off/);
+  });
+
+  it('still reads a state payload exactly as before (positive control)', () => {
+    const described = components.describeEntry({ entity: 'kitchen_strip', payload: { state: 'ON', brightness: 140 } });
+    const entryLine = [described.identifier, ...described.parts.map((part) => `${part.key} ${part.value}`.trim())].join(' · ');
+    assert.equal(entryLine, 'kitchen_strip · state ON · brightness 140');
+  });
+
   it('describes a scene entry with no payload as the entity alone', () => {
     const described = components.describeEntry({ entity: 'living_floor_lamp' });
     assert.equal(described.identifier, 'living_floor_lamp');

@@ -34,9 +34,9 @@ export function sceneButtonLabel(verb, name) {
  * Describe one scene entry the way the rest of the console reads an action.
  *
  * A scene entry is an entity action, so `describeAction` supplies the identifier and the payload
- * parts. Its payload is usually a preset (`turn_on`) rather than an object, and a preset carries
- * no parts of its own, so the preset is named with the same `humanise` vocabulary every other
- * screen uses. The result reads `living_floor_lamp · turn on · brightness 180`, never JSON.
+ * parts, and those parts already say what the entry sends: an object payload reads as its own
+ * `state ON · brightness 140`, a preset as `action turn off`. The result never repeats the
+ * instruction and never shows JSON.
  *
  * @param {Record<string, unknown>|undefined} entry one scene entry as the extension returns it
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described entry
@@ -53,7 +53,12 @@ export function describeEntry(entry) {
   const described = describeAction(entry);
   const preset = typeof entry?.payload === 'string' ? humanise(entry.payload) : '';
   if (preset === '') return described;
-  return { identifier: described.identifier, parts: [{ key: '', value: preset }, ...described.parts] };
+  // A string payload is already named as an action by `describeAction` (`action turn off`), so
+  // prefixing the preset would state the same instruction twice: `turn off · action turn off`.
+  // The action form stays, because it is what tells a reader this entry sends a command rather
+  // than a state (`state ON · brightness 140`).
+  if (described.parts.length > 0) return described;
+  return { identifier: described.identifier, parts: [{ key: '', value: preset }] };
 }
 
 /** What a scene card says when the read failed. It never claims the scene has no entries. */
