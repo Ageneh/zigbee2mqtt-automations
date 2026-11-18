@@ -28,3 +28,24 @@ export function decideRemove({ canMutate, refusal } = {}) {
   const sentence = typeof refusal === 'string' && refusal.trim() !== '' ? refusal : REMOVE_REFUSAL;
   return { refuse: true, sentence };
 }
+
+/**
+ * What pressing Remove offers: the confirmation dialog, or the refusal in its place.
+ *
+ * The refusal is what the page shows beside the button, so no dialog opens and nothing destructive
+ * is offered. A caller who may mutate gets the dialog, unchanged.
+ *
+ * @param {{canMutate?: boolean, refusal?: string, name?: string}} [target] what the console learned
+ *   about this caller, the server's refusal sentence, and the automation's name
+ * @returns {{refusal?: string, confirmation?: {title: string, body: string}}} one or the other
+ */
+export function removeRequest({ canMutate, refusal, name } = {}) {
+  const decision = decideRemove({ canMutate, refusal });
+  if (decision.refuse) return { refusal: decision.sentence };
+  return {
+    confirmation: {
+      title: `Remove “${name}”?`,
+      body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',
+    },
+  };
+}

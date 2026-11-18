@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createConflicts, editOpening, saveAllowed, seedEditor } from '../src/editorState.js';
+import { beginEditing, createConflicts, editOpening, saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The editor's rows belong to one version of the definition. Two defects live here: rows seeded
 // once and never re-derived (so a re-read never reaches the person), and rows sent under a hash
@@ -145,5 +145,45 @@ describe('editOpening', () => {
     // The positive control for the read: a page with no automation has no version to converge on.
     assert.deepEqual(editOpening({ creating: true }), { readFirst: false, open: true });
     assert.deepEqual(editOpening({ creating: true, readFailed: true }), { readFirst: false, open: true });
+  });
+});
+
+describe('beginEditing', () => {
+  // What pressing Edit does: read the extension's copy, then open on it. The read must land first,
+  // because the rows are seeded from it, and a read that failed must leave the editor shut.
+  it('reads before it opens, and opens on what the read returned', async () => {
+    const definition = { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
+    const calls = [];
+    const result = await beginEditing({
+      creating: false,
+      read: async () => {
+        calls.push('read');
+        return { ok: true, definition };
+      },
+    });
+    assert.deepEqual(calls, ['read'], 'the read ran');
+    assert.equal(result.open, true);
+    assert.equal(result.definition, definition, 'the editor is seeded from the copy just read');
+  });
+
+  it('keeps the editor shut when the read failed', async () => {
+    const result = await beginEditing({ creating: false, read: async () => ({ ok: false }) });
+    assert.equal(result.open, false);
+    assert.equal(result.definition, undefined, 'nothing is seeded from a read that failed');
+  });
+
+  it('does not read at all when creating a new automation', async () => {
+    // The positive control for the read: a page with no automation has nothing to converge on, and
+    // its editor opens straight away.
+    let read = false;
+    const result = await beginEditing({
+      creating: true,
+      read: async () => {
+        read = true;
+        return { ok: true, definition: {} };
+      },
+    });
+    assert.equal(read, false);
+    assert.deepEqual(result, { open: true });
   });
 });

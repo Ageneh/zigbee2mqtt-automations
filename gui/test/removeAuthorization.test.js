@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { decideRemove, REMOVE_REFUSAL } from '../src/authorization.js';
+import { decideRemove, removeRequest, REMOVE_REFUSAL } from '../src/authorization.js';
 
 // Removing an automation or a scene is a destructive action the server refuses to anyone who is not
 // a Home Assistant administrator. The console asks the server what this caller may do, and a Remove
@@ -33,5 +33,29 @@ describe('an answered or unanswered yes still offers the dialog', () => {
     // did.
     assert.deepEqual(decideRemove({ canMutate: undefined }), { refuse: false });
     assert.deepEqual(decideRemove(), { refuse: false });
+  });
+});
+
+describe('pressing Remove offers the refusal in place of the confirmation', () => {
+  it('refuses a caller who may not remove, and offers no dialog at all', () => {
+    const request = removeRequest({ canMutate: false, refusal: SERVER_SENTENCE, name: 'evening' });
+    assert.equal(request.refusal, SERVER_SENTENCE);
+    assert.equal(request.confirmation, undefined, 'nothing destructive is offered');
+  });
+
+  it('falls back to its own sentence when the server sent none', () => {
+    assert.equal(removeRequest({ canMutate: false, name: 'evening' }).refusal, REMOVE_REFUSAL);
+  });
+
+  it('offers the dialog, unchanged, to a caller who may remove', () => {
+    // The positive control: the dialog a caller who may mutate already saw must not move.
+    const request = removeRequest({ canMutate: true, refusal: SERVER_SENTENCE, name: 'evening' });
+    assert.equal(request.refusal, undefined);
+    assert.equal(request.confirmation.title, 'Remove “evening”?');
+    assert.match(request.confirmation.body, /cannot be undone/);
+  });
+
+  it('offers the dialog when the console never got an answer', () => {
+    assert.match(removeRequest({ name: 'evening' }).confirmation.title, /Remove “evening”\?/);
   });
 });

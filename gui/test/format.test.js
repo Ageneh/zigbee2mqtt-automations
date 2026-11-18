@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -216,5 +216,52 @@ describe('definitionStaleNote', () => {
     assert.equal(definitionStaleNote({ stale: false }), undefined);
     assert.equal(definitionStaleNote({}), undefined);
     assert.equal(definitionStaleNote(), undefined);
+  });
+});
+
+describe('definitionStaleness', () => {
+  // The card withholds its copy exactly when it has a sentence to explain that with, so a card that
+  // hides its rows never does so silently.
+  it('withholds the copy and explains it when the two versions differ', () => {
+    const state = definitionStaleness({ published: 'v2', loadedHash: 'v1' });
+    assert.equal(state.stale, true);
+    assert.equal(state.withheld, true);
+    assert.match(state.note, /hold different versions of this automation/);
+  });
+
+  it('compares the version of the copy on screen, which is the only version it is given', () => {
+    // A save conflict moves the page's save token to the version on disk while the copy on screen
+    // stays the one the person read. This function has no token input, so it cannot mistake one for
+    // the other: equal hashes mean the copies agree.
+    assert.equal(definitionStaleness({ published: 'v1', loadedHash: 'v1' }).stale, false);
+    assert.equal(definitionStaleness({ published: 'v1', loadedHash: 'v1' }).withheld, false);
+  });
+
+  it('says nothing and withholds nothing when the versions agree or the hash is unknown', () => {
+    // The positive control: a card that always withheld would pass the tests above.
+    assert.deepEqual(definitionStaleness({ published: 'v1', loadedHash: 'v1' }), { stale: false, withheld: false, note: undefined });
+    assert.equal(definitionStaleness({ published: undefined, loadedHash: 'v1' }).withheld, false);
+    assert.equal(definitionStaleness({ published: 'v1', loadedHash: undefined }).withheld, false);
+    assert.equal(definitionStaleness().withheld, false);
+  });
+
+  it('keeps the copy and the note quiet while this page’s own change is in flight', () => {
+    // A toggle or an edit, and the save whose re-read is still running, publish the new hash before
+    // the page's own read returns. The person's own change is not a disagreement.
+    for (const operation of ['toggle', 'edit']) {
+      assert.deepEqual(definitionStaleness({ published: 'v2', loadedHash: 'v1', operation }), { stale: true, withheld: false, note: undefined });
+    }
+    assert.deepEqual(definitionStaleness({ published: 'v2', loadedHash: 'v1', saving: true }), { stale: true, withheld: false, note: undefined });
+  });
+
+  it('still explains a disagreement while Test or Run is in flight', () => {
+    // Test and Run change nothing, so they must not suppress the note on a card that has already
+    // said the copies differ: otherwise the rows vanish with no explanation.
+    for (const operation of ['test', 'run']) {
+      const state = definitionStaleness({ published: 'v2', loadedHash: 'v1', operation });
+      assert.equal(state.stale, true);
+      assert.equal(state.withheld, true);
+      assert.match(state.note, /hold different versions of this automation/);
+    }
   });
 });

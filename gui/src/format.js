@@ -259,6 +259,30 @@ export function definitionStaleNote({ stale, pending } = {}) {
 }
 
 /**
+ * Whether a card withholds its copy of a definition, and what it says when it does.
+ *
+ * `pending` is a change this page itself is making: a toggle or an edit, or a save whose re-read is
+ * still in flight. Those are not disagreements, so the note waits for the re-read to land. Test and
+ * Run are not changes: they must not suppress the note on a card that has already said the copies
+ * differ.
+ *
+ * `withheld` is derived from the note rather than compared again, so a card that hides its rows
+ * always says why. Comparing the versions here, once, also keeps the page from pairing a withheld
+ * copy with a fresh next fire by accident.
+ *
+ * @param {{published?: string, loadedHash?: string, operation?: string, saving?: boolean}} [state]
+ *   the hash the summary publishes, the version of the copy on screen, the operation in flight, and
+ *   whether a save is in flight
+ * @returns {{stale: boolean, withheld: boolean, note: string|undefined}} the comparison and what the card owes the reader
+ */
+export function definitionStaleness({ published, loadedHash, operation, saving } = {}) {
+  const pending = operation === 'toggle' || operation === 'edit' || saving === true;
+  const stale = typeof published === 'string' && typeof loadedHash === 'string' && published !== loadedHash;
+  const note = definitionStaleNote({ stale, pending });
+  return { stale, withheld: note !== undefined, note };
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the

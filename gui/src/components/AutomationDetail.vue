@@ -71,9 +71,9 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { editOpening } from '../editorState.js';
-import { definitionStaleNote, displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
-import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
+import { beginEditing } from '../editorState.js';
+import { definitionStaleness, displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { removeRequest, REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
@@ -187,13 +187,20 @@ const actions = computed(() => toList(definition.value?.action));
  *
  * @returns {boolean} true when the page's copy is known not to be the extension's current version
  */
-const definitionIsStale = computed(() => {
-  const published = props.summary?.definition_hash;
-  return typeof published === 'string' && typeof loadedHash.value === 'string' && published !== loadedHash.value;
-});
-// The sentence the card owes the reader, or nothing. A change this page is making right now is not a
-// disagreement with the extension, so the note waits for the re-read to land.
-const staleNote = computed(() => definitionStaleNote({ stale: definitionIsStale.value, pending: Boolean(busy.value) }));
+const staleness = computed(() =>
+  definitionStaleness({
+    published: props.summary?.definition_hash,
+    loadedHash: loadedHash.value,
+    operation: busy.value,
+    saving: savingEditor.value,
+  }),
+);
+const definitionIsStale = computed(() => staleness.value.stale);
+// The note and the withholding come from one comparison, so a card that hides its rows always says
+// why. A change this page is making right now is not a disagreement with the extension, so the note
+// waits for the re-read to land.
+const definitionWithheld = computed(() => staleness.value.withheld);
+const staleNote = computed(() => staleness.value.note);
 
 // Whether the extension arms this automation. The definition on disk is the current answer, unless
 // the extension publishes a different version: then the copy says nothing about the live state and
@@ -444,16 +451,13 @@ function askRemove() {
   // A caller who cannot change anything would be refused by the server after confirming a removal
   // that was never going to happen. The console already asked what this caller may do, so the
   // refusal lands here, beside the button, and no destructive dialog opens.
-  const decision = decideRemove({ canMutate: props.canMutate, refusal: props.refusal });
-  if (decision.refuse) {
+  const request = removeRequest({ canMutate: props.canMutate, refusal: props.refusal, name: props.name });
+  if (request.refusal) {
     removalRefused.value = true;
-    refusalSentence.value = decision.sentence;
+    refusalSentence.value = request.refusal;
     return;
   }
-  confirming.value = {
-    title: `Remove “${props.name}”?`,
-    body: 'This removes the automation from automations.yaml. It stops running immediately and cannot be undone.',
-  };
+  confirming.value = request.confirmation;
 }
 
 async function confirmRemove() {
@@ -586,14 +590,20 @@ async function reloadSaved() {
  * fails keeps the editor shut and leaves its reason on screen rather than opening a copy it could
  * not verify.
  */
+async function readForEdit() {
+  await load();
+  return { ok: !error.value, definition: definition.value };
+}
+
 async function startEditing() {
   // One read at a time: a second press while the first is still in flight would open the editor on
   // whichever read lands last, and the button is disabled only once this one has set the state.
   if (busy.value) return;
   busy.value = 'edit';
   try {
-    if (editOpening({ creating: creating.value }).readFirst) await load();
-    if (!editOpening({ creating: creating.value, readFailed: Boolean(error.value) }).open) return;
+    const opening = await beginEditing({ creating: creating.value, read: readForEdit });
+    if (!opening.open) return;
+    definition.value = opening.definition;
     editing.value = true;
   } finally {
     busy.value = undefined;
@@ -746,7 +756,7 @@ onMounted(load);
       <div class="fd-row">
         <h2 class="fd-subtitle">Definition</h2>
         <span class="fd-spacer" />
-        <button v-if="!definitionIsStale" class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
+        <button v-if="!definitionWithheld" class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
       </div>
 
       <!-- The page's copy of the definition is not the extension's current version, so its trigger
@@ -756,7 +766,7 @@ onMounted(load);
            say which part moved or which side is newer, and the note must not pretend otherwise. -->
       <div v-if="staleNote" class="fd-card fd-note" role="status" data-testid="definition-stale">{{ staleNote }}</div>
 
-      <div v-if="!definitionIsStale" class="fd-stack">
+      <div v-if="!definitionWithheld" class="fd-stack">
         <div class="fd-section">
           <div class="fd-label">Triggers</div>
           <div v-for="(described, index) in describedTriggers" :key="`t${index}`" class="fd-row--entry">
@@ -795,7 +805,7 @@ onMounted(load);
         </div>
       </div>
 
-      <pre v-if="showJson && !definitionIsStale" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
+      <pre v-if="showJson && !definitionWithheld" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
 
       <!-- Test, Run and History are the same automation seen three ways, so they are sections of
            the Definition panel rather than panels of their own: one subject, one box. -->

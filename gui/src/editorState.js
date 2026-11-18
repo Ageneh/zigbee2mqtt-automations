@@ -74,6 +74,24 @@ export function editOpening({ creating, readFailed } = {}) {
 }
 
 /**
+ * Open the editor on the version the extension holds.
+ *
+ * The read happens before the editor opens, and the rows are seeded from what it returned. A read
+ * that failed keeps the editor shut: opening on a copy the page could not verify is the defect
+ * `editOpening` exists to prevent.
+ *
+ * @param {{creating?: boolean, read?: () => Promise<{ok: boolean, definition?: object}>}} [state]
+ *   whether this page creates a new automation, and the read that fetches the extension's copy
+ * @returns {Promise<{open: boolean, definition?: object}>} whether to open, and the copy to seed from
+ */
+export async function beginEditing({ creating, read } = {}) {
+  if (!editOpening({ creating }).readFirst) return { open: true };
+  const outcome = await read();
+  if (!outcome?.ok) return { open: false };
+  return { open: true, definition: outcome.definition };
+}
+
+/**
  * A name as a person reads it, for comparing two names on screen.
  *
  * The names are keys, so the engine keeps them apart, but two rows that read identically are a
