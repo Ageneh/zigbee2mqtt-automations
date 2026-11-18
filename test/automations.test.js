@@ -616,6 +616,28 @@ describe('W13 a run carries every action it skipped', () => {
       teardown(fixture);
     }
   });
+
+  // A scene entry reaches the run without a payload: scenes.yaml is only logged at load, never
+  // refused, so the reason used to carry `#undefined#` and a blank key was sent as the word `null`.
+  it('names a scene entry with no payload instead of printing undefined', async () => {
+    const fixture = setup({
+      scenes: { Missing: [{ entity: 'lamp' }], Blank: [{ entity: 'lamp', payload: null }] },
+    });
+    try {
+      await fixture.extension.start();
+      for (const name of ['Missing', 'Blank']) {
+        const response = request(fixture.host, 'scene_run', { name });
+        assert.equal(response.status, 'ok', JSON.stringify(response));
+        assert.equal(response.data.ran, false, JSON.stringify(response.data));
+        assert.equal(response.data.skipped.length, 1, JSON.stringify(response.data));
+        assert.doesNotMatch(response.data.skipped[0].message, /undefined|null/, 'no user-facing sentence prints undefined or null');
+        assert.match(response.data.skipped[0].message, /has no payload, so this action was skipped/);
+      }
+      assert.deepEqual(sends(fixture), [], 'a payload that is not there reached no device');
+    } finally {
+      teardown(fixture);
+    }
+  });
 });
 
 // W13: a scenes.yaml written as `{ "Name": { "entries": [...] } }` instead of the documented

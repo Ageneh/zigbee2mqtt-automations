@@ -2614,6 +2614,16 @@ class AutomationsExtension {
         skipped.push({ index, message });
         continue;
       }
+      // A scene entry reaches here without a payload: scenes.yaml is only logged at load, never
+      // refused. `String(undefined)` printed the word `undefined` into the reason, and a blank key
+      // was sent to the device as the word `null`.
+      if (action.payload === undefined || action.payload === null) {
+        const message = `action[${index}] #${action.entity}# has no payload, so this action was skipped`;
+        this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
+        this.recordError(ownerName, message, 'error', undefined, at);
+        skipped.push({ index, message });
+        continue;
+      }
       let data: ConfigActionPayload;
       // this.log.warn('Payload:', typeof action.payload, action.payload)
       if (typeof action.payload === 'string') {

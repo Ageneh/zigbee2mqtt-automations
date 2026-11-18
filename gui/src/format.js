@@ -546,10 +546,11 @@ export function humanise(text, { devices = [] } = {}) {
   const quoted = text.replace(/#([^#]+)#/g, (_, inner) => {
     const name = names.get(inner.trim().toLowerCase());
     if (name !== undefined) return `“${name}”`;
-    // An entry that names nothing used to reach this point as `#undefined#` and print the word
-    // `undefined` into a sentence a person reads. Describe it instead.
+    // A marker can wrap something that is not a name at all — a duration, a time, a scene — and a
+    // blank YAML value reaches here as `#null#`. Neither `undefined` nor `null` belongs in a
+    // sentence a person reads, and neither is a name, so describe it as the empty value it is.
     const raw = inner.trim();
-    if (raw === 'undefined' || raw === 'null') return 'an entry with no name';
+    if (raw === 'undefined' || raw === 'null') return 'an empty value';
     return `“${raw}”`;
   });
   const numbered = quoted.replace(/\b(trigger|condition|action)\[(\d+)\]/g, (_, word, index) => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, recordFollowsPress, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, loadErrorSentence, recordFollowsPress, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -130,12 +130,25 @@ describe('humanise', () => {
     assert.equal(humanise(''), '');
   });
 
-  // W13: an entry that names nothing used to reach a person as `“undefined”`. No user-facing
-  // sentence may print that word.
-  it('describes a marker that carries no name instead of printing undefined', () => {
-    assert.equal(humanise('action[0] #undefined# not found'), 'Action 1 an entry with no name not found');
-    assert.equal(humanise('action[0] #null# not found'), 'Action 1 an entry with no name not found');
+  // W13: a blank YAML value reaches the console as `#null#`, and a missing one as `#undefined#`.
+  // Neither may print its word into a sentence a person reads, and neither is a name.
+  it('describes a marker that carries no value instead of printing undefined or null', () => {
+    assert.equal(humanise('action[0] #undefined# not found'), 'Action 1 an empty value not found');
+    assert.equal(humanise('turn_off_after #null# is not a number of seconds'), 'turn off after an empty value is not a number of seconds');
     assert.doesNotMatch(humanise('action[0] #undefined# not found'), /undefined/);
+    assert.doesNotMatch(humanise('turn_off_after #null# is not a number of seconds'), /null|no name/);
+  });
+});
+
+describe('loadErrorSentence', () => {
+  // W13: the rejection the extension publishes is now read on the list and the detail page, so a
+  // blank value in the definition must not reach the owner as a name or as `null`.
+  it('names the empty value a blank definition key carries, not a name', () => {
+    const sentence = loadErrorSentence({ path: 'action[0]', message: 'turn_off_after #null# is not a number of seconds' });
+    assert.equal(
+      sentence,
+      'Not armed: the extension rejected it when it loaded it (Action 1): turn off after an empty value is not a number of seconds.',
+    );
   });
 });
 
