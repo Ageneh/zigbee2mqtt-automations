@@ -94,6 +94,25 @@ The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee
 
 A separate web console lives in `gui/`. It is a small Node service plus a Vue frontend; it never runs inside zigbee2mqtt and talks to the extension over MQTT. See [gui/README.md](gui/README.md) to run it and to configure it.
 
+## Screenshots
+
+Captures of the console running against a local broker carrying a small fixture network: the devices and groups zigbee2mqtt reports, five automations and two scenes.
+
+![The automations list: five automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
+_The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
+
+![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
+_One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit beside it, so what the engine will do next and what it did last are on the same page._
+
+![The scenes page listing two scenes and the entries each one holds](docs/screenshots/03-scenes.png)
+_Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
+
+![The discovery page of a console whose zigbee2mqtt has paired no devices yet, with the pairing panel open for use](docs/screenshots/04-discovery-nothing-paired.png)
+_Discovery before anything is paired. The pairing panel is the first thing to reach for, and it says what pressing it will do; the device, group and scene lists stay empty until zigbee2mqtt reports them._
+
+![The automations list at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
+_The same list at 390 px. The next fire, last run and last record move into the row itself instead of being dropped, which is the width someone holds while standing in front of the light that did not come on._
+
 The extension exposes the console's topic contract under your `base_topic`:
 
 | Topic                                    | Retained | Payload                                                                                                                                                                                                                                                                                                                                                                                                                                      |
