@@ -76,10 +76,12 @@ enable, disable, run and test on automations; create, run and delete on scenes;
 `POST /api/discovery/permit_join`; `POST /api/reload` — answers `403` unless the request is
 authorized. `POST /api/automations/validate` writes nothing and stays open.
 
-`GET /api/capabilities` answers `{canMutate}` from the same predicate the mutating routes apply, and
-it is a read route: a caller who may not mutate must be able to ask. The console reads it when the
-page loads and after every reconnect, so a destructive control can refuse where the person pressed
-instead of opening a dialog that ends in a `403`. Nothing is remembered across a page load.
+`GET /api/capabilities` answers `{canMutate}`, or `{canMutate: false, refusal}` with the sentence to
+show, from the same predicate the mutating routes apply, and it is a read route: a caller who may not
+mutate must be able to ask. The console reads it when the page loads and after every reconnect, so a
+destructive control can refuse where the person pressed instead of opening a dialog that ends in a
+`403`. Nothing is remembered across a page load, and a read that fails keeps the last answer: an
+unanswered re-check is not permission.
 
 Two things authorize a request, and nothing else does:
 
@@ -126,9 +128,10 @@ that packaging it needed no rewrite:
   failure, or a trigger that ran late or was missed, each in its own words and colour.
 - **Automation detail** — the definition, a test panel (trigger match and every condition, running
   nothing), a run panel, the history for that automation, and enable, disable, edit and remove.
-  Editing is structured and goes through `validate` then `save`. The trigger, conditions and actions
-  are withheld, and the card says so, when the definition this page read is not the version the
-  extension holds. Removal checks what the caller may change before it opens its confirmation.
+  Editing is structured and goes through `validate` then `save`; **Edit** re-reads the definition
+  before the editor opens, and a failed read keeps it shut. The trigger, conditions and actions are
+  withheld, and the card says so, when the definition this page read is not the version the extension
+  holds. Removal checks what the caller may change before it opens its confirmation.
 - **Scenes** — list, run, create, edit, remove.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, and a
   pairing panel that opens and closes zigbee2mqtt's permit-join window.

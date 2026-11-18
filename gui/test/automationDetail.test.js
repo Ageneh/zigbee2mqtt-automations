@@ -9,8 +9,9 @@ import { seedEditor } from '../src/editorState.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
-// markup. What a server render cannot show is a click; the behaviour behind the clicks lives in
-// definitionModel.js and is tested there.
+// markup. What a server render cannot show is a click, so the actions behind the buttons are driven
+// through `createDetailActions`, the factory exported beside the component, at the bottom of this
+// file.
 let server;
 let components;
 let firstSave;
