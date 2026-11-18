@@ -212,7 +212,8 @@ describe('AutomationDetail', () => {
       runResult: { ran: false, actions: [] },
     });
     assert.match(skipped, /nothing ran/);
-    assert.match(skipped, /Nothing was sent: every action was skipped\. See Last error for which\./);
+    assert.match(skipped, /Nothing was sent: every action was skipped\./);
+    assert.doesNotMatch(skipped, /See Last error for which/);
     assert.doesNotMatch(skipped, /conditions did not pass/);
   });
 

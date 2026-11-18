@@ -294,7 +294,8 @@ export function definitionStaleness({ published, loadedHash, operation, saving }
  * different facts, and the summary alone cannot tell them apart. A caller that holds a definition
  * whose `active` is off names that copy through `context.definitionActive`, so the sentence reads as
  * that copy's word; a copy that reads on cannot tell a definition disabled since it was read from one
- * the engine rejected at load, so the sentence names both and points at Edit.
+ * the engine rejected at load, so the sentence names both. Where the reader is already on the
+ * automation's page (`context.inPlace`) it sends them to Edit; the list sends them to the automation.
  *
  * A stamp is shown as current only when it is ahead of `now` and the state it came with is live. A
  * stamp that has passed reads as what it was, and a stamp from a state the console has stopped
@@ -302,10 +303,10 @@ export function definitionStaleness({ published, loadedHash, operation, saving }
  *
  * @param {Record<string, any>|undefined} summary one automation summary as the extension publishes it
  * @param {number} [now] the instant "in the past" is judged against, in epoch milliseconds
- * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean, hasConnected?: boolean}} [context] what the
+ * @param {{definitionActive?: boolean, executeOnce?: boolean, stale?: boolean, hasConnected?: boolean, inPlace?: boolean}} [context] what the
  *   caller knows beyond the summary: the definition's `active`, its `execute_once`, whether the
- *   state the summary came with has stopped being republished, and whether a connection was ever
- *   established
+ *   state the summary came with has stopped being republished, whether a connection was ever
+ *   established, and whether the reader is already on the automation's own page
  * @returns {{at?: string, past?: boolean, stale?: boolean, reason?: string, short?: string, unexplained?: boolean}} the published
  *   instant, or why there is none; `unexplained` marks a missing next fire the summary gives no reason for
  */
@@ -325,10 +326,13 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     }
     // A definition that reads active while the extension publishes inactive is two facts the page
     // cannot tell apart: disabled since this copy was read, or rejected when the extension loaded
-    // it. The copy is the one the extension holds in the second case, so the page says both causes
-    // and sends the reader to Edit to see which, the same sentence the list already shows.
+    // it. The copy is the one the extension holds in the second case, so the sentence names both
+    // causes. On the automation's own page the reader opens Edit to see which; in the list they
+    // open the automation first.
     return {
-      reason: 'Not armed: it is disabled in its definition or the extension rejected it when it loaded it. Open it to see which.',
+      reason: context.inPlace === true
+        ? 'Not armed: it is disabled in its definition, or the extension rejected it when it loaded it. Open Edit to see which.'
+        : 'Not armed: it is disabled in its definition or the extension rejected it when it loaded it. Open it to see which.',
       short: 'inactive',
     };
   }

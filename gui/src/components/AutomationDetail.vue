@@ -497,8 +497,8 @@ const definitionWithheld = computed(() => staleness().withheld);
 const staleNote = computed(() => staleness().note);
 const pendingFor = computed(() => props.summary?.pending_for);
 // What the definition on disk says about `active`, once it has loaded. Beside the engine's published
-// `active` it tells a disabled automation (the owner turned it off) from a rejected one (the owner
-// left it on and the engine refused to arm it).
+// `active` it names a definition whose own `active` is off; a copy that reads on cannot tell a
+// definition disabled since it was read from one the engine refused to arm, so the sentence names both.
 const definitionActive = computed(() => (definition.value ? definition.value.active !== false : undefined));
 // Whether the definition this page read is a one-shot, once it has loaded. A stale copy says nothing
 // about the version the extension holds, so nothing the card states about a run's cost may read it.
@@ -509,9 +509,9 @@ const executeOnce = computed(() => (definitionIsStale.value ? undefined : defini
 // only while nothing has been published.
 const armed = computed(() => (props.summary ? props.summary.active !== false : active.value));
 // What the header pill says. `disabled` needs both sources to agree. A published-inactive summary
-// beside a definition that is on is a guess at a refusal, so the pill says only "not armed" and the
-// card says the rest and says it is last known. A stale copy cannot make that guess: it describes a
-// version the extension no longer holds.
+// beside a definition that is on cannot say which cause it is, so the pill says only "not armed" and
+// the card names both. A stale copy cannot say either: it describes a version the extension no
+// longer holds.
 const statusLabel = computed(() => {
   if (armed.value) return 'active';
   return props.summary && !definitionIsStale.value && definitionActive.value === true ? 'not armed' : 'disabled';
@@ -542,6 +542,7 @@ const nextFire = computed(() =>
     executeOnce: executeOnce.value,
     stale: props.stale,
     hasConnected: props.hasConnected,
+    inPlace: true,
   }),
 );
 
@@ -592,7 +593,7 @@ const describedRun = computed(() => toList(runResult.value?.actions).map((action
 // them apart, so the note names the cause that happened rather than guessing conditions.
 const runStopNote = computed(() => {
   if (runResult.value?.conditions_failed === true) return 'The conditions did not pass, so nothing ran.';
-  return 'Nothing was sent: every action was skipped. See Last error for which.';
+  return 'Nothing was sent: every action was skipped.';
 });
 
 function toList(value) {

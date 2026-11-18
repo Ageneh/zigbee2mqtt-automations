@@ -331,9 +331,10 @@ describe('a disabled automation and a rejected one are told apart (objection 8)'
     const html = await render(components.AutomationDetail, { name: 'wake up', summary: INACTIVE_SUMMARY, definition: TIME_DEFINITION, now: NOW });
     assert.match(
       text(html),
-      /next fire Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\./,
+      /next fire Not armed: it is disabled in its definition, or the extension rejected it when it loaded it\. Open Edit to see which\./,
     );
     assert.doesNotMatch(html, /not the definition the extension holds/);
+    assert.doesNotMatch(html, /Open it to see which/);
     assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.doesNotMatch(html, />\s*active\s*</);
   });
@@ -344,5 +345,6 @@ describe('a disabled automation and a rejected one are told apart (objection 8)'
       html,
       /title="Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\."/,
     );
+    assert.doesNotMatch(html, /Open Edit to see which/);
   });
 });
