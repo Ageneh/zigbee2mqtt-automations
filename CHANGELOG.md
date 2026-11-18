@@ -87,6 +87,25 @@ component it belongs to.
 - [console]: A scene card no longer calls a scene empty when its entries could not be read. A failed
   read says the entries could not be read and points at the error above; a read still in flight says
   it is still reading after ten seconds and names the extension as the side it waits on.
+- [console]: **Five console sentences now state what the engine actually does.** The execute-once
+  checkbox said "Run once, then remove itself", but the engine keeps the definition in
+  `automations.yaml`, unregisters its triggers and shows it spent; the label says "Run once, then stop
+  until re-armed". The scene Remove dialog said automations that run the scene will then fail; the
+  action is skipped, an error is recorded and the rest of each automation still runs, and the dialog
+  says that. The pairing pill kept claiming the window was open at 0:00 left for a window whose end
+  was behind the clock, with Close enabled and Open disabled; that window now reads `expired`, offers
+  no Close and allows Open. The Discovery panel said "No groups reported" and "No scenes reported by
+  Zigbee2MQTT" while zigbee2mqtt was not answering; both say nothing was read from it yet, as the
+  Devices section already did.
+- [console]: **The event feed keeps two genuine events identical in every field.** Deduplication ran
+  over the whole feed by content, so a retry storm or the same error fired twice inside one
+  millisecond collapsed to one row. A history replay is now deduplicated against the live feed only,
+  never live against live and never history against history, and rows are keyed by the record rather
+  than its content so both render.
+- [console]: **The feed lists the newer arrival first inside one millisecond.** The list is
+  newest-first but sorted by timestamp alone, so a tie left the older arrival above the newer one. A
+  live arrival now goes above an older one that shares its stamp, and the history, which the service
+  serves oldest-first, is walked backwards so its ties order the same way.
 
 ### Added
 
