@@ -801,7 +801,7 @@ onMounted(load);
         </div>
         <div v-if="!runResult" class="fd-note">
           Press Run now to execute this automation immediately.
-          <template v-if="definition?.execute_once === true">
+          <template v-if="!definitionIsStale && definition?.execute_once === true">
             It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
           </template>
         </div>
