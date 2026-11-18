@@ -476,6 +476,11 @@ type AutomationRuntime = {
   last_error?: AutomationError;
 };
 
+// One action a run did not send, and why. A run carries every skip the way it carries every action
+// that ran: the single `last_error` record holds only the latest one, so a run with two removed
+// devices would otherwise report the second and say nothing about the first.
+type SkippedAction = { index: number; message: string };
+
 type AutomationEventType = 'triggered' | 'conditions_failed' | 'ran' | 'error' | 'missed' | 'not_armed';
 
 type AutomationEventRecord = {
@@ -485,6 +490,9 @@ type AutomationEventRecord = {
   trigger?: Record<string, unknown>;
   conditions?: Array<{ index: number; result: boolean; detail?: string }>;
   actions?: Array<Record<string, unknown>>;
+  // Every action the run skipped, in definition order. Absent when the run skipped none, so a run
+  // that sent everything it had keeps the shape it always published.
+  skipped?: SkippedAction[];
   error?: string;
   // Why an automation is not armed today, in plain words. Only a `not_armed` record carries it: a
   // sun event that does not happen on today's date leaves nothing to arm, and this is the sentence
@@ -509,6 +517,10 @@ type AutomationSummary = {
   pending_for?: { started: string; fires_at: string };
   last_run?: { at: string; outcome: string };
   last_error?: AutomationError;
+  // Set when the extension refused to register this automation at load: the first problem, in the
+  // same shape the reload answer reports. Without it the console can only say an automation is
+  // "inactive", which is also what a deliberately disabled one says.
+  load_error?: ValidationIssue;
   // The hash of the definition the extension holds, which is what `next_fire` was computed from.
   // A page that read the definition earlier compares it with its own copy, so it never pairs one
   // version's trigger line with another version's next fire.
@@ -619,6 +631,9 @@ class AutomationsExtension {
   // without losing the entries it does not touch.
   private definitions: ConfigAutomations = {};
   private readonly failedRegistrations = new Set<string>();
+  // Why each of those was refused, so the published summary can carry the reason the owner needs
+  // instead of the bare word "inactive". Kept in step with `failedRegistrations`.
+  private readonly loadErrors = new Map<string, ValidationIssue>();
   // execute_once automations that already ran, as the file ONCE_FILE holds them.
   private spentOnce: Record<string, SpentOnce> = {};
   private readonly runtime = new Map<string, AutomationRuntime>();
@@ -717,7 +732,20 @@ class AutomationsExtension {
     Object.entries(configScenes).forEach(([key, configScene]) => {
       const actions = toArray(configScene);
       this.logger.info(`[Scenes] Registering scene [${key}]`);
-      for (const action of actions) {
+      // The documented shape is a list of entries. A scene written as `{ "Name": { "entries": [...] } }`
+      // is read as one entry that wraps the list, so it loaded without a word and then rendered and
+      // ran as an entry that names nothing. Say what is wrong instead.
+      if (configScene && typeof configScene === 'object' && !Array.isArray(configScene) && (configScene as { entries?: unknown }).entries !== undefined) {
+        this.logger.error(
+          `[Scenes] Config validation error for [${key}]: the scene is written as an object with an entries list, but a scene is a list of entries; write the entries directly under the scene name`,
+        );
+        return;
+      }
+      for (const [index, action] of actions.entries()) {
+        if (!action || typeof action !== 'object') {
+          this.logger.error(`[Scenes] Config validation error for [${key}]: entry ${index + 1} is not an object`);
+          continue;
+        }
         if (action.entity) {
           if (!this.zigbee.resolveEntity(action.entity)) {
             this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# not found`);
@@ -727,6 +755,10 @@ class AutomationsExtension {
           }
         } else if (action.scene) {
           this.logger.info(`[Scenes] - scene #${action.scene}#`);
+        } else {
+          // An entry that names neither is not runnable and must not pass silently: it renders as
+          // `ENTRY 1 — no detail` and, before this, ran as `Action 1 "undefined" not found`.
+          this.logger.error(`[Scenes] Config validation error for [${key}]: entry ${index + 1} has neither an entity nor a scene`);
         }
         // A string duration becomes NaN and Node runs the turn-off after 1 ms (FIX-17).
         if (action.turn_off_after !== undefined && !isDurationInSeconds(action.turn_off_after)) {
@@ -827,23 +859,27 @@ class AutomationsExtension {
   private registerAutomation(key: string, configAutomation: ConfigAutomations[string]): void {
     if (!configAutomation || typeof configAutomation !== 'object') {
       this.failedRegistrations.add(key);
+      this.loadErrors.set(key, { path: '', message: 'automation body is empty' });
       this.logger.error(`[z2auto] Config validation error for [${key}]: automation body is empty`);
       return;
     }
     // An inactive automation is a valid definition that is deliberately not registered.
     if (configAutomation.active === false) {
       this.failedRegistrations.delete(key);
+      this.loadErrors.delete(key);
       this.logger.info(`[z2auto] Automation [${key}] not registered since active is false`);
       return;
     }
     const issues = this.validateAutomation(configAutomation, true);
     if (issues.length > 0) {
       this.failedRegistrations.add(key);
+      this.loadErrors.set(key, issues[0]);
       // Log the first issue, as load always did: one error line per automation.
       this.logger.error(`[z2auto] Config validation error for [${key}]: ${issues[0].message}`);
       return;
     }
     this.failedRegistrations.delete(key);
+    this.loadErrors.delete(key);
     this.warnAboutLegacySpans(key, configAutomation);
 
     const actions = toArray(configAutomation.action);
@@ -1410,6 +1446,7 @@ class AutomationsExtension {
       if (list.length === 0) delete this.timeAutomations[key];
     }
     this.failedRegistrations.delete(name);
+    this.loadErrors.delete(name);
   }
 
   /**
@@ -1433,6 +1470,7 @@ class AutomationsExtension {
     this.timeAutomations = {};
     this.pendingFor.clear();
     this.failedRegistrations.clear();
+    this.loadErrors.clear();
   }
 
   private instancesOf(name: string): EventAutomation[] {
@@ -1522,6 +1560,10 @@ class AutomationsExtension {
     const runtime = this.runtime.get(name);
     if (runtime?.last_run) summary.last_run = runtime.last_run;
     if (runtime?.last_error) summary.last_error = runtime.last_error;
+    // A refused automation is published with the reason it was refused, so the console can say why
+    // instead of listing it as merely inactive beside one the owner switched off.
+    const loadError = this.loadErrors.get(name);
+    if (loadError) summary.load_error = loadError;
     // Published beside the next fire it was computed from, so a page can tell whether the trigger
     // line it read earlier still describes the definition behind that fire.
     if (this.definitions[name] !== undefined) summary.definition_hash = this.hashOf(this.definitions[name]);
@@ -1777,14 +1819,17 @@ class AutomationsExtension {
     const [instance] = this.instancesOf(name);
     if (instance === undefined) throw new RequestError(`automation ${name} is not registered`, 'not_active');
     const stoppedByCondition = honourConditions && instance.condition.some((condition) => !this.checkCondition(instance, condition));
-    const executed = stoppedByCondition ? [] : this.runActions(instance, instance.action);
     if (stoppedByCondition) {
       // `actions: []` alone cannot say a condition stopped the run: an automation whose every
       // action was skipped answers the same shape. The flag is what lets the console name the right
       // cause instead of blaming conditions that did not exist.
       return { ran: false, actions: [], conditions_failed: true };
     }
-    return { ran: executed.length > 0, actions: executed };
+    const { executed, skipped } = this.runActions(instance, instance.action);
+    // The skipped actions ride with the ones that ran, so the panel can name every action a run did
+    // not send rather than the last one alone. Absent when nothing was skipped, which keeps the
+    // answer's shape for a run that sent everything it had.
+    return skipped.length > 0 ? { ran: executed.length > 0, actions: executed, skipped } : { ran: executed.length > 0, actions: executed };
   }
 
   private opHistory(payload: Record<string, unknown>): unknown {
@@ -1842,8 +1887,8 @@ class AutomationsExtension {
   private opSceneRun(payload: Record<string, unknown>): unknown {
     const name = this.requireName(payload);
     if (!this.scenes[name]) throw new RequestError(`unknown scene ${name}`, 'not_found');
-    const executed = this.runActions({ name } as EventAutomation, toArray(this.scenes[name]) as ConfigAction[]);
-    return { ran: executed.length > 0, actions: executed };
+    const { executed, skipped } = this.runActions({ name } as EventAutomation, toArray(this.scenes[name]) as ConfigAction[]);
+    return skipped.length > 0 ? { ran: executed.length > 0, actions: executed, skipped } : { ran: executed.length > 0, actions: executed };
   }
 
   private opReload(): unknown {
@@ -2512,8 +2557,14 @@ class AutomationsExtension {
     return evaluation.result;
   }
 
-  private runActions(automation: EventAutomation, actions: ConfigAction[], ownerName = automation.name, at = new Date().toISOString()): Array<Record<string, unknown>> {
+  private runActions(
+    automation: EventAutomation,
+    actions: ConfigAction[],
+    ownerName = automation.name,
+    at = new Date().toISOString(),
+  ): { executed: Array<Record<string, unknown>>; skipped: SkippedAction[] } {
     const executed: Array<Record<string, unknown>> = [];
+    const skipped: SkippedAction[] = [];
     for (const [index, action] of actions.entries()) {
       // Check if action is scene and run it. A numeric scene name is a valid YAML scalar and must
       // not fall through to the entity path, where resolveEntity(undefined) throws (T-40).
@@ -2529,11 +2580,25 @@ class AutomationsExtension {
           const message = `action[${index}] scene #${sceneName}# not found, so this action was skipped`;
           this.logger.error(`[z2auto] ${message}`);
           this.recordError(ownerName, message, 'error', undefined, at);
+          skipped.push({ index, message });
           continue;
         }
         this.log.warning(`Executing scene: ${sceneName}`);
         executed.push({ scene: sceneName });
-        this.runActions({ name: sceneName } as EventAutomation, toArray(sceneActions) as ConfigAction[], ownerName, at);
+        // A skip inside the scene belongs to the run that asked for it, so the entries it could not
+        // send are carried up and listed with the actions of the definition that named the scene.
+        skipped.push(...this.runActions({ name: sceneName } as EventAutomation, toArray(sceneActions) as ConfigAction[], ownerName, at).skipped);
+        continue;
+      }
+
+      // An entry with neither an entity nor a scene names nothing to send. The old path reached
+      // resolveEntity(undefined) and printed `#undefined#` into a user-facing sentence, so this one
+      // describes the entry as what it is instead.
+      if (action.entity === undefined) {
+        const message = `action[${index}] has neither an entity nor a scene, so this action was skipped`;
+        this.logger.error(`[z2auto] ${message}`);
+        this.recordError(ownerName, message, 'error', undefined, at);
+        skipped.push({ index, message });
         continue;
       }
 
@@ -2546,6 +2611,7 @@ class AutomationsExtension {
         const message = `action[${index}] #${action.entity}# not found, so this action was skipped`;
         this.logger.error(`[z2auto] ${message}`);
         this.recordError(ownerName, message, 'error', undefined, at);
+        skipped.push({ index, message });
         continue;
       }
       let data: ConfigActionPayload;
@@ -2564,6 +2630,7 @@ class AutomationsExtension {
           const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
           this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
           this.recordError(ownerName, message, 'error', undefined, at);
+          skipped.push({ index, message });
           continue;
         }
       } else if (typeof action.payload === 'object') {
@@ -2572,6 +2639,7 @@ class AutomationsExtension {
         const message = `action[${index}] #${action.entity}# has payload #${String(action.payload)}#, which is not turn_on, turn_off, toggle or an object, so this action was skipped`;
         this.logger.error(`[z2auto] Run automation [${automation.name}] ${message}`);
         this.recordError(ownerName, message, 'error', undefined, at);
+        skipped.push({ index, message });
         continue;
       }
       if (action.logger === 'info') this.logger.info(`[z2auto] Run automation [${automation.name}] send ${this.payloadStringify(data)} to entity #${action.entity}#`);
@@ -2599,9 +2667,13 @@ class AutomationsExtension {
     }
     if (automation.name) {
       this.recordRun(automation.name, executed.length > 0 ? 'ran' : 'nothing_to_do', at);
-      this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'ran', actions: executed });
+      // Every action the run skipped is carried beside the ones that ran, so the panel can list each
+      // of them instead of the one record `last_error` still holds.
+      const event: AutomationEventRecord = { at: new Date().toISOString(), name: automation.name, type: 'ran', actions: executed };
+      if (skipped.length > 0) event.skipped = skipped;
+      this.emitEvent(event);
     }
-    return executed;
+    return { executed, skipped };
   }
 
   /**

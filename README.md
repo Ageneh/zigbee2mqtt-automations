@@ -177,6 +177,8 @@ Welcome light:
 
 A one-shot that ran is remembered in `automations-once.yaml`, next to `automations.yaml` in the zigbee2mqtt data directory (`/data` in the add-on image). A restart of zigbee2mqtt or a `reload` keeps it spent. Saving the automation from the console, removing it, or changing its definition in `automations.yaml` makes it a new one-shot that runs once more. A multi-trigger automation remembers each trigger on its own.
 
+The spent state is the only thing that survives a restart. The console's last-run history does not: the last run time, its outcome and the last error or note are kept in memory, so after zigbee2mqtt restarts the list shows them empty until the automation runs again.
+
 ### The automation is run at sunset time at the coordinates and elevation specified
 
 ```yaml

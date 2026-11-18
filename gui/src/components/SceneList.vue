@@ -42,6 +42,11 @@ export function sceneButtonLabel(verb, name) {
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described entry
  */
 export function describeEntry(entry) {
+  // An entry that names neither an entity nor a scene is not runnable, and it used to render as
+  // `no detail`: describe it as what it is, in the same words the extension's own reason uses.
+  if (entry && typeof entry === 'object' && entry.entity === undefined && entry.scene === undefined) {
+    return { identifier: '', parts: [{ key: '', value: 'neither an entity nor a scene' }] };
+  }
   const described = describeAction(entry);
   const preset = typeof entry?.payload === 'string' ? humanise(entry.payload) : '';
   if (preset === '') return described;
@@ -159,18 +164,25 @@ const showEmptyLine = computed(
   () => props.scenes.length === 0 && (props.listState === 'empty' || props.listState === 'ready'),
 );
 
-// Why the scene's run sent nothing, read from the summary the extension republished after it. The
-// reason is announced whatever the run's own `ran` flag says: a scene whose every entry was skipped
-// answers `ran: false`, and a scene that sent some entries still has one to explain.
-const runReason = computed(() => {
-  if (!runResult.value) return undefined;
+// Why the scene's run sent nothing: every entry the run carried as skipped, in entry order, so a
+// scene with two removed devices names both rather than the last one the single record kept. The
+// reasons are announced whatever the run's own `ran` flag says: a scene whose every entry was
+// skipped answers `ran: false`, and a scene that sent some entries still has one to explain.
+const runReasons = computed(() => {
+  if (!runResult.value) return [];
+  const carried = Array.isArray(runResult.value.result?.skipped)
+    ? runResult.value.result.skipped.map((entry) => humanise(entry?.message, { devices: props.discovery?.devices })).filter((text) => text !== '')
+    : [];
+  if (carried.length > 0) return carried;
+  // An extension that predates the carried list publishes only the one record, read from the
+  // summary it republished after the run.
   const summary = sceneSummary(runResult.value.name);
-  if (!summary || !recordFollowsPress(summary, runResult.value.before)) return undefined;
+  if (!summary || !recordFollowsPress(summary, runResult.value.before)) return [];
   // The engine never clears a record, so one older than the last run was followed by a run that
   // did not write it; it is history, not this run's reason.
   const record = summary.last_error;
-  if (!record || errorKind(record) !== 'error' || !errorIsCurrent(summary)) return undefined;
-  return humanise(record.message, { devices: props.discovery?.devices });
+  if (!record || errorKind(record) !== 'error' || !errorIsCurrent(summary)) return [];
+  return [humanise(record.message, { devices: props.discovery?.devices })];
 });
 
 /**
@@ -517,7 +529,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
             {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
           </span>
           <span class="fd-muted"> {{ plural(runResult.result?.actions?.length ?? 0, 'action', 'actions') }} sent </span>
-          <span v-if="runReason" class="fd-muted">· {{ runReason }}</span>
+          <span v-for="(reason, index) in runReasons" :key="`sk${index}`" class="fd-muted">· {{ reason }}</span>
         </div>
       </div>
     </div>

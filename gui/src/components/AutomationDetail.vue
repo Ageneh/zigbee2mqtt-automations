@@ -618,28 +618,36 @@ const lastRecord = computed(() => {
 // The pill the record wears, by the one rule the list also reads.
 const lastRecordPill = computed(() => (lastRecord.value ? errorPill(props.summary) : ''));
 
-// The reason this run recorded, read from the summary it republished. The record must not be one the
-// page already held when Run was pressed, because the state frame arrives after the run's own answer
-// and the summary on screen is otherwise the pre-run one; and it must be at least as new as the
-// current last run, so an older error the engine never clears is not read out as this run's reason.
-// A run can record a skip and still report actions: a scene action counts as run before its entries
-// do, so the response's `ran` flag cannot decide whether there is a reason.
-const runSkipReason = computed(() => {
-  if (!runResult.value || runResult.value.conditions_failed === true) return '';
-  if (!recordFollowsPress(props.summary, summaryBeforeRun.value)) return '';
+// Every action this run skipped, in the order the definition holds them. The run carries them beside
+// the ones that ran, so a run that skipped two actions names both rather than the last one the single
+// `last_error` record kept. A run can skip and still report actions: a scene action counts as run
+// before its entries do, so the response's `ran` flag cannot decide whether there is a reason.
+const runSkipReasons = computed(() => {
+  if (!runResult.value || runResult.value.conditions_failed === true) return [];
+  const carried = toList(runResult.value.skipped)
+    .map((entry) => readable(entry?.message))
+    .filter((text) => text !== '');
+  if (carried.length > 0) return carried;
+  // An extension that predates the carried list publishes only the one record. Its reason is still
+  // this run's when the record is newer than the summary the page held at the press and at least as
+  // new as the last run, so the sentence it always gave survives.
+  if (!recordFollowsPress(props.summary, summaryBeforeRun.value)) return [];
   const record = lastRecord.value;
-  if (!record || record.kind !== 'error' || !errorIsCurrent(props.summary)) return '';
-  return record.text;
+  if (!record || record.kind !== 'error' || !errorIsCurrent(props.summary)) return [];
+  return [record.text];
 });
 
 // A run that sent nothing has two unrelated causes, and the response's `actions: []` is the same
 // for both: a condition stopped it, or every action was skipped. Only the engine's own flag tells
 // them apart, so the note names the cause that happened rather than guessing conditions. The note
-// is the live region's text, so a skipped run's reason is announced with the outcome.
-const runStopNote = computed(() => {
+// is the live region's text, so a skipped run's reasons are announced with the outcome, one after
+// another, and a run that skipped one action still reads exactly as it always did.
+const runStopText = computed(() => {
   if (runResult.value?.conditions_failed === true) return 'The conditions did not pass, so nothing ran.';
-  const note = 'Nothing was sent: every action was skipped.';
-  return runSkipReason.value ? `${note} ${runSkipReason.value}` : note;
+  const reasons = runSkipReasons.value.map((reason) => reason.replace(/[.]$/, ''));
+  const tail = reasons.length > 0 ? ` ${reasons.join('. ')}.` : '';
+  if (runResult.value?.ran === true) return tail.trim();
+  return `Nothing was sent: every action was skipped.${tail}`;
 });
 
 function toList(value) {
@@ -1007,8 +1015,7 @@ onMounted(load);
           <div class="fd-row">
             <span class="fd-pill" :class="runResult.ran ? 'fd-pill--ok' : 'fd-pill--warn'">{{ runResult.ran ? 'ran' : 'nothing ran' }}</span>
           </div>
-          <div v-if="!runResult.ran" class="fd-note">{{ runStopNote }}</div>
-          <div v-else-if="runSkipReason" class="fd-note">{{ runSkipReason }}</div>
+          <div v-if="runStopText" class="fd-note">{{ runStopText }}</div>
           <div v-for="(described, index) in describedRun" :key="`ra${index}`" class="fd-row--entry">
             <span class="fd-entry-label">{{ actionLabel(index) }}</span>
             <div>

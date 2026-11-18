@@ -319,6 +319,24 @@ export function definitionStaleness({ published, loadedHash, operation, saving }
 }
 
 /**
+ * The sentence for an automation the extension refused to register at load, from the record the
+ * summary publishes. The path names the part of the definition that is wrong, in the same words the
+ * console uses for every other engine path, so the reason reads as `Trigger 1` rather than
+ * `trigger[0]`.
+ *
+ * @param {{path?: string, message?: string}|undefined} loadError the published rejection, if any
+ * @returns {string|undefined} the sentence, or undefined when the extension published no rejection
+ */
+export function loadErrorSentence(loadError) {
+  if (!loadError || typeof loadError !== 'object') return undefined;
+  const message = humanise(loadError.message);
+  if (message === '') return undefined;
+  const where = typeof loadError.path === 'string' && loadError.path !== '' ? ` (${humanise(loadError.path)})` : '';
+  const sentence = message.replace(/[.!?]$/, '');
+  return `Not armed: the extension rejected it when it loaded it${where}: ${sentence}.`;
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the
@@ -332,6 +350,8 @@ export function definitionStaleness({ published, loadedHash, operation, saving }
  * that copy's word; a copy that reads on cannot tell a definition disabled since it was read from one
  * the engine rejected at load, so the sentence names both. Where the reader is already on the
  * automation's page (`context.inPlace`) it sends them to Edit; the list sends them to the automation.
+ * A summary that carries `load_error` settles it: the extension refused it and said why, so the
+ * sentence says why instead of offering both causes.
  *
  * A stamp is shown as current only when it is ahead of `now` and the state it came with is live. A
  * stamp that has passed reads as what it was, and a stamp from a state the console has stopped
@@ -360,6 +380,10 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
         short: 'disabled',
       };
     }
+    // The extension says why it refused this automation, so the page can say it too: an owner who
+    // mistyped a trigger otherwise reads the bare word "inactive" and thinks it was switched off.
+    const rejected = loadErrorSentence(summary.load_error);
+    if (rejected !== undefined) return { reason: rejected, short: 'rejected' };
     // A definition that reads active while the extension publishes inactive is two facts the page
     // cannot tell apart: disabled since this copy was read, or rejected when the extension loaded
     // it. The copy is the one the extension holds in the second case, so the sentence names both
@@ -521,7 +545,12 @@ export function humanise(text, { devices = [] } = {}) {
   const names = deviceNames(devices);
   const quoted = text.replace(/#([^#]+)#/g, (_, inner) => {
     const name = names.get(inner.trim().toLowerCase());
-    return `“${name ?? inner}”`;
+    if (name !== undefined) return `“${name}”`;
+    // An entry that names nothing used to reach this point as `#undefined#` and print the word
+    // `undefined` into a sentence a person reads. Describe it instead.
+    const raw = inner.trim();
+    if (raw === 'undefined' || raw === 'null') return 'an entry with no name';
+    return `“${raw}”`;
   });
   const numbered = quoted.replace(/\b(trigger|condition|action)\[(\d+)\]/g, (_, word, index) => {
     return `${word[0].toUpperCase()}${word.slice(1)} ${Number(index) + 1}`;

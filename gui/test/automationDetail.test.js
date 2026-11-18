@@ -316,6 +316,52 @@ describe('AutomationDetail', () => {
     assert.match(region, /Nothing was sent: every action was skipped\. Action 1 “lamp hall” not found, so this action was skipped/);
   });
 
+  // W13: the run carries every skip, so a run with two removed devices names both rather than the
+  // last one the single record kept.
+  it('announces every skipped action, not only the last', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: {
+        trigger: [{ entity: 'lamp_hall' }],
+        action: [
+          { entity: 'lamp_hall', payload: 'toggle' },
+          { entity: 'desk', payload: 'toggle' },
+        ],
+      },
+      runResult: {
+        ran: false,
+        actions: [],
+        skipped: [
+          { index: 0, message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+          { index: 1, message: 'action[1] #desk# not found, so this action was skipped' },
+        ],
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(
+      region,
+      /Nothing was sent: every action was skipped\. Action 1 “lamp hall” not found, so this action was skipped\. Action 2 “desk” not found, so this action was skipped\./,
+    );
+  });
+
+  // The positive control: a run that skipped one action reads exactly as it did before the list was
+  // carried, sentence and all.
+  it('still reads one skipped action exactly as it did', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_kitchen', payload: 'toggle' }] },
+      runResult: {
+        ran: false,
+        actions: [],
+        skipped: [{ index: 0, message: 'action[0] #lamp_kitchen# not found, so this action was skipped' }],
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Nothing was sent: every action was skipped\. Action 1 “lamp kitchen” not found, so this action was skipped\./);
+  });
+
   // A scene action counts as run before its entries do, so a run whose only action is a scene that
   // skipped every entry answers ran:true while nothing was sent. The reason still belongs to this
   // run, and the region must announce it rather than leave it to the card outside the live region.

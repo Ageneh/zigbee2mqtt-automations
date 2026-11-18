@@ -129,6 +129,14 @@ describe('humanise', () => {
     assert.equal(humanise(undefined), '');
     assert.equal(humanise(''), '');
   });
+
+  // W13: an entry that names nothing used to reach a person as `“undefined”`. No user-facing
+  // sentence may print that word.
+  it('describes a marker that carries no name instead of printing undefined', () => {
+    assert.equal(humanise('action[0] #undefined# not found'), 'Action 1 an entry with no name not found');
+    assert.equal(humanise('action[0] #null# not found'), 'Action 1 an entry with no name not found');
+    assert.doesNotMatch(humanise('action[0] #undefined# not found'), /undefined/);
+  });
 });
 
 describe('kindLabel', () => {

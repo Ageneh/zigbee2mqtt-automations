@@ -381,7 +381,10 @@ describe('W12 a skipped action records why, in the summary the console reads', (
       await fixture.extension.start();
       const response = request(fixture.host, 'run', { name: 'odd' });
       assert.equal(response.status, 'ok', JSON.stringify(response));
-      assert.deepEqual(response.data, { ran: false, actions: [] }, 'the run answers the shape it always did');
+      assert.equal(response.data.ran, false, JSON.stringify(response));
+      assert.deepEqual(response.data.actions, [], 'the refused action sent nothing');
+      assert.equal(response.data.skipped.length, 1, 'the run carries the skip beside the actions that ran');
+      assert.equal(response.data.skipped[0].index, 0);
       assert.deepEqual(sends(fixture), [], 'a refused payload reached no device');
       const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'odd');
       assert.match(summary.last_error.message, /action\[0\]/, JSON.stringify(summary));
@@ -520,7 +523,9 @@ describe('W12 a skipped action records why, in the summary the console reads', (
       fixture.host.byId.delete('0x002');
       const response = request(fixture.host, 'scene_run', { name: 'Evening' });
       assert.equal(response.status, 'ok', JSON.stringify(response));
-      assert.deepEqual(response.data, { ran: false, actions: [] }, 'the run answers the shape it always did');
+      assert.equal(response.data.ran, false, JSON.stringify(response));
+      assert.deepEqual(response.data.actions, [], 'no entry reached a device');
+      assert.equal(response.data.skipped.length, 1, 'the scene run carries its skip');
       const scene = latestState(fixture.host).scenes.find((entry) => entry.name === 'Evening');
       assert.match(scene.last_error.message, /action\[0\]/, JSON.stringify(scene));
       assert.match(scene.last_error.message, /desk/, JSON.stringify(scene));
@@ -542,6 +547,138 @@ describe('W12 a skipped action records why, in the summary the console reads', (
       const scene = latestState(fixture.host).scenes.find((entry) => entry.name === 'Evening');
       assert.equal(scene.last_run.outcome, 'ran', JSON.stringify(scene));
       assert.equal(scene.last_error, undefined, 'a scene run that sent its entries records no error');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+// W13: a run that skipped several actions published only the last one, because one `last_error`
+// record is overwritten per skip. The run now carries every skip beside the actions that ran, and
+// the single record stays for a genuine error, exactly as it was.
+describe('W13 a run carries every action it skipped', () => {
+  it('names every skipped action, not only the last', async () => {
+    const fixture = setup({
+      automations: {
+        pair: {
+          trigger: { entity: 'lamp', state: 'ON' },
+          action: [
+            { entity: 'lamp', payload: 'turn_on' },
+            { entity: 'desk', payload: 'turn_on' },
+            { entity: 'sensor', payload: 'turn_on' },
+          ],
+        },
+      },
+    });
+    try {
+      await fixture.extension.start();
+      // Two devices leave zigbee2mqtt after the definition was written.
+      fixture.host.byId.delete('0x002');
+      fixture.host.byId.delete('0x003');
+      const response = request(fixture.host, 'run', { name: 'pair' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.deepEqual(response.data.actions, [{ entity: 'lamp', payload: { state: 'ON' } }], 'the remaining action still ran');
+      assert.deepEqual(
+        response.data.skipped.map((entry) => entry.index),
+        [1, 2],
+        'every skip rides with the run, in definition order',
+      );
+      assert.match(response.data.skipped[0].message, /desk/);
+      assert.match(response.data.skipped[1].message, /sensor/);
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'pair');
+      assert.match(summary.last_error.message, /sensor/, 'the one record keeps the last skip, as it always did');
+      const event = fixture.host.published
+        .filter((entry) => entry.topic === 'automations/event')
+        .map((entry) => JSON.parse(entry.payload))
+        .filter((record) => record.type === 'ran')
+        .pop();
+      assert.equal(event.skipped.length, 2, 'the run event carries every skip too');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // A skip inside a scene belongs to the run that asked for the scene, so the entries it could not
+  // send are listed with the actions of the definition that named it.
+  it('carries a skipped scene entry up to the run that named the scene', async () => {
+    const fixture = setup({
+      automations: { evening: { trigger: { time: '18:00:00' }, action: [{ scene: 'Evening' }] } },
+      scenes: { Evening: [{ entity: 'desk', payload: 'turn_on' }] },
+    });
+    try {
+      await fixture.extension.start();
+      fixture.host.byId.delete('0x002');
+      const response = request(fixture.host, 'run', { name: 'evening' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.skipped.length, 1, JSON.stringify(response.data));
+      assert.match(response.data.skipped[0].message, /desk/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+// W13: a scenes.yaml written as `{ "Name": { "entries": [...] } }` instead of the documented
+// `{ "Name": [...] }` loaded without a word and then ran as `Action 1 "undefined" not found`.
+describe('W13 a wrongly shaped scene says what is wrong', () => {
+  it('names the wrong shape at load and describes the entry as what it is', async () => {
+    const fixture = setup({ scenes: { 'Everything off': { entries: [{ entity: 'lamp', payload: 'turn_on' }] } } });
+    try {
+      await fixture.extension.start();
+      const errors = fixture.host.logLines.filter((line) => line.level === 'error').map((line) => line.message);
+      assert.ok(
+        errors.some((message) => /entries list/.test(message) && /list of entries/.test(message)),
+        `the loader says what is wrong with the scene: ${JSON.stringify(errors)}`,
+      );
+      const response = request(fixture.host, 'scene_run', { name: 'Everything off' });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      assert.equal(response.data.ran, false);
+      assert.equal(response.data.skipped.length, 1);
+      assert.doesNotMatch(response.data.skipped[0].message, /undefined/, 'no user-facing sentence prints undefined');
+      assert.match(response.data.skipped[0].message, /neither an entity nor a scene/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // The positive control: a scene in the documented shape loads with no validation message.
+  it('loads a well-formed scene without a validation message', async () => {
+    const fixture = setup({ scenes: { Evening: [{ entity: 'lamp', payload: 'turn_on' }] } });
+    try {
+      await fixture.extension.start();
+      const errors = fixture.host.logLines.filter((line) => line.level === 'error');
+      assert.deepEqual(errors, [], 'a well-formed scene loads silently');
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+// W13: an automation the extension refused at load published as merely inactive, and the reason
+// lived only in the reload answer. The summary now carries it, in the reload answer's own shape.
+describe('W13 an automation rejected at load publishes why', () => {
+  it('publishes the reason the extension refused it', async () => {
+    const fixture = setup({ automations: { broken: { trigger: { entity: 'lamp' }, action: LAMP_ON } } });
+    try {
+      await fixture.extension.start();
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'broken');
+      assert.equal(summary.active, false);
+      assert.equal(summary.load_error.path, 'trigger[0]');
+      assert.match(summary.load_error.message, /none of action, attribute or state/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // The positive control: an automation the owner switched off is inactive for its own reason and
+  // carries no rejection.
+  it('publishes no reason for an automation the owner disabled', async () => {
+    const fixture = setup({ automations: { off: { active: false, trigger: { time: '18:00:00' }, action: LAMP_ON } } });
+    try {
+      await fixture.extension.start();
+      const summary = latestState(fixture.host).automations.find((automation) => automation.name === 'off');
+      assert.equal(summary.active, false);
+      assert.equal(summary.load_error, undefined, 'a deliberately disabled automation was not rejected');
     } finally {
       teardown(fixture);
     }

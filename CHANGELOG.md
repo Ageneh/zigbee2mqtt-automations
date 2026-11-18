@@ -187,6 +187,34 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   scene with its name, last run and last record, and a scene's Run row announces why nothing was
   sent. The scene Run response is unchanged.
 
+- [extension]: **A run names every action it skipped, not only the last.** One `last_error` record
+  is overwritten per skipped action, so an owner with two removed devices read only about the
+  second. The `run` and `scene_run` responses and the `ran` event now carry a `skipped` list — each
+  entry's `index` and the same message the record holds — beside the `actions` that ran, and a skip
+  inside a scene is carried up to the run that named the scene. The single `last_error` record is
+  unchanged, so a genuine error reads exactly as it did. `skipped` is absent when nothing was
+  skipped, which keeps the old shape for a run that sent everything it had.
+- [console]: **The run panel lists every skipped action.** The detail page and the Scenes page read
+  the carried list and name each skipped action in order; a run that skipped one action still reads
+  exactly as before, and an extension that publishes only the one record is read the old way.
+- [extension]: **A scene written in the wrong shape says so at load.** A `scenes.yaml` written as
+  `{ "Name": { "entries": [...] } }` instead of `{ "Name": [...] }` loaded without a word and ran as
+  `Action 1 "undefined" not found`. The loader now logs an error naming the wrong shape, and an
+  entry that has neither an entity nor a scene is reported as such. Such an entry also runs as
+  `has neither an entity nor a scene, so this action was skipped` instead of naming `undefined`.
+- [extension]: **An automation the extension rejected at load publishes why.** The summary carries
+  `load_error`, the first validation issue in the shape the `reload` answer reports (`path` and
+  `message`), so the console can say what is wrong instead of listing the automation as merely
+  inactive beside one the owner switched off.
+- [console]: **The list and the detail page say why an automation was rejected.** Both read the
+  published reason through the one next-fire rule: the list's next-fire cell reads `rejected` with
+  the reason in its tooltip, and the detail card shows the same sentence where the next fire would
+  be. An automation the owner disabled still reads `disabled`/`inactive`, and one rejected by an
+  older extension that publishes no reason still names both possible causes.
+- [docs]: **The README says last-run history does not survive a restart.** Next to the one-shot's
+  persistence promise: only the spent state is persisted, while the last run time, its outcome and
+  the last error or note live in memory and start empty after zigbee2mqtt restarts.
+
 ### Added
 
 - [extension]: **A sun trigger whose event does not happen on a given day says so.** When a

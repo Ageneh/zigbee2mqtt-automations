@@ -96,6 +96,30 @@ describe('nextFireView', () => {
     assert.match(view.reason, /^Not armed: it is disabled in its definition or the extension rejected it/);
   });
 
+  // W13: an automation the extension refused at load used to read as merely inactive, with the real
+  // reason only in the reload answer. The summary now publishes it, and the sentence says it.
+  it('says why the extension rejected an automation, in the words the detail card uses', () => {
+    const view = nextFireView(
+      { active: false, load_error: { path: 'trigger[0]', message: 'trigger has none of action, attribute or state' } },
+      NOW,
+    );
+    assert.equal(view.at, undefined);
+    assert.equal(view.short, 'rejected');
+    assert.equal(view.reason, 'Not armed: the extension rejected it when it loaded it (Trigger 1): trigger has none of action, attribute or state.');
+  });
+
+  // The positive control: a definition whose own `active` is off is disabled for its own reason,
+  // even when the summary also carried a rejection from an earlier load.
+  it('still says disabled when the definition itself is switched off', () => {
+    const view = nextFireView(
+      { active: false, load_error: { path: 'trigger[0]', message: 'trigger has none of action, attribute or state' } },
+      NOW,
+      { definitionActive: false },
+    );
+    assert.equal(view.short, 'disabled');
+    assert.match(view.reason, /^Disabled: active is false in the definition this page loaded/);
+  });
+
   it('explains an event trigger and an unpublished fire differently', () => {
     assert.equal(nextFireView({ active: true, kind: 'event' }, NOW).short, 'when triggered');
     assert.equal(nextFireView({ active: true, kind: 'time' }, NOW).short, 'not published');
@@ -158,6 +182,19 @@ describe('the list shows the published next fire', () => {
     assert.doesNotMatch(html, /title="[^"]*3:30:00 AM/, 'no published fire is shown for an inactive row');
     assert.match(html, /<td class="fd-value"[^>]*title="Not armed: it is disabled in its definition or the extension rejected it when it loaded it\. Open it to see which\."/);
     assert.match(html, /<span class="fd-muted">inactive<\/span>/);
+  });
+
+  // W13: a rejected automation must not read as merely inactive. The cell says rejected and its
+  // tooltip carries the reason, the same sentence the detail card shows.
+  it('says why a rejected row is not armed', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ ...ROW, active: false, load_error: { path: 'trigger[0]', message: 'trigger has none of action, attribute or state' } }],
+      loaded: true,
+      connected: true,
+      now: NOW,
+    });
+    assert.match(html, /<span class="fd-muted">rejected<\/span>/);
+    assert.match(html, /title="Not armed: the extension rejected it when it loaded it \(Trigger 1\): trigger has none of action, attribute or state\."/);
   });
 
   it('shows a past published fire honestly', async () => {

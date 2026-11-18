@@ -88,6 +88,14 @@ describe('SceneList', () => {
     assert.equal(described.parts.length, 0);
   });
 
+  // W13: an entry that names neither an entity nor a scene used to render `no detail`. It is
+  // described as what it is, in the same words the extension's own reason uses.
+  it('describes an entry that names neither an entity nor a scene', () => {
+    const described = components.describeEntry({ entries: [{ entity: 'lamp', payload: 'turn_on' }] });
+    assert.equal(described.identifier, '');
+    assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+  });
+
   it('says the extension has not published anything yet (list-state waiting)', async () => {
     const html = await render(components.SceneList, { scenes: [], listState: 'waiting' });
     assert.match(html, /The automations extension has not published on zigbee2mqtt\/automations yet\./);
@@ -245,6 +253,28 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
     const row = runRow(html);
     assert.match(row, /nothing ran/);
     assert.match(row, /Action 1 “desk” not found, so this action was skipped/);
+  });
+
+  // W13: the run carries every entry it skipped, so a scene with two removed devices names both
+  // rather than the last one the single record kept.
+  it('announces every skipped entry, not only the last', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: {
+        name: 'evening',
+        result: {
+          ran: false,
+          actions: [],
+          skipped: [
+            { index: 0, message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+            { index: 1, message: 'action[1] #desk# not found, so this action was skipped' },
+          ],
+        },
+      },
+    });
+    const row = runRow(html);
+    assert.match(row, /Action 1 “lamp hall” not found, so this action was skipped/);
+    assert.match(row, /Action 2 “desk” not found, so this action was skipped/);
   });
 
   // The positive control: a scene run that executes announces only its outcome, even with an older
