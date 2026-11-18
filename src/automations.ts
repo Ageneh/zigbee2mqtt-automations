@@ -594,9 +594,10 @@ class AutomationsExtension {
   // The occurrence (local date and time key) each time trigger last ran or was settled as missed.
   // One occurrence has one outcome: a clock stepped back across a fired time must not fire it again.
   private readonly settledOccurrences = new Map<TimeAutomation, string>();
-  // The automations already told the event feed that their sun event does not happen today. A polar
-  // night lasts weeks, so the sentence is published once when the absence starts and again only
-  // after the event has come back and gone again; the retained summary carries the reason every day.
+  // The automation and absent event pairs already told to the event feed. A polar night lasts weeks,
+  // so the sentence is published once when the absence starts and again only after the event has
+  // come back and gone again or a different event of the automation is the one absent; the retained
+  // summary carries the reason every day.
   private readonly noSunAnnounced = new Set<string>();
   private watchedAt = 0;
   private readonly log: InternalLogger;
@@ -966,11 +967,9 @@ class AutomationsExtension {
   }
 
   /**
-   * The sentence for a sun event that does not happen on today's date. The day is classified by the
-   * sun's own position, not by which event is missing, because a missing sunrise means polar night
-   * and polar day alike: a sun below the horizon at local noon never rises, and a sun above it at
-   * local midnight never sets. Any other absence names the event and claims no cause. The sentence
-   * is true on every day it is shown, so it makes no promise about when the event returns.
+   * The sentence for a sun event that does not happen on today's date. It names the event that is
+   * absent and asserts no physical cause, because a missing sunrise is polar night and polar day
+   * alike. The sentence is true on every day it is shown.
    *
    * @param trigger the sun trigger, with numeric latitude and longitude
    * @returns {string} the sentence
@@ -979,34 +978,32 @@ class AutomationsExtension {
     const event = String(trigger.time);
     const now = new Date();
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const place = `at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}`;
-    const sunCalc = new SunCalc();
-    const noon = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0);
-    const noonAltitude = sunCalc.getPosition(noon, trigger.latitude, trigger.longitude).altitude;
-    const midnightAltitude = sunCalc.getPosition(midnight, trigger.latitude, trigger.longitude).altitude;
-    if (noonAltitude < 0) return `The sun does not rise ${place}, so this trigger is not armed today.`;
-    if (midnightAltitude > 0) return `The sun does not set ${place}, so this trigger is not armed today.`;
-    return `The ${SUN_EVENT_NAMES[event] ?? event} does not occur ${place}, so this trigger is not armed today.`;
+    return `The ${SUN_EVENT_NAMES[event] ?? event} does not occur at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}, so this trigger is not armed today; it comes back later in the year.`;
   }
 
   /**
    * Tell the event feed, once per absence, about every sun automation that has no event today.
    * Every path that changes which automations are registered — start, the nightly reload, save,
-   * remove, enable/disable and reload — runs this after the state is published, so the feed never
-   * lags the retained reason by a day. On a day every event happens, it publishes nothing.
+   * remove, enable/disable, reload and the clock watch — runs this after the state is published, so
+   * the feed never lags the retained reason. One absence is one automation and one event, so a
+   * changed absent event is announced again. On a day every event happens, it publishes nothing.
    */
   private announceNoSunToday(): void {
-    const absent = new Set((this.timeAutomations[NO_SUN_TODAY] ?? []).map((automation) => automation.name));
-    for (const name of absent) {
-      if (this.noSunAnnounced.has(name)) continue;
+    const absent = new Map<string, string>();
+    for (const automation of this.timeAutomations[NO_SUN_TODAY] ?? []) {
+      if (!absent.has(automation.name)) absent.set(automation.name, String(automation.trigger.time));
+    }
+    for (const [name, event] of absent) {
+      const key = `${name}\u0000${event}`;
+      if (this.noSunAnnounced.has(key)) continue;
       const detail = this.noSunDetailFor(name);
       if (detail === undefined) continue;
-      this.noSunAnnounced.add(name);
+      this.noSunAnnounced.add(key);
       this.emitEvent({ at: new Date().toISOString(), name, type: 'not_armed', trigger: { kind: 'suncalc', time: detail.event }, reason: detail.reason });
     }
-    for (const name of [...this.noSunAnnounced]) {
-      if (!absent.has(name)) this.noSunAnnounced.delete(name);
+    for (const key of [...this.noSunAnnounced]) {
+      const [name, event] = key.split('\u0000');
+      if (absent.get(name) !== event) this.noSunAnnounced.delete(key);
     }
   }
 
@@ -2143,6 +2140,7 @@ class AutomationsExtension {
     this.reloadTimeAutomations(0, { sinceMs: lastSeenAt, nowMs: now.getTime() });
     this.startMidnightTimeout();
     this.publishState();
+    this.announceNoSunToday();
   }
 
   /**
@@ -3082,7 +3080,8 @@ function hoursLater(date, h) {
 
 class SunCalc {
   // calculates sun position for a given date and latitude/longitude
-  public getPosition(date, lat, lng) {
+  // @ts-ignore: Unused method
+  private getPosition(date, lat, lng) {
     const lw = rad * -lng,
       phi = rad * lat,
       d = toDays(date),

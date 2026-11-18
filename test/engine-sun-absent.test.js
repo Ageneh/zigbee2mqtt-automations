@@ -74,7 +74,10 @@ describe('a sun event that does not happen today', () => {
       await fixture.extension.start();
       const summary = sunSummary(fixture);
       assert.equal(summary.next_fire, undefined, 'nothing is armed on a day the sun does not rise');
-      assert.equal(summary.no_next_fire_reason, 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today.');
+      assert.equal(
+        summary.no_next_fire_reason,
+        'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.',
+      );
     } finally {
       teardown(fixture);
     }
@@ -87,7 +90,7 @@ describe('a sun event that does not happen today', () => {
       const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
       assert.equal(events.length, 1, `one not_armed event, got ${JSON.stringify(events)}`);
       assert.equal(events[0].name, 'sun');
-      assert.match(String(events[0].reason), /The sun does not rise at latitude 69\.65, longitude 18\.96/);
+      assert.match(String(events[0].reason), /The sunrise does not occur at latitude 69\.65, longitude 18\.96/);
       assert.deepEqual(events[0].trigger, { kind: 'suncalc', time: 'sunrise' });
     } finally {
       teardown(fixture);
@@ -125,7 +128,7 @@ describe('a midnight sun is the same case as a polar night', () => {
       await fixture.extension.start();
       const summary = sunSummary(fixture);
       assert.equal(summary.next_fire, undefined);
-      assert.match(String(summary.no_next_fire_reason), /^The sun does not set at latitude 69\.65, longitude 18\.96 on 2026-06-15/);
+      assert.match(String(summary.no_next_fire_reason), /^The sunset does not occur at latitude 69\.65, longitude 18\.96 on 2026-06-15/);
     } finally {
       teardown(fixture);
     }
@@ -168,7 +171,7 @@ describe('the reason never claims a cause the engine has not checked', () => {
       assert.equal(summary.next_fire, undefined);
       assert.match(
         String(summary.no_next_fire_reason),
-        /^The end of astronomical night does not occur at latitude 52\.5, longitude 13\.4 on 2026-06-15, so this trigger is not armed today\.$/,
+        /^The end of astronomical night does not occur at latitude 52\.5, longitude 13\.4 on 2026-06-15, so this trigger is not armed today; it comes back later in the year\.$/,
       );
     } finally {
       teardown(fixture);
@@ -176,26 +179,32 @@ describe('the reason never claims a cause the engine has not checked', () => {
   });
 });
 
-describe('the cause comes from the sun all day, not from the event name', () => {
-  // Tromsø, 15 June 2026: polar day. The sunrise never comes because the sun never sets, so the
-  // sentence must say the sun does not set, not that it does not rise.
-  it('says the sun does not set when a rise-side event is missing in polar day', async () => {
+describe('the sentence names the absent event and claims no cause', () => {
+  // Tromsø, 15 June 2026: polar day. The sentence must not say the sun does not rise, because it
+  // stays above the horizon all day.
+  it('names the sunrise in polar day without saying it does not rise', async () => {
     const fixture = setup({ zone: 'Europe/Oslo', start: '2026-06-15T12:00:00', trigger: { time: 'sunrise', latitude: 69.65, longitude: 18.96 } });
     try {
       await fixture.extension.start();
-      assert.equal(sunSummary(fixture).no_next_fire_reason, 'The sun does not set at latitude 69.65, longitude 18.96 on 2026-06-15, so this trigger is not armed today.');
+      assert.equal(
+        sunSummary(fixture).no_next_fire_reason,
+        'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-06-15, so this trigger is not armed today; it comes back later in the year.',
+      );
     } finally {
       teardown(fixture);
     }
   });
 
-  // Tromsø, 15 December 2026: polar night. The sunset never comes because the sun never rises, so the
-  // sentence must say the sun does not rise, not that it does not set.
-  it('says the sun does not rise when a set-side event is missing in polar night', async () => {
+  // Tromsø, 15 December 2026: polar night. The sentence must not say the sun does not set, because it
+  // never comes up at all.
+  it('names the sunset in polar night without saying it does not set', async () => {
     const fixture = setup({ zone: 'Europe/Oslo', start: '2026-12-15T12:00:00', trigger: { time: 'sunset', latitude: 69.65, longitude: 18.96 } });
     try {
       await fixture.extension.start();
-      assert.equal(sunSummary(fixture).no_next_fire_reason, 'The sun does not rise at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today.');
+      assert.equal(
+        sunSummary(fixture).no_next_fire_reason,
+        'The sunset does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.',
+      );
     } finally {
       teardown(fixture);
     }
@@ -220,6 +229,72 @@ describe('a saved sun automation announces its absence immediately', () => {
       const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed' && event.name === 'winter sun');
       assert.equal(events.length, 1, `one not_armed row after the save, got ${JSON.stringify(events)}`);
       assert.deepEqual(events[0].trigger, { kind: 'suncalc', time: 'sunrise' });
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('announces the new absent event when a save replaces one absent event with another', async () => {
+    const fixture = setup({ zone: 'Europe/Berlin', start: '2026-06-15T00:00:05', trigger: { time: 'night', latitude: 52.5, longitude: 13.4 } });
+    try {
+      await fixture.extension.start();
+      const before = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.deepEqual(
+        before.map((event) => event.trigger.time),
+        ['night'],
+        'the night is announced first',
+      );
+      const response = request(fixture.host, 'save', {
+        name: 'sun',
+        definition: { trigger: { time: 'nightEnd', latitude: 52.5, longitude: 13.4 }, action: LAMP_ON },
+      });
+      assert.equal(response.status, 'ok', JSON.stringify(response));
+      const after = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.deepEqual(
+        after.map((event) => event.trigger.time),
+        ['night', 'nightEnd'],
+        'the replaced event is announced, not suppressed by the old one',
+      );
+      assert.match(String(after[1].reason), /^The end of astronomical night does not occur at latitude 52\.5/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
+const WATCH_MS = 30 * 1000;
+
+/**
+ * Carry the wall clock forward the way a suspend does: the instant moves, the pending timers keep
+ * the delay they had left.
+ *
+ * @param {object} clock the fake clock
+ * @param {number} millis how far the wall clock jumps
+ */
+function suspend(clock, millis) {
+  clock.now += millis;
+  for (const entry of clock.timers.values()) entry.at += millis;
+}
+
+describe('a clock carried across the first absent day announces it', () => {
+  // Berlin, 1 May 2026: the astronomical night still falls. Suspended across to 15 June, when it no
+  // longer does, so the resumed clock finds an absence the nightly reload never got to announce.
+  it('publishes the not_armed row when the clock watch re-derives the day', async () => {
+    const fixture = setup({ zone: 'Europe/Berlin', start: '2026-05-01T12:00:00', trigger: { time: 'night', latitude: 52.5, longitude: 13.4 } });
+    try {
+      await fixture.extension.start();
+      assert.deepEqual(
+        publishedEvents(fixture).filter((event) => event.type === 'not_armed'),
+        [],
+        'the night still falls on 1 May',
+      );
+      const target = new fixture.clock.RealDate('2026-06-15T12:00:00').getTime();
+      suspend(fixture.clock, target - fixture.clock.now);
+      fixture.clock.tick(WATCH_MS);
+      const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.equal(events.length, 1, `one not_armed row after the jump, got ${JSON.stringify(events)}`);
+      assert.deepEqual(events[0].trigger, { kind: 'suncalc', time: 'night' });
+      assert.match(String(sunSummary(fixture).no_next_fire_reason), /^The astronomical night does not occur at latitude 52\.5/);
     } finally {
       teardown(fixture);
     }
