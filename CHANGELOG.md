@@ -154,6 +154,19 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   newest-first but sorted by timestamp alone, so a tie left the older arrival above the newer one. A
   live arrival now goes above an older one that shares its stamp, and the history, which the service
   serves oldest-first, is walked backwards so its ties order the same way.
+- [extension]: **A manual run says when a condition stopped it.** The `run` response answered
+  `{ran: false, actions: []}` both for a condition that did not pass and for a run whose every action
+  was skipped, so the console could not tell them apart and blamed conditions that never existed. A
+  condition stop now adds `conditions_failed: true`; a run that skipped every action answers the
+  shape it always did, with no flag.
+- [console]: **The detail page names the cause of an empty run, and both causes of an unarmed
+  automation.** A run that sent nothing because every action was skipped read "The conditions did
+  not pass, so nothing ran." It now reads "Nothing was sent: every action was skipped."; the
+  condition sentence stays for the run the engine reported as stopped by a condition. A definition
+  that reads active while the extension publishes inactive no longer claims the page holds a stale
+  copy: the page says the definition is disabled, or the extension rejected it when it loaded it, and
+  points at Edit. The list keeps its own sentence, "Open it to see which", because its reader is
+  somewhere else.
 
 ### Added
 
