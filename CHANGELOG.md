@@ -135,6 +135,11 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 - [console]: A scene card no longer calls a scene empty when its entries could not be read. A failed
   read says the entries could not be read and points at the error above; a read still in flight says
   it is still reading after ten seconds and names the extension as the side it waits on.
+- [console]: **A scene entry states its action once.** A command entry read
+  `kitchen_strip · turn off · action turn off`, the same instruction twice: the preset was humanised
+  and then the described action said it again. It now reads `kitchen_strip · action turn off`, while
+  a state payload still reads `state ON · brightness 140`, so a command entry is still told apart
+  from one that sends a state. The README's scenes capture was retaken from the fixed console.
 - [console]: **Five console sentences now state what the engine actually does.** The execute-once
   checkbox said "Run once, then remove itself", but the engine keeps the definition in
   `automations.yaml`, unregisters its triggers and shows it spent; the label says "Run once, then stop
