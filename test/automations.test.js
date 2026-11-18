@@ -649,7 +649,11 @@ describe('W13 a blank scene entry is named, not thrown', () => {
       await fixture.extension.start();
       const response = request(fixture.host, 'scene_run', { name: 'Odd' });
       assert.equal(response.status, 'ok', JSON.stringify(response));
-      assert.deepEqual(response.data.skipped.map((entry) => entry.index), [0, 1], JSON.stringify(response.data));
+      assert.deepEqual(
+        response.data.skipped.map((entry) => entry.index),
+        [0, 1],
+        JSON.stringify(response.data),
+      );
       assert.match(response.data.skipped[0].message, /is not an object/);
       assert.match(response.data.skipped[1].message, /neither an entity nor a scene/);
       assert.deepEqual(sends(fixture), [{ topic: 'zigbee2mqtt/lamp/set', payload: { state: 'ON' } }], 'the entry after them still ran');
