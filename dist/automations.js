@@ -692,19 +692,19 @@ class AutomationsExtension {
         return at.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
     /**
-     * The sentence that explains why a sun automation has no next fire today, and the event it names.
-     * Only an automation registered under NO_SUN_TODAY has one: the sun event does not happen on
-     * today's date, so nothing was armed. The sentence names the trigger that is actually absent, not
-     * another sun trigger of the same automation that happened today.
+     * The sentences that explain why a sun automation has no next fire today, one per absent trigger,
+     * in the order the triggers appear in the definition. Only a trigger registered under
+     * NO_SUN_TODAY has one: its sun event does not happen on today's date, so nothing was armed. Each
+     * sentence names the trigger that is actually absent, not another sun trigger of the same
+     * automation that happened today.
      *
      * @param name automation name
-     * @returns {{reason: string, event: string} | undefined} the sentence and the event, or undefined when the sun happens today
+     * @returns {Array<{reason: string, event: string}>} the sentences and their events, empty when the sun happens today
      */
-    noSunDetailFor(name) {
-        const absent = (this.timeAutomations[NO_SUN_TODAY] ?? []).find((automation) => automation.name === name);
-        if (!absent || absent.noSunReason === undefined)
-            return undefined;
-        return { reason: absent.noSunReason, event: String(absent.trigger.time) };
+    noSunDetailsFor(name) {
+        return (this.timeAutomations[NO_SUN_TODAY] ?? [])
+            .filter((automation) => automation.name === name && automation.noSunReason !== undefined)
+            .map((automation) => ({ reason: automation.noSunReason, event: String(automation.trigger.time) }));
     }
     /**
      * The sentence for a sun event that does not happen on today's date. It names the event that is
@@ -743,31 +743,28 @@ class AutomationsExtension {
         return 'it never occurs at this location';
     }
     /**
-     * Tell the event feed, once per absence, about every sun automation that has no event today.
+     * Tell the event feed, once per absence, about every sun trigger that has no event today.
      * Every path that changes which automations are registered — start, the nightly reload, save,
      * remove, enable/disable, reload and the clock watch — runs this after the state is published, so
-     * the feed never lags the retained reason. One absence is one automation and one event, so a
-     * changed absent event is announced again. On a day every event happens, it publishes nothing.
+     * the feed never lags the retained reason. One absence is one trigger, so two absent triggers of
+     * one automation get one row each and a changed absent event is announced again. On a day every
+     * event happens, it publishes nothing.
      */
     announceNoSunToday() {
-        const absent = new Map();
+        const current = new Set();
         for (const automation of this.timeAutomations[NO_SUN_TODAY] ?? []) {
-            if (!absent.has(automation.name))
-                absent.set(automation.name, String(automation.trigger.time));
-        }
-        for (const [name, event] of absent) {
-            const key = `${name}\u0000${event}`;
+            if (automation.noSunReason === undefined)
+                continue;
+            const event = String(automation.trigger.time);
+            const key = `${automation.name}\u0000${automation.triggerIndex ?? ''}\u0000${event}`;
+            current.add(key);
             if (this.noSunAnnounced.has(key))
                 continue;
-            const detail = this.noSunDetailFor(name);
-            if (detail === undefined)
-                continue;
             this.noSunAnnounced.add(key);
-            this.emitEvent({ at: new Date().toISOString(), name, type: 'not_armed', trigger: { kind: 'suncalc', time: detail.event }, reason: detail.reason });
+            this.emitEvent({ at: new Date().toISOString(), name: automation.name, type: 'not_armed', trigger: { kind: 'suncalc', time: event }, reason: automation.noSunReason });
         }
         for (const key of [...this.noSunAnnounced]) {
-            const [name, event] = key.split('\u0000');
-            if (absent.get(name) !== event)
+            if (!current.has(key))
                 this.noSunAnnounced.delete(key);
         }
     }
@@ -1260,10 +1257,11 @@ class AutomationsExtension {
         }
         else {
             // No next fire: when the cause is a sun event that does not happen today, say so. The console
-            // shows this instead of an unexplained blank.
-            const noSun = this.noSunDetailFor(name);
-            if (noSun)
-                summary.no_next_fire_reason = noSun.reason;
+            // shows this instead of an unexplained blank. Every absent trigger is named, in definition
+            // order, so an automation with two absent events reports both.
+            const noSun = this.noSunDetailsFor(name);
+            if (noSun.length > 0)
+                summary.no_next_fire_reason = noSun.map((detail) => detail.reason).join(' ');
         }
         const spentAt = this.spentAtOf(name);
         if (spentAt)

@@ -160,6 +160,67 @@ describe('a multi-trigger automation names the trigger that is absent', () => {
   });
 });
 
+describe('two absent sun triggers of one automation are both named', () => {
+  // Tromsø, 15 December 2026: polar night. Neither the sunrise nor the sunset happens, so both
+  // triggers are unarmed and both must reach the feed and the retained reason.
+  it('publishes one not_armed row per absent trigger and names both in the summary', async () => {
+    const fixture = setup({
+      zone: 'Europe/Oslo',
+      start: '2026-12-15T12:00:00',
+      trigger: [
+        { time: 'sunrise', latitude: 69.65, longitude: 18.96 },
+        { time: 'sunset', latitude: 69.65, longitude: 18.96 },
+      ],
+    });
+    try {
+      await fixture.extension.start();
+      const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.deepEqual(
+        events.map((event) => event.trigger.time),
+        ['sunrise', 'sunset'],
+        `one not_armed row per absent trigger, in trigger order, got ${JSON.stringify(events)}`,
+      );
+      assert.match(String(events[0].reason), /^The sunrise does not occur at latitude 69\.65, longitude 18\.96/);
+      assert.match(String(events[1].reason), /^The sunset does not occur at latitude 69\.65, longitude 18\.96/);
+      assert.equal(
+        sunSummary(fixture).no_next_fire_reason,
+        'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back next year. ' +
+          'The sunset does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back next year.',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  // Tromsø, 15 June 2026: polar day. The astronomical night and its end never come, so both are
+  // unarmed and both must be named.
+  it('names both absent night triggers in a polar summer', async () => {
+    const fixture = setup({
+      zone: 'Europe/Oslo',
+      start: '2026-06-15T12:00:00',
+      trigger: [
+        { time: 'night', latitude: 69.65, longitude: 18.96 },
+        { time: 'nightEnd', latitude: 69.65, longitude: 18.96 },
+      ],
+    });
+    try {
+      await fixture.extension.start();
+      const events = publishedEvents(fixture).filter((event) => event.type === 'not_armed');
+      assert.deepEqual(
+        events.map((event) => event.trigger.time),
+        ['night', 'nightEnd'],
+        `one not_armed row per absent trigger, in trigger order, got ${JSON.stringify(events)}`,
+      );
+      assert.match(
+        String(sunSummary(fixture).no_next_fire_reason),
+        /^The astronomical night does not occur at latitude 69\.65, longitude 18\.96 on 2026-06-15.* The end of astronomical night does not occur at latitude 69\.65, longitude 18\.96 on 2026-06-15/,
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+});
+
 describe('the reason never claims a cause the engine has not checked', () => {
   // Berlin, 15 June 2026: the sun rises, but the astronomical night never reaches -18°, so nightEnd
   // is absent. The sentence must not say the sun does not rise.
