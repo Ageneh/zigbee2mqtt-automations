@@ -336,7 +336,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, errorIsCurrent, errorKind, errorLabel, errorPill, formatTime, humanise, kindLabel, nextFireView, relative, settleText, shiftNote, staleConnectionClause, summaryFollowsRun, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, errorIsCurrent, errorKind, errorLabel, errorPill, formatTime, humanise, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -370,11 +370,11 @@ const props = defineProps({
   // rows can be inspected without a browser. Left out, the page fills them itself.
   testResult: { type: Object, default: undefined },
   runResult: { type: Object, default: undefined },
-  // The `last_run.at` the summary held when Run was pressed. The engine republishes the run's state
-  // after the run's own answer arrives, so the summary on screen at that moment is still the pre-run
-  // one. A server render cannot press Run, so this is the seam that says which summary the run began
+  // The summary the page held when Run was pressed. The engine republishes the run's state after the
+  // run's own answer arrives, so the summary on screen at that moment is still the pre-run one. A
+  // server render cannot press Run, so this is the seam that says which summary the run began
   // against; a live run records it itself.
-  publishedBeforeRun: { type: String, default: undefined },
+  summaryBeforeRun: { type: Object, default: undefined },
   history: { type: Array, default: undefined },
   // The instant relative times and "has this fire passed" are measured against. The page keeps its
   // own ticking clock; this is the seam a server render and a test use to pin it, the same way
@@ -412,7 +412,7 @@ const loadedHash = ref(props.definitionHash);
 const hash = ref(props.definitionHash);
 const testResult = ref(props.testResult);
 const runResult = ref(props.runResult);
-const publishedBeforeRun = ref(props.publishedBeforeRun);
+const summaryBeforeRun = ref(props.summaryBeforeRun);
 const history = ref(props.history ?? []);
 const error = ref(undefined);
 const editorError = ref(undefined);
@@ -618,15 +618,15 @@ const lastRecord = computed(() => {
 // The pill the record wears, by the one rule the list also reads.
 const lastRecordPill = computed(() => (lastRecord.value ? errorPill(props.summary) : ''));
 
-// The reason this run recorded, read from the summary it republished. Two facts must hold: the
-// summary must have moved on since the press, because the state frame arrives after the run's own
-// answer and the one on screen is otherwise the pre-run summary; and the record must be at least as
-// new as the run itself, so an older error the engine never clears is not read out as this run's
-// reason. A run can record a skip and still report actions: a scene action counts as run before its
-// entries do, so the response's `ran` flag cannot decide whether there is a reason.
+// The reason this run recorded, read from the summary it republished. The record must not be one the
+// page already held when Run was pressed, because the state frame arrives after the run's own answer
+// and the summary on screen is otherwise the pre-run one; and it must be at least as new as the
+// current last run, so an older error the engine never clears is not read out as this run's reason.
+// A run can record a skip and still report actions: a scene action counts as run before its entries
+// do, so the response's `ran` flag cannot decide whether there is a reason.
 const runSkipReason = computed(() => {
   if (!runResult.value || runResult.value.conditions_failed === true) return '';
-  if (!summaryFollowsRun(props.summary, publishedBeforeRun.value)) return '';
+  if (!recordFollowsPress(props.summary, summaryBeforeRun.value)) return '';
   const record = lastRecord.value;
   if (!record || record.kind !== 'error' || !errorIsCurrent(props.summary)) return '';
   return record.text;
@@ -733,12 +733,15 @@ function test() {
 
 function run() {
   busy.value = 'run';
-  const publishedBefore = props.summary?.last_run?.at;
+  const summaryBefore = {
+    last_run: { at: props.summary?.last_run?.at },
+    last_error: { at: props.summary?.last_error?.at },
+  };
   api
     .run(props.name, honourConditions.value)
     .then(async (result) => {
       // Recorded before the answer so the reason is read only from the state frame that follows it.
-      publishedBeforeRun.value = publishedBefore;
+      summaryBeforeRun.value = summaryBefore;
       runResult.value = result;
       history.value = await api.history(props.name, 40);
       error.value = undefined;

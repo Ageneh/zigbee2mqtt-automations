@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, relative, summaryFollowsRun } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, recordFollowsPress, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -282,19 +282,31 @@ describe('errorPill', () => {
   });
 });
 
-describe('summaryFollowsRun', () => {
-  // The engine's state frame arrives after the run's own answer, so a summary that has not moved on
-  // since the press still describes the run before it.
-  it('accepts a summary republished after the press and rejects the pre-run one', () => {
-    const before = '2026-11-17T10:00:00.000Z';
-    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, before), true);
-    assert.equal(summaryFollowsRun({ last_run: { at: before } }, before), false);
-    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T09:59:59.000Z' } }, before), false);
+describe('recordFollowsPress', () => {
+  // The engine's state frame arrives after the run's own answer, so a record the page already held
+  // when Run was pressed belongs to an earlier run and is not this run's reason.
+  it('accepts a record newer than anything the press-time summary carried', () => {
+    const before = { last_run: { at: '2026-11-17T10:00:00.000Z' }, last_error: { at: '2026-11-17T10:00:00.000Z' } };
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:01.000Z' } }, before), true);
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:00.000Z' } }, before), false);
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T09:59:59.000Z' } }, before), false);
   });
 
-  it('makes no claim when there was no summary to begin with', () => {
-    // The positive control: the first run after a page load has no earlier instant to compare.
-    assert.equal(summaryFollowsRun({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, undefined), true);
-    assert.equal(summaryFollowsRun(undefined, undefined), true);
+  it('rejects a record the page held even when no run was ever recorded', () => {
+    // A fire that threw before the engine recorded a run leaves a record with no last_run. Comparing
+    // only the run would accept that record as the reason for a press made after it.
+    const before = { last_error: { at: '2026-11-17T10:00:00.000Z' } };
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:00.000Z' } }, before), false);
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:01.000Z' } }, before), true);
+  });
+
+  it('accepts the first record when the page held none', () => {
+    // The positive control: the first run after a page load has nothing earlier to compare.
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:01.000Z' } }, undefined), true);
+    assert.equal(recordFollowsPress({ last_error: { at: '2026-11-17T10:00:01.000Z' } }, {}), true);
+  });
+
+  it('has nothing to accept when the summary carries no record', () => {
+    assert.equal(recordFollowsPress({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, undefined), false);
   });
 });

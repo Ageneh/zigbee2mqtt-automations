@@ -1,6 +1,6 @@
 <script>
 import { describeAction } from '../describe.js';
-import { displayText, errorIsCurrent, errorKind, humanise, summaryFollowsRun } from '../format.js';
+import { displayText, errorIsCurrent, errorKind, humanise, recordFollowsPress } from '../format.js';
 import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
@@ -165,7 +165,7 @@ const showEmptyLine = computed(
 const runReason = computed(() => {
   if (!runResult.value) return undefined;
   const summary = sceneSummary(runResult.value.name);
-  if (!summary || !summaryFollowsRun(summary, runResult.value.publishedBefore)) return undefined;
+  if (!summary || !recordFollowsPress(summary, runResult.value.before)) return undefined;
   // The engine never clears a record, so one older than the last run was followed by a run that
   // did not write it; it is history, not this run's reason.
   const record = summary.last_error;
@@ -298,9 +298,10 @@ async function run(name) {
   busy.value = 'run';
   // The engine republishes the run's state after its own answer arrives, so the summary on screen
   // now is still the pre-run one; the reason is read only from the frame that follows.
-  const publishedBefore = sceneSummary(name)?.last_run?.at;
+  const published = sceneSummary(name);
+  const before = { last_run: { at: published?.last_run?.at }, last_error: { at: published?.last_error?.at } };
   try {
-    runResult.value = { name, result: await api.sceneRun(name), publishedBefore };
+    runResult.value = { name, result: await api.sceneRun(name), before };
     error.value = undefined;
   } catch (failure) {
     error.value = failure.message;

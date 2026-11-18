@@ -212,21 +212,25 @@ export function errorPill(automation) {
 }
 
 /**
- * Whether a summary was republished after a run was pressed, so the record it carries was written
- * by that run rather than left over from the one before it. The engine's state frame reaches the
- * console after the run's own answer, so the summary on screen at that moment is still the pre-run
- * one; a record read from it belongs to the earlier run and must not be announced as this one's.
+ * Whether a record is one the page did not already hold when Run was pressed: the record this run
+ * made, not the one it was asked about. Two facts make the press-time summary the right thing to
+ * compare against. The engine's state frame reaches the console after the run's own answer, so the
+ * summary on screen at that moment is still the pre-run one. And a record can exist without any run
+ * at all, when a fire threw before the engine recorded one, so comparing only the last run would
+ * accept that record as a run's reason.
  *
- * @param {{last_run?: {at?: string}}|undefined} automation the summary the console holds
- * @param {string|undefined} before the `last_run.at` that summary held when the run was pressed
- * @returns {boolean} whether the summary has moved on since the press
+ * @param {{last_run?: {at?: string}, last_error?: {at?: string, kind?: string}}|undefined} automation the summary the console holds
+ * @param {{last_run?: {at?: string}, last_error?: {at?: string}}|undefined} before the summary it held when Run was pressed
+ * @returns {boolean} whether the record is newer than anything the press-time summary carried
  */
-export function summaryFollowsRun(automation, before) {
-  if (before === undefined) return true;
-  const runAt = Date.parse(automation?.last_run?.at ?? '');
-  const beforeAt = Date.parse(before);
-  if (Number.isNaN(runAt) || Number.isNaN(beforeAt)) return true;
-  return runAt > beforeAt;
+export function recordFollowsPress(automation, before) {
+  const recordAt = Date.parse(automation?.last_error?.at ?? '');
+  if (Number.isNaN(recordAt)) return false;
+  for (const held of [before?.last_run?.at, before?.last_error?.at]) {
+    const heldAt = Date.parse(held ?? '');
+    if (!Number.isNaN(heldAt) && recordAt <= heldAt) return false;
+  }
+  return true;
 }
 
 /**

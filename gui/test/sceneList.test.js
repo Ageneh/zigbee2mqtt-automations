@@ -233,7 +233,7 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
   it('announces the reason a scene run sent nothing', async () => {
     const html = await render(components.SceneList, {
       scenes: ['evening'],
-      runResult: { name: 'evening', result: { ran: false, actions: [] }, publishedBefore: '2026-11-18T09:59:00.000Z' },
+      runResult: { name: 'evening', result: { ran: false, actions: [] }, before: { last_run: { at: '2026-11-18T09:59:00.000Z' } } },
       sceneSummaries: [
         {
           name: 'evening',
@@ -253,7 +253,11 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
   it('announces only the outcome of a scene run that executed', async () => {
     const html = await render(components.SceneList, {
       scenes: ['evening'],
-      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] }, publishedBefore: '2026-11-18T09:00:00.000Z' },
+      runResult: {
+        name: 'evening',
+        result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+        before: { last_run: { at: '2026-11-18T09:00:00.000Z' }, last_error: { at: '2026-11-18T09:00:00.000Z' } },
+      },
       sceneSummaries: [
         {
           name: 'evening',
@@ -273,7 +277,11 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
   it('does not announce a reason from the summary the page held before the press', async () => {
     const html = await render(components.SceneList, {
       scenes: ['evening'],
-      runResult: { name: 'evening', result: { ran: false, actions: [] }, publishedBefore: '2026-11-18T10:00:00.000Z' },
+      runResult: {
+        name: 'evening',
+        result: { ran: false, actions: [] },
+        before: { last_run: { at: '2026-11-18T10:00:00.000Z' }, last_error: { at: '2026-11-18T10:00:00.000Z' } },
+      },
       sceneSummaries: [
         {
           name: 'evening',
@@ -285,6 +293,21 @@ describe('SceneList — the Run answer is spoken (W2-08)', () => {
     const row = runRow(html);
     assert.match(row, /nothing ran/);
     assert.doesNotMatch(row, /not found, so this action was skipped/);
+  });
+
+  // The same rule when the page holds a record but no run: a fire that threw before the engine
+  // recorded one leaves `last_error` alone, and that record is not this press's reason.
+  it('does not announce a record the page held when no run was ever recorded', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] }, before: { last_error: { at: '2026-11-18T09:00:00.000Z' } } },
+      sceneSummaries: [
+        { name: 'evening', last_error: { at: '2026-11-18T09:00:00.000Z', kind: 'error', message: 'TypeError: cannot read properties of undefined' } },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /ran/);
+    assert.doesNotMatch(row, /cannot read properties/);
   });
 });
 

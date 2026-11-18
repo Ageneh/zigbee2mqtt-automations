@@ -365,7 +365,7 @@ describe('AutomationDetail', () => {
       name: 'Hall',
       definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
       runResult: { ran: false, actions: [] },
-      publishedBeforeRun: '2026-11-18T10:00:00.000Z',
+      summaryBeforeRun: { last_run: { at: '2026-11-18T10:00:00.000Z' }, last_error: { at: '2026-11-18T10:00:00.000Z' } },
       summary: {
         name: 'Hall',
         active: true,
@@ -379,6 +379,24 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(region, /not found, so this action was skipped/);
   });
 
+  // A record can exist without any run: a fire that threw before the engine recorded one leaves the
+  // stack in `last_error` and nothing in `last_run`. A press made after it must not announce that
+  // stack as the reason for what the press itself just did.
+  it('does not announce a record the page held when no run was ever recorded', async () => {
+    const record = { at: '2026-11-18T09:00:00.000Z', kind: 'error', message: 'TypeError: cannot read properties of undefined' };
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      runResult: { ran: true, actions: [{ entity: 'lamp_hall', payload: { state: 'ON' } }] },
+      summaryBeforeRun: { last_error: { at: record.at } },
+      summary: { name: 'Hall', active: true, last_error: record },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, />\s*ran\s*</);
+    assert.doesNotMatch(region, /cannot read properties/);
+  });
+
   // The positive control for the test above: once the summary has moved on since the press, its
   // record is this run's and is announced.
   it('announces the reason once the summary has moved on since the press', async () => {
@@ -386,7 +404,7 @@ describe('AutomationDetail', () => {
       name: 'Hall',
       definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
       runResult: { ran: false, actions: [] },
-      publishedBeforeRun: '2026-11-18T09:59:00.000Z',
+      summaryBeforeRun: { last_run: { at: '2026-11-18T09:59:00.000Z' } },
       summary: {
         name: 'Hall',
         active: true,
