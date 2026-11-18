@@ -1,9 +1,9 @@
 # z2auto console as a Home Assistant add-on
 
 **This repository is public, and anyone can install the add-on from it.** The repository URL is
-`https://github.com/Ageneh/zigbee2mqtt-automations`, and `repository.yaml` at its root declares it to
-the Home Assistant Supervisor. No credentials are needed: the repository and its raw files are
-readable anonymously over HTTPS.
+`https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, and `repository.yaml` at its root
+declares it to the Home Assistant Supervisor. No credentials are needed: the repository and its raw
+files are readable anonymously over HTTPS.
 
 This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
 `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console image with the
@@ -13,7 +13,7 @@ repository root as its Docker context.
 
 1. In Home Assistant, open **Settings → Add-ons → Add-on store**.
 2. Open the ⋮ menu (top right) and choose **Repositories**.
-3. Paste `https://github.com/Ageneh/zigbee2mqtt-automations` and choose **Add**.
+3. Paste `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git` and choose **Add**.
 4. Close the dialog. The store now lists the **z2auto console** add-on; open it and choose
    **Install**.
 
@@ -105,8 +105,8 @@ the same JSON the Supervisor writes:
 ## What is verified
 
 `repository.yaml` is served anonymously at
-`https://raw.githubusercontent.com/Ageneh/zigbee2mqtt-automations/master/repository.yaml`, and the
-repository clones over HTTPS with no token and no SSH key. That is the whole of what was checked.
+`https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/raw/branch/master/repository.yaml`, and
+the repository clones over HTTPS with no token and no SSH key. That is the whole of what was checked.
 
 An actual Home Assistant Supervisor adding this repository and installing the add-on has **not** been
 exercised. The steps above are the documented path, not a tested one: treat the install as

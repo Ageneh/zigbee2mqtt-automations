@@ -2,5 +2,5 @@
 # (Settings → Add-ons → Add-on store → ⋮ → Repositories) and install the add-on from the store.
 # See ADDON.md.
 name: z2auto add-on repository
-url: https://github.com/Ageneh/zigbee2mqtt-automations
+url: https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git
 maintainer: Henock

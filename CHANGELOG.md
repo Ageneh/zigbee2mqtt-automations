@@ -24,7 +24,7 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   earlier compares it with its own copy, so it never pairs one version's trigger line with another
   version's next fire.
 - [add-on]: **The add-on is public and installs from the Home Assistant add-on store.** The
-  repository is published at `https://github.com/Ageneh/zigbee2mqtt-automations`, and
+  repository is published at `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, and
   `repository.yaml` declares that URL, so anyone can add it as a custom repository (Settings →
   Add-ons → Add-on store → ⋮ → Repositories) and install the add-on from the store. `ADDON.md` gives
   the steps and states that a live Supervisor has not run them yet. The add-on version follows the
