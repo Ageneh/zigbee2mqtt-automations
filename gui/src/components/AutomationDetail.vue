@@ -71,7 +71,8 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { editOpening } from '../editorState.js';
+import { definitionStaleNote, displayText, engineAcceptsTime, formatTime, humanise, kindLabel, nextFireView, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE, resolveConflict, saveDefinition } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -134,6 +135,11 @@ const emit = defineEmits(['back', 'changed', 'created']);
 
 const creating = computed(() => props.name === '');
 const definition = ref(props.definition ?? (creating.value ? BLANK_DEFINITION : undefined));
+// The version of `definition`, set only where `definition` is assigned. `hash` is a different fact:
+// it is the concurrency token a save or a removal sends, and a conflict deliberately moves it to the
+// version on disk while the copy on screen stays the one the person read. Comparing the published
+// hash against this one is what keeps a conflict from reading as a fresh page.
+const loadedHash = ref(props.definitionHash);
 const hash = ref(props.definitionHash);
 const testResult = ref(props.testResult);
 const runResult = ref(props.runResult);
@@ -173,14 +179,21 @@ const actions = computed(() => toList(definition.value?.action));
  * trigger lines are a copy the page read once. After an out-of-band change the two describe
  * different versions, and pairing them would show a trigger beside a fire it cannot produce. The
  * summary publishes the hash of the definition behind its next fire, so the card compares the two
- * and says which half is not the current one instead of presenting both as one automation.
+ * and withholds the copy instead of presenting both as one automation.
+ *
+ * It compares `loadedHash`, the version of the copy on screen, never `hash`: a save conflict moves
+ * `hash` to the version on disk while the copy the person read stays where it was, and comparing
+ * against the adopted token would call that copy current.
  *
  * @returns {boolean} true when the page's copy is known not to be the extension's current version
  */
 const definitionIsStale = computed(() => {
   const published = props.summary?.definition_hash;
-  return typeof published === 'string' && typeof hash.value === 'string' && published !== hash.value;
+  return typeof published === 'string' && typeof loadedHash.value === 'string' && published !== loadedHash.value;
 });
+// The sentence the card owes the reader, or nothing. A change this page is making right now is not a
+// disagreement with the extension, so the note waits for the re-read to land.
+const staleNote = computed(() => definitionStaleNote({ stale: definitionIsStale.value, pending: Boolean(busy.value) }));
 
 // Whether the extension arms this automation. The definition on disk is the current answer, unless
 // the extension publishes a different version: then the copy says nothing about the live state and
@@ -362,6 +375,7 @@ async function load() {
   try {
     const disk = await resolveConflict('load', { api, target: props.name });
     definition.value = disk.definition;
+    loadedHash.value = disk.hash;
     hash.value = disk.hash;
     history.value = await api.history(props.name, 40);
     // A result computed against the previous definition says nothing about this one.
@@ -573,9 +587,17 @@ async function reloadSaved() {
  * not verify.
  */
 async function startEditing() {
-  await load();
-  if (error.value) return;
-  editing.value = true;
+  // One read at a time: a second press while the first is still in flight would open the editor on
+  // whichever read lands last, and the button is disabled only once this one has set the state.
+  if (busy.value) return;
+  busy.value = 'edit';
+  try {
+    if (editOpening({ creating: creating.value }).readFirst) await load();
+    if (!editOpening({ creating: creating.value, readFailed: Boolean(error.value) }).open) return;
+    editing.value = true;
+  } finally {
+    busy.value = undefined;
+  }
 }
 
 function closeEditor() {
@@ -624,9 +646,9 @@ watch(
 watch(
   () => props.reloadToken,
   async () => {
-    const before = hash.value;
+    const before = loadedHash.value;
     await load();
-    if (!editing.value || creating.value || hash.value === before) return;
+    if (!editing.value || creating.value || loadedHash.value === before) return;
     setEditorError(CONFLICT_MESSAGE, { conflict: true });
   },
 );
@@ -729,13 +751,10 @@ onMounted(load);
 
       <!-- The page's copy of the definition is not the extension's current version, so its trigger
            line is not the trigger behind the next fire above. Showing both would be one card
-           describing two versions at once; the next fire is the current half, so the stale half is
-           not shown and the card says which one it withheld and how to read it. -->
-      <div v-if="definitionIsStale" class="fd-card fd-note" role="status" data-testid="definition-stale">
-        This page and the extension disagree about this automation's version, so the trigger, conditions and
-        actions this page read are not the ones the extension holds, and they are not shown. Reload from disk,
-        or open Edit, to read the extension's copy.
-      </div>
+           describing two versions at once, so the copy is withheld and the card says why. The
+           sentence names only the disagreement: the hash covers the whole definition, so it cannot
+           say which part moved or which side is newer, and the note must not pretend otherwise. -->
+      <div v-if="staleNote" class="fd-card fd-note" role="status" data-testid="definition-stale">{{ staleNote }}</div>
 
       <div v-if="!definitionIsStale" class="fd-stack">
         <div class="fd-section">

@@ -59,11 +59,13 @@ component it belongs to.
   made outside the console, the card paired a trigger line from the definition it had read with a
   next fire computed from the newer one. It compares the published `definition_hash` with its own
   copy and, when they differ, withholds the trigger, conditions and actions and says the two
-  disagree. It does not say which of them moved: the hash cannot tell, and naming the wrong half
-  would present the older next fire as the current one. An extension that publishes no hash is
-  treated as unknown, never as current. **Edit** re-reads the definition before it opens, so the
-  note's "Reload from disk, or open Edit" names two actions that both show the extension's copy
-  rather than the stale one.
+  hold different versions, and that the extension's copy may differ in any part. It does not say
+  which of them moved or which part changed: the hash covers the whole definition, so it cannot
+  tell, and naming the wrong half would present the older next fire as the current one. A change
+  made from this page is not reported as a disagreement while its own re-read is in flight. An
+  extension that publishes no hash is treated as unknown, never as current. **Edit** re-reads the
+  definition before it opens, so the note's "Reload from disk, or open Edit" names two actions that
+  both show the extension's copy rather than the one the card withheld.
 - [console]: **Remove asks before it opens the confirmation.** The console reads what this caller may
   change from the new `GET /api/capabilities` route, which answers from the same predicate the
   mutating routes apply, and carries the sentence to show. A caller who cannot remove reads the

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
@@ -390,10 +391,12 @@ describe('AutomationDetail — one card describes one version', () => {
     assert.doesNotMatch(html, new RegExp(TRIGGER_LINE), 'the old version’s trigger line is not shown');
     assert.match(html, /data-testid="next-fire"/, 'the published next fire still shows');
     assert.match(html, /data-testid="definition-stale"/, 'and the card says which half it withheld');
-    assert.match(html, /This page and the extension disagree about this automation/);
-    assert.match(html, /are not the ones the extension holds, and they are not shown/);
-    // The hash says the two disagree, not which of them moved, so the note must not name a culprit
-    // and must not call the next fire current: when the page holds the newer copy it is the older.
+    assert.match(html, /this page and the extension hold different versions of this automation/);
+    assert.match(html, /may differ in any part/, 'the hash covers the whole definition, so no part is named');
+    // The hash says the two disagree, not which of them moved, so the note must not name a culprit,
+    // must not enumerate what changed, and must not call the next fire current: when the page holds
+    // the newer copy it is the older.
+    assert.doesNotMatch(html, /not the ones the extension holds/);
     assert.doesNotMatch(html, /The extension holds a different version/);
     assert.doesNotMatch(html, /is the current one/);
   });
@@ -410,7 +413,8 @@ describe('AutomationDetail — one card describes one version', () => {
       now: NOW,
     });
     assert.match(html, /data-testid="definition-stale"/);
-    assert.match(html, /This page and the extension disagree about this automation/);
+    assert.match(html, /this page and the extension hold different versions of this automation/);
+    assert.match(html, /may differ in any part/);
     assert.doesNotMatch(html, /is the current one/);
     assert.doesNotMatch(html, /The extension holds a different version/);
   });
@@ -554,5 +558,47 @@ describe('AutomationDetail — a caller who cannot remove is refused where they 
       refusedRemoval: 'You cannot change anything from this console.',
     });
     assert.doesNotMatch(html, /data-testid="remove-refusal"/);
+  });
+});
+
+describe('AutomationDetail — the decisions the card makes before it acts', () => {
+  // A server render cannot press a button, so the click paths are held to their decisions here,
+  // against the component's own source. The decisions themselves are tested behaviourally:
+  // `decideRemove` in removeAuthorization.test.js, `editOpening` in editorState.test.js and
+  // `definitionStaleNote` in format.test.js. These assertions are what fail if a call site stops
+  // asking them — the shape the expert neutralised to prove the suite turns red.
+  const source = readFileSync(new URL('../src/components/AutomationDetail.vue', import.meta.url), 'utf8');
+  const block = (signature, end) => source.match(new RegExp(`${signature}[\\s\\S]*?${end}`))?.[0] ?? '';
+
+  it('asks what this caller may remove before it opens the confirmation', () => {
+    const askRemove = block('function askRemove\\(\\)', '\\n\\}');
+    assert.match(askRemove, /decideRemove\(\{ canMutate: props\.canMutate/, 'the refusal comes from the capabilities answer');
+    const refusal = askRemove.indexOf('if (decision.refuse)');
+    const dialog = askRemove.indexOf('confirming.value =');
+    assert.ok(refusal > -1 && dialog > -1, 'both the refusal and the dialog are still there');
+    assert.ok(refusal < dialog, 'the refusal returns before any dialog is opened');
+  });
+
+  it('re-reads the extension’s copy before it opens the editor', () => {
+    const startEditing = block('async function startEditing\\(\\)', '\\n\\}');
+    assert.match(startEditing, /editOpening\(\{ creating: creating\.value \}\)/, 'the decision says whether to read first');
+    const read = startEditing.indexOf('await load()');
+    const open = startEditing.indexOf('editing.value = true');
+    assert.ok(read > -1 && open > -1, 'the read and the open are both still there');
+    assert.ok(read < open, 'the read lands before the editor opens');
+    assert.match(startEditing, /readFailed: Boolean\(error\.value\)/, 'a failed read keeps the editor shut');
+  });
+
+  it('compares the published hash with the copy on screen, not with the save token', () => {
+    // A save conflict moves `hash` to the version on disk while `definition` stays the copy the
+    // person read, so comparing the token would call that copy current and pair it with a fresh fire.
+    const stale = block('const definitionIsStale = computed\\(\\(\\) => \\{', '\\n\\}\\);');
+    assert.match(stale, /loadedHash\.value/, 'the version of the copy on screen');
+    assert.doesNotMatch(stale, /\bhash\.value/, 'never the concurrency token a save or removal sends');
+  });
+
+  it('keeps the disagreement note quiet while this page’s own change is in flight', () => {
+    const note = source.split('\n').find((line) => line.includes('const staleNote = computed')) ?? '';
+    assert.match(note, /pending: Boolean\(busy\.value\)/, 'a mutation made here is not a disagreement');
   });
 });

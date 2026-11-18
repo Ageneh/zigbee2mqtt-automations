@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createConflicts, saveAllowed, seedEditor } from '../src/editorState.js';
+import { createConflicts, editOpening, saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The editor's rows belong to one version of the definition. Two defects live here: rows seeded
 // once and never re-derived (so a re-read never reaches the person), and rows sent under a hash
@@ -126,5 +126,24 @@ describe('createConflicts near-identical names', () => {
     // Diacritics are deliberately not folded: Küche and Kuce are different names.
     assert.equal(createConflicts({ creating: true, target: 'Küche', names: ['Kuce'] }), false);
     assert.equal(createConflicts({ creating: true, target: 'Hallway', names: ['Kitchen light'] }), false);
+  });
+});
+
+describe('editOpening', () => {
+  // Opening the editor on the copy the card just called out of date is the defect: the rows would
+  // be seeded from that copy and a save from them would carry its hash and land in a conflict.
+  it('re-reads before opening on a loaded automation', () => {
+    assert.deepEqual(editOpening({ creating: false }), { readFirst: true, open: true });
+  });
+
+  it('keeps the editor shut when the read it made failed', () => {
+    // Opening anyway would show a copy the page could not verify, which is what the card refuses.
+    assert.deepEqual(editOpening({ creating: false, readFailed: true }), { readFirst: true, open: false });
+  });
+
+  it('has nothing to re-read when creating a new automation', () => {
+    // The positive control for the read: a page with no automation has no version to converge on.
+    assert.deepEqual(editOpening({ creating: true }), { readFirst: false, open: true });
+    assert.deepEqual(editOpening({ creating: true, readFailed: true }), { readFirst: false, open: true });
   });
 });

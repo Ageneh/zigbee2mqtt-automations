@@ -234,6 +234,31 @@ export function staleConnectionClause(hasConnected) {
 }
 
 /**
+ * The note a card shows when its copy of a definition is not the extension's version.
+ *
+ * The published hash covers the whole definition, `active` included, so an inequality says only that
+ * the two copies differ: not which part moved, and not which side is newer. The note therefore names
+ * the disagreement and stops, and the card withholds the copy rather than pairing it with a live next
+ * fire the copy cannot explain.
+ *
+ * It is withheld while the page's own change is in flight. The extension publishes the new hash
+ * before the page's re-read returns, so the page's own mutation would otherwise read as a
+ * disagreement made out of band, and the card would accuse the extension of a change the person just
+ * made here.
+ *
+ * @param {{stale?: boolean, pending?: boolean}} state whether the copies differ, and whether this page is mid-change
+ * @returns {string|undefined} the note, or undefined when there is nothing to say
+ */
+export function definitionStaleNote({ stale, pending } = {}) {
+  if (pending || !stale) return undefined;
+  return (
+    'The trigger, conditions and actions this page read are not shown: this page and the extension hold ' +
+    'different versions of this automation, and the extension’s copy may differ in any part. ' +
+    'Reload from disk, or open Edit, to read the extension’s copy.'
+  );
+}
+
+/**
  * What a summary says about its next fire, and why it says nothing when it says nothing.
  *
  * The console used to compute this instant itself, in the viewer's browser calendar, while the

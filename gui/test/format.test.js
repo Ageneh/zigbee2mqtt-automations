@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, displayText, formatTime, humanise, kindLabel, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -188,5 +188,33 @@ describe('displayText', () => {
 
   it('keeps the engine text safe through humanise', () => {
     assert.equal(humanise('a\u202eb'), `a${DISPLAY_PLACEHOLDER}b`);
+  });
+});
+
+describe('definitionStaleNote', () => {
+  // The published hash covers the whole definition, `active` included, so it can only ever say that
+  // the two copies differ. The note may not name a part that changed, and may not call either side
+  // the current one.
+  it('says the copies differ and that any part may have moved', () => {
+    const note = definitionStaleNote({ stale: true });
+    assert.match(note, /this page and the extension hold different versions of this automation/);
+    assert.match(note, /may differ in any part/);
+    assert.match(note, /are not shown/);
+    assert.doesNotMatch(note, /not the ones the extension holds/);
+    assert.doesNotMatch(note, /is the current one/);
+    assert.doesNotMatch(note, /The extension holds a different version/);
+  });
+
+  it('says nothing while this page’s own change is in flight', () => {
+    // The extension publishes the new hash before the page's re-read returns, so a mutation made
+    // here would otherwise read as a change made out of band.
+    assert.equal(definitionStaleNote({ stale: true, pending: true }), undefined);
+  });
+
+  it('says nothing when the copies agree', () => {
+    // The positive control: a note that always rendered would pass the two tests above.
+    assert.equal(definitionStaleNote({ stale: false }), undefined);
+    assert.equal(definitionStaleNote({}), undefined);
+    assert.equal(definitionStaleNote(), undefined);
   });
 });

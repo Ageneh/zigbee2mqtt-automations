@@ -55,6 +55,25 @@ export function createConflicts({ creating, target, names }) {
 }
 
 /**
+ * What pressing Edit must do before the editor appears.
+ *
+ * The rows are seeded from the definition the page holds. When the extension has moved on, the card
+ * says the two copies differ and withholds its own, so opening the editor on that copy would show the
+ * version the card just called out of date, and a save from it would carry that copy's hash and land
+ * in a conflict. The editor therefore re-reads first, and a read that failed keeps it shut: opening
+ * on a copy the page could not verify is the defect this replaces. A page that is already creating a
+ * new automation has nothing to re-read.
+ *
+ * @param {{creating?: boolean, readFailed?: boolean}} state whether this page creates a new
+ *   automation, and whether the read it just made failed
+ * @returns {{readFirst: boolean, open: boolean}} whether to re-read, and whether to open the editor
+ */
+export function editOpening({ creating, readFailed } = {}) {
+  if (creating) return { readFirst: false, open: true };
+  return { readFirst: true, open: !readFailed };
+}
+
+/**
  * A name as a person reads it, for comparing two names on screen.
  *
  * The names are keys, so the engine keeps them apart, but two rows that read identically are a
