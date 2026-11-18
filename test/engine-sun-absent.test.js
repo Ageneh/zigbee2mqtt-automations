@@ -76,7 +76,7 @@ describe('a sun event that does not happen today', () => {
       assert.equal(summary.next_fire, undefined, 'nothing is armed on a day the sun does not rise');
       assert.equal(
         summary.no_next_fire_reason,
-        'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.',
+        'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back next year.',
       );
     } finally {
       teardown(fixture);
@@ -195,6 +195,21 @@ describe('the sentence names the absent event and claims no cause', () => {
     }
   });
 
+  // The North Pole: the sun never crosses the horizon at any time of the year, so the sentence must
+  // promise no return. A definition like this loads leniently and never fires.
+  it('promises no return for an event that never occurs at the coordinates', async () => {
+    const fixture = setup({ zone: 'UTC', start: '2026-06-15T12:00:00', trigger: { time: 'sunrise', latitude: 90, longitude: 0 } });
+    try {
+      await fixture.extension.start();
+      assert.equal(
+        sunSummary(fixture).no_next_fire_reason,
+        'The sunrise does not occur at latitude 90, longitude 0 on 2026-06-15, so this trigger is not armed today; it never occurs at this location.',
+      );
+    } finally {
+      teardown(fixture);
+    }
+  });
+
   // Tromsø, 15 December 2026: polar night. The sentence must not say the sun does not set, because it
   // never comes up at all.
   it('names the sunset in polar night without saying it does not set', async () => {
@@ -203,7 +218,7 @@ describe('the sentence names the absent event and claims no cause', () => {
       await fixture.extension.start();
       assert.equal(
         sunSummary(fixture).no_next_fire_reason,
-        'The sunset does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back later in the year.',
+        'The sunset does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back next year.',
       );
     } finally {
       teardown(fixture);

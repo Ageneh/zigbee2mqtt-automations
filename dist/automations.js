@@ -597,6 +597,7 @@ class AutomationsExtension {
                         triggerIndex,
                         execute_once: configAutomation.execute_once,
                         trigger: timeTrigger,
+                        noSunReason: time === NO_SUN_TODAY ? this.sunUnavailableSentence(timeTrigger) : undefined,
                         action: actions,
                         condition: conditions,
                     });
@@ -701,14 +702,14 @@ class AutomationsExtension {
      */
     noSunDetailFor(name) {
         const absent = (this.timeAutomations[NO_SUN_TODAY] ?? []).find((automation) => automation.name === name);
-        if (!absent)
+        if (!absent || absent.noSunReason === undefined)
             return undefined;
-        return { reason: this.sunUnavailableSentence(absent.trigger), event: String(absent.trigger.time) };
+        return { reason: absent.noSunReason, event: String(absent.trigger.time) };
     }
     /**
      * The sentence for a sun event that does not happen on today's date. It names the event that is
      * absent and asserts no physical cause, because a missing sunrise is polar night and polar day
-     * alike. The sentence is true on every day it is shown.
+     * alike. Its closing clause says when the event returns, worked out from the actual recurrence.
      *
      * @param trigger the sun trigger, with numeric latitude and longitude
      * @returns {string} the sentence
@@ -717,7 +718,29 @@ class AutomationsExtension {
         const event = String(trigger.time);
         const now = new Date();
         const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        return `The ${SUN_EVENT_NAMES[event] ?? event} does not occur at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}, so this trigger is not armed today; it comes back later in the year.`;
+        return `The ${SUN_EVENT_NAMES[event] ?? event} does not occur at latitude ${trigger.latitude}, longitude ${trigger.longitude} on ${date}, so this trigger is not armed today; ${this.sunRecurrenceClause(trigger, now)}.`;
+    }
+    /**
+     * When an absent sun event next occurs at a trigger's place, as the closing clause of the reason.
+     * A whole year is scanned because a polar night can hide the event for months and a polar day at
+     * the pole hides it forever.
+     *
+     * @param trigger the sun trigger, with numeric latitude and longitude
+     * @param now the instant the sentence is written for
+     * @returns {string} the clause, without a trailing period
+     */
+    sunRecurrenceClause(trigger, now) {
+        const sunCalc = new SunCalc();
+        const elevation = trigger.elevation ? trigger.elevation : 0;
+        for (let offset = 0; offset <= 366; offset += 1) {
+            const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12);
+            const times = sunCalc.getTimes(day, trigger.latitude, trigger.longitude, elevation);
+            const at = times[String(trigger.time)];
+            if (at === undefined || Number.isNaN(at.getTime()) || at.getTime() < now.getTime())
+                continue;
+            return at.getFullYear() === now.getFullYear() ? 'it comes back later in the year' : 'it comes back next year';
+        }
+        return 'it never occurs at this location';
     }
     /**
      * Tell the event feed, once per absence, about every sun automation that has no event today.
@@ -1948,6 +1971,7 @@ class AutomationsExtension {
                     if (typeof timeAutomation.trigger.latitude !== 'number' || typeof timeAutomation.trigger.longitude !== 'number')
                         return;
                     const time = this.sunKeyFor(timeAutomation.name, timeAutomation.trigger);
+                    timeAutomation.noSunReason = time === NO_SUN_TODAY ? this.sunUnavailableSentence(timeAutomation.trigger) : undefined;
                     // this.log.info(`Registering suncalc time automation at time [${time}] for:`, timeAutomation);
                     this.logger.info(`[z2auto] Registering suncalc time automation at time [${time}] for: ${this.stringify(timeAutomation)}`);
                     if (!newTimeAutomations[time])
