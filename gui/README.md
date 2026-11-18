@@ -19,13 +19,9 @@ browser ──REST + SSE──> this service ──MQTT──> z2m ──> autom
 The service holds one MQTT connection and mirrors the extension's retained state. The browser only
 ever talks to this service; it never speaks MQTT itself and never reaches the internet.
 
-The extension exposes everything under `<base_topic>/automations/`:
-
-| Topic | Kind | What it carries |
-|---|---|---|
-| `state` | retained | every automation with its active flag, trigger kind, next fire, pending `for` timer, last run and last error; plus the scene names |
-| `event` | not retained | one record per trigger, failed condition, run and error |
-| `request/<op>` → `response/<op>` | request/response | one pair per operation, every request carrying a `transaction` that the response echoes |
+The extension exposes everything under `<base_topic>/automations/`. The topic table and the payload
+of each one are in the root [README.md](../README.md#web-console), which owns that contract; this
+service mirrors it and adds nothing to the wire.
 
 Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `test`, `run`,
 `history`, `scenes`, `scene_save`, `scene_remove`, `scene_run`, `reload`.
@@ -78,8 +74,14 @@ Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is re
 Reading is open; changing is not. Every route that changes something — create, overwrite, delete,
 enable, disable, run and test on automations; create, run and delete on scenes;
 `POST /api/discovery/permit_join`; `POST /api/reload` — answers `403` unless the request is
-authorized. `POST /api/automations/validate` writes nothing and stays open. Two things authorize a
-request, and nothing else does:
+authorized. `POST /api/automations/validate` writes nothing and stays open.
+
+`GET /api/capabilities` answers `{canMutate}` from the same predicate the mutating routes apply, and
+it is a read route: a caller who may not mutate must be able to ask. The console reads it when the
+page loads and after every reconnect, so a destructive control can refuse where the person pressed
+instead of opening a dialog that ends in a `403`. Nothing is remembered across a page load.
+
+Two things authorize a request, and nothing else does:
 
 1. **Home Assistant ingress.** The request comes from an address in `Z2M_GUI_INGRESS_PEERS` (default
    `172.30.32.2`, the Supervisor) and carries `X-Remote-User-Name: <user>` and
@@ -120,10 +122,13 @@ that packaging it needed no rewrite:
 
 ## Screens
 
-- **Automations** — name, active state, trigger kind, next fire, last run and last error.
+- **Automations** — name, active state, trigger kind, next fire, last run and the latest record: a
+  failure, or a trigger that ran late or was missed, each in its own words and colour.
 - **Automation detail** — the definition, a test panel (trigger match and every condition, running
   nothing), a run panel, the history for that automation, and enable, disable, edit and remove.
-  Editing is structured and goes through `validate` then `save`; removal asks first.
+  Editing is structured and goes through `validate` then `save`. The trigger, conditions and actions
+  are withheld, and the card says so, when the definition this page read is not the version the
+  extension holds. Removal checks what the caller may change before it opens its confirmation.
 - **Scenes** — list, run, create, edit, remove.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, and a
   pairing panel that opens and closes zigbee2mqtt's permit-join window.

@@ -49,10 +49,11 @@ component it belongs to.
 
 - [console]: **A trigger that fired late or was missed is no longer reported as an error.** The list
   showed it in the Last error column, in the critical pill, which told an owner their automation was
-  broken when the engine had done exactly what its rules say. It now reads `Ran late … The 15:00:00
-  trigger fired 5 min late.` or `Missed … The 17:00:00 trigger did not run: it was skipped as missed.`
-  in the warning voice. It stays visible: a trigger that misses every night is a real fault. Genuine
-  errors are unchanged, and the event feed now names how late a late fire ran.
+  broken when the engine had done exactly what its rules say. It now reads
+  `Ran late … The 15:00:00 trigger fired 5 min late.` or
+  `Missed … The 17:00:00 trigger did not run: it was skipped as missed.` in the warning voice. It
+  stays visible: a trigger that misses every night is a real fault. Genuine errors are unchanged, and
+  the event feed now names how late a late fire ran.
 - [console]: **The detail card no longer describes two versions of one automation.** After a change
   made outside the console, the card paired a trigger line from the definition it had read with a
   next fire computed from the newer one. It compares the published `definition_hash` with its own

@@ -34,8 +34,11 @@ Only Home Assistant administrators can change anything, and the console enforces
   port 8099 directly. So every route that changes something refuses a caller that is not an
   administrator: create, overwrite, delete, enable, disable, run and test on automations; create,
   run and delete on scenes; open the pairing window (`permit_join`); and `reload`. The read routes
-  (`health`, `ready`, `state`, `history`, the lists, discovery) and `automations/validate`, which
-  only checks a definition and writes nothing, stay open.
+  (`health`, `ready`, `state`, `history`, `capabilities`, the lists, discovery) and
+  `automations/validate`, which only checks a definition and writes nothing, stay open.
+  `capabilities` is a read route on purpose: it answers what this caller may change, and the console
+  asks it before it offers a destructive control, so the person who would be refused reads that
+  where they pressed instead of after confirming a removal.
 
 A request may change something in exactly one of two ways.
 
