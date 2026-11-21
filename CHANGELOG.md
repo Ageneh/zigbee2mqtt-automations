@@ -237,6 +237,15 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Added
 
+- [console]: **The Test panel can be given a state to test against.** Test used to answer only
+  "would this automation match what the house is doing right now?". The engine has taken
+  `entity_state` all along, so the panel now lists every entity attribute the definition's trigger
+  and conditions read, shows the value the last answer read for it, and takes an override. Only an
+  edited row is sent, so an untouched panel sends exactly the request it always sent, and a row
+  cleared again stops being an override. The verdict names the state that was tested beside the
+  engine's own detail, so a match is never bare, and the panel says the value shown is what the last
+  Test read, not a live device reading. A value the engine cannot compare is still answered in the
+  engine's words rather than promised as a run.
 - [extension]: **A sun trigger whose event does not happen on a given day says so.** When a
   `sunrise` or `sunset` (or another sun event) does not occur on today's date — a polar night, a
   midnight sun, or the day a long sunset lands on the next date — nothing is armed, as before, and

@@ -129,10 +129,11 @@ that packaging it needed no rewrite:
   and colour.
 - **Automation detail** — the definition, the last record the engine published (a failure in the
   engine's own text, a late or missed trigger in the console's), a test panel (trigger match and
-  every condition, running nothing), a run panel, the history for that automation, and enable,
-  disable, edit and remove. A run that sent nothing says why: the run panel announces the outcome
-  and then every action the engine skipped, in definition order and including the skips it carried
-  up from a scene.
+  every condition, running nothing, against the house's state or a value you supply for any entity
+  the definition reads), a run panel, the history for that automation, and enable, disable, edit and
+  remove. A run that sent nothing says why: the run panel announces the outcome and then every
+  action the engine skipped, in definition order and including the skips it carried up from a
+  scene.
   Editing is structured and goes through `validate` then `save`; **Edit** re-reads the definition
   before the editor opens, and a failed read keeps it shut. The trigger, conditions and actions are
   withheld, and the card says so, when the definition this page read is not the version the extension

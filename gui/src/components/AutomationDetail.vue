@@ -65,6 +65,141 @@ export function actionTargetMissing(definition) {
 }
 
 /**
+ * One value or a list of them, as the definition may write either.
+ *
+ * @param {unknown} value a definition entry
+ * @returns {Array<unknown>} the entries, empty when there are none
+ */
+function toList(value) {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+/**
+ * The entity attributes a definition's trigger and conditions read, one row each.
+ *
+ * These are the values Test can be given: an override for one of them is what the engine compares
+ * with the definition's own operator, so a row has to name the attribute the definition reads
+ * (`state` when it names none). A clock or sun trigger reads no entity, so it makes no row.
+ *
+ * @param {Record<string, unknown>|undefined} definition the definition as the page holds it
+ * @returns {Array<{key: string, entity: string, attribute: string}>} the rows, in definition order
+ */
+export function stateRows(definition) {
+  const rows = [];
+  const seen = new Set();
+  const add = (entity, attribute) => {
+    const id = String(entity ?? '').trim();
+    if (id === '') return;
+    const name = String(attribute ?? '').trim() || 'state';
+    const key = `${id}.${name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push({ key, entity: id, attribute: name });
+  };
+  for (const trigger of toList(definition?.trigger)) {
+    if (trigger?.time !== undefined) continue;
+    for (const entity of toList(trigger?.entity)) add(entity, trigger?.attribute);
+  }
+  for (const condition of toList(definition?.condition)) {
+    for (const entity of toList(condition?.entity)) add(entity, condition?.attribute);
+  }
+  return rows;
+}
+
+/**
+ * The `entity_state` a Test press sends, from the rows and the text typed into them.
+ *
+ * Only a row with text in it becomes an override; an empty row leaves the entity out entirely, so
+ * an untouched panel sends the same request it always sent and the engine reads the house's state.
+ *
+ * @param {Array<{entity: string, attribute: string}>} rows the attributes the definition reads
+ * @param {Record<string, string>|undefined} values the typed text, keyed like a row
+ * @returns {Record<string, Record<string, unknown>>|undefined} the override map, or undefined when no row was edited
+ */
+export function overrideState(rows, values) {
+  const overrides = {};
+  for (const row of rows ?? []) {
+    const text = String(values?.[`${row.entity}.${row.attribute}`] ?? '').trim();
+    if (text === '') continue;
+    const entity = overrides[row.entity] ?? (overrides[row.entity] = {});
+    entity[row.attribute] = typedValue(text);
+  }
+  return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
+/**
+ * A typed value as the engine compares it: JSON where it parses (`true`, `21`, `"ON"`), text otherwise.
+ *
+ * The engine compares with `===`, so a state the definition writes as a boolean or a number has to
+ * arrive as one; anything a person types that is not JSON is the string they typed.
+ *
+ * @param {string} text what the person typed
+ * @returns {unknown} the value to send
+ */
+function typedValue(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * The value the last Test answer read for each entity attribute, as the engine printed it.
+ *
+ * The answer carries no map of what it read, only its sentences: a trigger reports
+ * `<entity>.<attribute> = <json> <comparator>` and a condition reports
+ * `entity #<entity># attribute '<attribute>' is '<value>'`. Reading them back is what lets the panel
+ * show, beside each override input, the value the console last saw. A value the console has not read
+ * stays absent rather than being guessed.
+ *
+ * @param {{triggers?: unknown, conditions?: unknown}|undefined} result a Test answer
+ * @returns {Map<string, string>} `<entity>.<attribute>` to the value text the engine printed
+ */
+export function seenStates(result) {
+  const seen = new Map();
+  const triggerPart = /(?:^|; )(.+?)\.([A-Za-z0-9_]+) = /g;
+  for (const trigger of toList(result?.triggers)) {
+    const detail = trigger?.detail;
+    if (typeof detail !== 'string') continue;
+    for (const match of detail.matchAll(triggerPart)) {
+      const value = jsonPrefix(detail.slice(match.index + match[0].length));
+      if (value !== undefined) seen.set(`${match[1]}.${match[2]}`, value);
+    }
+  }
+  const conditionPart = /entity #([^#]+)# attribute '([^']+)' is '([^']*)'/g;
+  for (const condition of toList(result?.conditions)) {
+    const detail = condition?.detail;
+    if (typeof detail !== 'string') continue;
+    for (const match of detail.matchAll(conditionPart)) {
+      const key = `${match[1]}.${match[2]}`;
+      if (!seen.has(key)) seen.set(key, match[3]);
+    }
+  }
+  return seen;
+}
+
+/**
+ * The JSON text at the start of an engine detail, so a value keeps the type it was printed with.
+ *
+ * @param {string} text the detail from the value onward
+ * @returns {string|undefined} the value text, or undefined when the detail holds none
+ */
+function jsonPrefix(text) {
+  for (let end = text.length; end > 0; end -= 1) {
+    const candidate = text.slice(0, end);
+    try {
+      JSON.parse(candidate);
+      return candidate.trimEnd();
+    } catch {
+      // A shorter prefix is the only remaining candidate.
+    }
+  }
+  return undefined;
+}
+
+/**
  * The page's actions, in one object a test can drive without a browser.
  *
  * Every button that changes something goes through here, so the component holds no second copy of
@@ -96,7 +231,10 @@ export function createDetailActions({ api, props, state }) {
     reseedToken,
     runResult,
     savingEditor,
+    testOverrides,
     testResult,
+    testRows,
+    testedOverrides,
   } = state;
 
   /**
@@ -132,8 +270,11 @@ export function createDetailActions({ api, props, state }) {
       loadedHash.value = disk.hash;
       hash.value = disk.hash;
       history.value = await api.history(props.name, 40);
-      // A result computed against the previous definition says nothing about this one.
+      // A result computed against the previous definition says nothing about this one, and neither
+      // does an override typed for an entity the new version may not read.
       testResult.value = undefined;
+      testOverrides.value = {};
+      testedOverrides.value = undefined;
       runResult.value = undefined;
       error.value = undefined;
     } catch (failure) {
@@ -159,6 +300,31 @@ export function createDetailActions({ api, props, state }) {
 
   function toggle() {
     return act('toggle', () => (active.value ? api.disable(props.name) : api.enable(props.name)));
+  }
+
+  /**
+   * Evaluate the definition, against the house's state or against the values typed in the panel.
+   *
+   * An untouched panel sends exactly what the button always sent: one argument, so the request body
+   * carries no `entity_state` and the engine reads the house's own state. Only a row with text in
+   * it becomes an override, and a cleared row stops being one again. The set actually sent is kept
+   * beside the answer, so the panel can name the state it tested rather than imply a bare match.
+   */
+  function test() {
+    busy.value = 'test';
+    const overrides = overrideState(testRows.value, testOverrides.value);
+    return (overrides === undefined ? api.test(props.name) : api.test(props.name, overrides))
+      .then((result) => {
+        testResult.value = result;
+        testedOverrides.value = overrides;
+        error.value = undefined;
+      })
+      .catch((failure) => {
+        error.value = failure.message;
+      })
+      .finally(() => {
+        busy.value = undefined;
+      });
   }
 
   function askRemove() {
@@ -320,7 +486,7 @@ export function createDetailActions({ api, props, state }) {
     });
   }
 
-  return { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, toggle };
+  return { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle };
 }
 </script>
 
@@ -336,7 +502,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, errorIsCurrent, errorKind, errorLabel, errorPill, formatTime, humanise, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, formatTime, humanise, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -369,6 +535,12 @@ const props = defineProps({
   // `definition`: a server render never clicks Test or Run, so this is how the rendered result
   // rows can be inspected without a browser. Left out, the page fills them itself.
   testResult: { type: Object, default: undefined },
+  // The values typed into the Test panel's override rows, keyed `<entity>.<attribute>`. Same seam as
+  // `testResult`: a server render cannot type, so a test seeds the panel through this.
+  testOverrides: { type: Object, default: undefined },
+  // The override set the last press actually sent, keyed like a definition: entity to attribute to
+  // value. A server render cannot press Test, so this is how the tested-state line is inspected.
+  testedOverrides: { type: Object, default: undefined },
   runResult: { type: Object, default: undefined },
   // The summary the page held when Run was pressed. The engine republishes the run's state after the
   // run's own answer arrives, so the summary on screen at that moment is still the pre-run one. A
@@ -411,6 +583,8 @@ const definition = ref(props.definition ?? (creating.value ? BLANK_DEFINITION : 
 const loadedHash = ref(props.definitionHash);
 const hash = ref(props.definitionHash);
 const testResult = ref(props.testResult);
+const testOverrides = ref({ ...props.testOverrides });
+const testedOverrides = ref(props.testedOverrides);
 const runResult = ref(props.runResult);
 const summaryBeforeRun = ref(props.summaryBeforeRun);
 const history = ref(props.history ?? []);
@@ -441,6 +615,25 @@ let confirmFocus;
 const triggers = computed(() => toList(definition.value?.trigger));
 const conditions = computed(() => toList(definition.value?.condition));
 const actions = computed(() => toList(definition.value?.action));
+
+// The entities the definition reads, one Test row each. A clock trigger reads none, so an
+// automation that fires at a time has no rows and the panel is the one it always was.
+const testRows = computed(() =>
+  stateRows(definition.value).map((row) => ({ ...row, label: entityLabel(row.entity, props.discovery?.devices) })),
+);
+// What the last answer read, so a row can show the value it is overriding rather than leaving the
+// person to infer it from the sentence below. Absent until a press: the console holds no live state.
+const lastSeen = computed(() => seenStates(testResult.value));
+// The override set the last press sent, named beside the verdict so a match is never bare.
+const testedStateText = computed(() => {
+  const overrides = testedOverrides.value;
+  if (!overrides) return '';
+  return Object.entries(overrides)
+    .flatMap(([entity, values]) =>
+      Object.entries(values ?? {}).map(([attribute, value]) => `${entityLabel(entity, props.discovery?.devices)}.${attribute} = ${JSON.stringify(value)}`),
+    )
+    .join('; ');
+});
 
 // Whether the extension arms this automation. The definition on disk is the current answer, unless
 // the extension publishes a different version: then the copy says nothing about the live state and
@@ -475,10 +668,13 @@ const pageActions = createDetailActions({
     reseedToken,
     runResult,
     savingEditor,
+    testOverrides,
     testResult,
+    testRows,
+    testedOverrides,
   },
 });
-const { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, toggle } = pageActions;
+const { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle } = pageActions;
 
 /**
  * Whether the extension holds a different version of this automation than the one the page loaded.
@@ -650,11 +846,6 @@ const runStopText = computed(() => {
   return `Nothing was sent: every action was skipped.${tail}`;
 });
 
-function toList(value) {
-  if (value === undefined) return [];
-  return Array.isArray(value) ? value : [value];
-}
-
 /**
  * The payload of a described entry as one line of `key value` pairs.
  *
@@ -721,22 +912,6 @@ function pill(type) {
  */
 function actionLabel(index) {
   return `Action ${index + 1}`;
-}
-
-function test() {
-  busy.value = 'test';
-  api
-    .test(props.name)
-    .then((result) => {
-      testResult.value = result;
-      error.value = undefined;
-    })
-    .catch((failure) => {
-      error.value = failure.message;
-    })
-    .finally(() => {
-      busy.value = undefined;
-    });
 }
 
 function run() {
@@ -974,7 +1149,31 @@ onMounted(load);
         <div class="fd-row">
           <h3 class="fd-subtitle">Test</h3>
           <span class="fd-spacer" />
-          <span class="fd-note">Evaluates the trigger and every condition against current state. Runs nothing.</span>
+          <span class="fd-note">Evaluates the trigger and every condition. Runs nothing.</span>
+        </div>
+        <!-- The engine already takes a state to test against; these rows are where the person gives
+             it one. A row left empty is the house's own state, so an untouched panel sends exactly
+             the request the button always sent. The rows come from the copy this page read, so they
+             are withheld with the definition rows when that copy is not the version the extension
+             holds: an override for an entity the live definition does not read would be ignored. -->
+        <div v-if="testRows.length && !definitionWithheld" class="fd-section fd-stack" data-testid="test-state">
+          <div class="fd-label">Test against a state</div>
+          <div v-for="row in testRows" :key="row.key" class="fd-row fd-row-wrap" data-testid="test-state-row">
+            <span class="fd-mono">{{ row.label }}.{{ row.attribute }}</span>
+            <span class="fd-muted" data-testid="test-state-seen">{{ lastSeen.get(row.key) === undefined ? 'not read yet' : `saw ${lastSeen.get(row.key)}` }}</span>
+            <span class="fd-spacer" />
+            <input
+              v-model="testOverrides[row.key]"
+              class="fd-input fd-input--mono"
+              :placeholder="`the house's ${row.attribute}`"
+              :aria-label="`Test value for ${row.label}.${row.attribute}`"
+              data-testid="test-state-input"
+            />
+          </div>
+          <div class="fd-note">
+            The value beside each entity is what the last Test read, not a live device reading. Type a value to test that branch: true, false and numbers are read as
+            JSON, anything else as text. Leave a row empty to test the house's own state.
+          </div>
         </div>
         <div v-if="!testResult" class="fd-note">Press Test to evaluate this automation without running it.</div>
         <!-- The answer to a press of Test is a result the person is waiting for, so it is its own
@@ -986,6 +1185,9 @@ onMounted(load);
               {{ testResult.trigger_match ? 'matches' : 'no match' }}
             </span>
           </div>
+          <!-- Which state was tested, so a match is never bare: the engine's detail below names the
+               value it compared, and this names the override the person supplied for it. -->
+          <div v-if="testedStateText" class="fd-note" data-testid="tested-state">Tested with {{ testedStateText }}.</div>
           <div v-for="trigger in testResult.triggers" :key="`tt${trigger.index}`" class="fd-card fd-mono">
             [{{ kindWord(trigger.kind) }}] {{ readable(trigger.detail) }}
           </div>

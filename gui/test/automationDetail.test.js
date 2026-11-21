@@ -845,18 +845,19 @@ describe('AutomationDetail — the actions the buttons call', () => {
   const DEFINITION = { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
 
   /**
-   * @param {{canMutate?: boolean, name?: string, api?: object, removalRefused?: boolean, summary?: object}} [options]
-   *   the capabilities answer, the automation's name, the request layer, whether a refusal stands,
-   *   and the summary the extension published
+   * @param {{canMutate?: boolean, name?: string, api?: object, definition?: object, removalRefused?: boolean, summary?: object, testOverrides?: object}} [options]
+   *   the capabilities answer, the automation's name, the request layer, the definition the page
+   *   holds, whether a refusal stands, the summary the extension published, and the text typed into
+   *   the Test panel's override rows
    * @returns {{actions: object, state: object}} the actions and the state they act on
    */
-  function harness({ canMutate, name = 'evening', api = {}, removalRefused = false, summary } = {}) {
+  function harness({ canMutate, name = 'evening', api = {}, definition = DEFINITION, removalRefused = false, summary, testOverrides = {} } = {}) {
     const state = {
       active: { value: true },
       busy: { value: undefined },
       confirming: { value: undefined },
       creating: { value: false },
-      definition: { value: DEFINITION },
+      definition: { value: definition },
       editorConflict: { value: false },
       editorError: { value: undefined },
       editing: { value: false },
@@ -870,7 +871,10 @@ describe('AutomationDetail — the actions the buttons call', () => {
       reseedToken: { value: 0 },
       runResult: { value: undefined },
       savingEditor: { value: false },
+      testOverrides: { value: { ...testOverrides } },
       testResult: { value: undefined },
+      testRows: { value: firstSave.stateRows(definition) },
+      testedOverrides: { value: undefined },
     };
     state.refusedToChange = { get value() { return state.removalRefused.value && canMutate !== true; } };
     const actions = firstSave.createDetailActions({ api, props: { name, canMutate, refusal: SERVER_SENTENCE, summary }, state });
@@ -1003,6 +1007,142 @@ describe('AutomationDetail — the actions the buttons call', () => {
     await actions.toggle();
     assert.deepEqual(busyDuring, ['toggle', 'toggle'], 'the write and its re-read are both covered');
     assert.equal(state.busy.value, undefined, 'and the page is free again afterwards');
+  });
+
+  // The engine already takes `entity_state` for a test; the panel is where the person supplies it.
+  // These drive the press through the same action the button calls, so what is asserted is the
+  // request the console really sends, not a copy of it.
+  const READING = {
+    trigger: [{ entity: 'contact_terrace', attribute: 'contact', state: true }],
+    condition: [{ entity: 'motion_hall', attribute: 'occupancy', equal: true }],
+    action: [{ entity: 'lamp_hall', payload: 'turn_on' }],
+  };
+
+  it('sends entity_state for the rows that were edited, and renders the answer', async () => {
+    const calls = [];
+    const answer = { trigger_match: true, triggers: [{ index: 0, kind: 'event', detail: 'contact_terrace.contact = true = true' }], conditions: [] };
+    const { actions, state } = harness({
+      definition: READING,
+      api: {
+        test: (...args) => {
+          calls.push(args);
+          return Promise.resolve(answer);
+        },
+      },
+      testOverrides: { 'contact_terrace.contact': 'true', 'motion_hall.occupancy': 'ON' },
+    });
+    await actions.test();
+    // `true` is read as JSON, so the engine compares it with a boolean; `ON` is not JSON, so it is
+    // the text the person typed.
+    assert.deepEqual(calls, [['evening', { contact_terrace: { contact: true }, motion_hall: { occupancy: 'ON' } }]]);
+    assert.equal(state.testResult.value, answer);
+    assert.deepEqual(state.testedOverrides.value, { contact_terrace: { contact: true }, motion_hall: { occupancy: 'ON' } });
+
+    const html = await render(components.AutomationDetail, {
+      name: 'evening',
+      definition: READING,
+      testResult: state.testResult.value,
+      testedOverrides: state.testedOverrides.value,
+    });
+    assert.match(html, /Tested with contact_terrace\.contact = true; motion_hall\.occupancy = &quot;ON&quot;/);
+    assert.match(html, /\[Event\] contact terrace\.contact = true = true/);
+  });
+
+  it('sends no entity_state when no row was edited', async () => {
+    const calls = [];
+    const { actions } = harness({
+      definition: READING,
+      api: {
+        test: (...args) => {
+          calls.push(args);
+          return Promise.resolve({ trigger_match: false, triggers: [], conditions: [] });
+        },
+      },
+    });
+    await actions.test();
+    assert.deepEqual(calls, [['evening']], 'one argument, exactly the request the button always sent');
+  });
+
+  it('clears an override back to the request it sends today', async () => {
+    const calls = [];
+    const { actions, state } = harness({
+      definition: READING,
+      api: {
+        test: (...args) => {
+          calls.push(args);
+          return Promise.resolve({ trigger_match: true, triggers: [], conditions: [] });
+        },
+      },
+      testOverrides: { 'contact_terrace.contact': 'true' },
+    });
+    await actions.test();
+    state.testOverrides.value = {};
+    await actions.test();
+    assert.deepEqual(calls[1], ['evening'], 'the cleared panel is the untouched panel');
+    assert.equal(state.testedOverrides.value, undefined, 'and the answer names no override');
+  });
+});
+
+describe('AutomationDetail — the Test panel lists the state it can be given', () => {
+  // The definition's own rows say which entities it reads; the panel has to offer exactly those,
+  // because an override for anything else is a value the engine never compares.
+  const READING = {
+    trigger: [{ entity: 'contact_terrace', attribute: 'contact', state: true }],
+    condition: [{ entity: 'motion_hall', attribute: 'occupancy', equal: true }],
+    action: [{ entity: 'lamp_hall', payload: 'turn_on' }],
+  };
+
+  it('offers one row per entity attribute the definition reads, and none for a clock trigger', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: READING });
+    assert.match(html, /data-testid="test-state"/);
+    assert.equal((html.match(/data-testid="test-state-row"/g) ?? []).length, 2);
+    assert.match(html, /contact_terrace\.contact/);
+    assert.match(html, /motion_hall\.occupancy/);
+    assert.match(html, /not read yet/);
+    assert.match(html, /what the last Test read, not a live device reading/);
+
+    const clock = await render(components.AutomationDetail, {
+      name: 'Evening',
+      definition: { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+    });
+    assert.doesNotMatch(clock, /data-testid="test-state"/, 'a clock trigger reads no entity, so there is nothing to override');
+  });
+
+  it('shows the value the last answer read beside its row', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: READING,
+      testResult: {
+        trigger_match: true,
+        triggers: [{ index: 0, kind: 'event', detail: 'contact_terrace.contact = true = true' }],
+        conditions: [{ index: 0, result: true, detail: "event condition is true for entity #motion_hall# attribute 'occupancy' is 'true'" }],
+      },
+    });
+    assert.match(html, /saw true/);
+    assert.doesNotMatch(html, /not read yet/);
+  });
+
+  it('withholds the rows with the definition rows when the copy is not the live version', async () => {
+    // An override for an entity the extension no longer reads would be ignored, so the panel must
+    // not offer one from a copy the card has already called out of date.
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: READING,
+      definitionHash: 'v1',
+      summary: { name: 'Hall', active: true, kind: 'event', definition_hash: 'v2' },
+    });
+    assert.doesNotMatch(html, /data-testid="test-state"/);
+  });
+
+  it('seeds an override from the seam a server render can drive', async () => {
+    // Same seam as `testResult`: the rendered panel shows the typed value, which a real page would
+    // hold in its own ref.
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: READING,
+      testOverrides: { 'contact_terrace.contact': 'true' },
+    });
+    assert.match(html, /data-testid="test-state-input"[^>]*value="true"|value="true"[^>]*data-testid="test-state-input"/);
   });
 });
 

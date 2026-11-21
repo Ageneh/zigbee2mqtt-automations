@@ -561,6 +561,22 @@ export function humanise(text, { devices = [] } = {}) {
 }
 
 /**
+ * The name a device list knows an entity by, or the id it was given.
+ *
+ * The definition rows print a known device by its friendly name; the Test panel names the same
+ * entity, so it must read the same way rather than putting an IEEE address in front of someone who
+ * knows the light as "Hall motion". An id no device claims stays raw, as it does above.
+ *
+ * @param {unknown} entity an id or name as the definition writes it
+ * @param {Array<{friendly_name?: string, ieee_address?: string}>} devices discovery devices
+ * @returns {string} the friendly name when one is known, the id otherwise
+ */
+export function entityLabel(entity, devices = []) {
+  const raw = String(entity ?? '');
+  return deviceNames(devices).get(raw.trim().toLowerCase()) ?? raw;
+}
+
+/**
  * @param {string} kind trigger kind as the extension reports it
  * @returns {string} human label
  */
