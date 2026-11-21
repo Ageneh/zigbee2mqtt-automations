@@ -63,8 +63,10 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   browser's leave-site prompt, and the confirm card sat at the end of the scrolling body, below the
   fold, so Cancel read as broken. A single entry and a list of one now compare equal in both
   directions, recursively and in all three lists; a list of two still never equals a single entry,
-  and list order is still compared. The confirm card scrolls into view when it appears, the way the
-  error slot already does.
+  and list order is still compared. A save writes each list in the shape the file used: an untouched
+  object-form automation is written back as the object it was, and a list that gains a second row is
+  written as a list. The confirm card scrolls into view when it appears, the way the error slot
+  already does.
 - [console]: **A trigger that fired late or was missed is no longer reported as an error.** The list
   showed it in the Last error column, in the critical pill, which told an owner their automation was
   broken when the engine had done exactly what its rules say. It now reads

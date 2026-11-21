@@ -475,39 +475,61 @@ export function topLevelUnknownKeys(definition) {
 }
 
 /**
+ * Write one list in the shape it arrived in.
+ *
+ * The schema lets `trigger`, `condition` and `action` each be a single object or a list, and the
+ * README documents the single-object form. A save writes the file it read: when the source held a
+ * single object and the editor still has exactly one row, that row is written as the object again.
+ * Two or more rows, or a source that was already a list, keep the list form.
+ *
+ * @param {Array<object>} list the rows the editor built
+ * @param {unknown} sourceValue that list as it arrived, if it did
+ * @returns {object|Array<object>} the list in the source's shape
+ */
+function inSourceShape(list, sourceValue) {
+  if (list.length === 1 && sourceValue !== null && typeof sourceValue === 'object' && !Array.isArray(sourceValue)) {
+    return list[0];
+  }
+  return list;
+}
+
+/**
  * Rebuild the definition the editor would save from its editable rows.
  *
  * Each row writes only the fields its kind carries, plus the fields the entry already had on disk
  * (see `rowKeys`). `active` is carried through unchanged: the detail page's Enable/Disable button
  * is the only writer, so an editor that also wrote it would flip the state of an automation the
- * person never meant to touch.
+ * person never meant to touch. A list the source wrote as one object stays one object (see
+ * `inSourceShape`), so an untouched save rewrites no shape either.
  *
  * @param {{triggers: Array<object>, conditions?: Array<object>, actions: Array<object>, executeOnce?: boolean, active?: boolean, source?: Record<string, unknown>}} state editor state
  * @returns {Record<string, unknown>} the definition
  */
 export function buildDefinition({ triggers, conditions = [], actions, executeOnce = false, active = true, source = undefined }) {
+  const triggerList = triggers.map((trigger) => {
+    const entry = fromRow(trigger.fields, rowKeys(trigger, 'trigger'), trigger.source);
+    carryUnknown(entry, trigger.source, 'trigger');
+    if (typeof entry.time === 'string') entry.time = normaliseClockTime(entry.time);
+    return entry;
+  });
+  const actionList = actions.map((action) => {
+    const entry = fromRow(action.fields, rowKeys(action, 'action'), action.source);
+    carryUnknown(entry, action.source, 'action');
+    if (action.payload.preset === 'object') {
+      if (action.payload.json.trim() !== '') entry.payload = JSON.parse(action.payload.json);
+    } else if (action.payload.preset !== '') {
+      entry.payload = action.payload.preset;
+    } else {
+      // The person chose "none": the payload goes, even when the entry arrived carrying one.
+      delete entry.payload;
+    }
+    if (action.payloadOff.trim() !== '') entry.payload_off = JSON.parse(action.payloadOff);
+    else delete entry.payload_off;
+    return entry;
+  });
   const next = {
-    trigger: triggers.map((trigger) => {
-      const entry = fromRow(trigger.fields, rowKeys(trigger, 'trigger'), trigger.source);
-      carryUnknown(entry, trigger.source, 'trigger');
-      if (typeof entry.time === 'string') entry.time = normaliseClockTime(entry.time);
-      return entry;
-    }),
-    action: actions.map((action) => {
-      const entry = fromRow(action.fields, rowKeys(action, 'action'), action.source);
-      carryUnknown(entry, action.source, 'action');
-      if (action.payload.preset === 'object') {
-        if (action.payload.json.trim() !== '') entry.payload = JSON.parse(action.payload.json);
-      } else if (action.payload.preset !== '') {
-        entry.payload = action.payload.preset;
-      } else {
-        // The person chose "none": the payload goes, even when the entry arrived carrying one.
-        delete entry.payload;
-      }
-      if (action.payloadOff.trim() !== '') entry.payload_off = JSON.parse(action.payloadOff);
-      else delete entry.payload_off;
-      return entry;
-    }),
+    trigger: inSourceShape(triggerList, source?.trigger),
+    action: inSourceShape(actionList, source?.action),
   };
   const conditionList = conditions.map((condition) => {
     const entry = fromRow(condition.fields, rowKeys(condition, 'condition'), condition.source);
@@ -520,7 +542,7 @@ export function buildDefinition({ triggers, conditions = [], actions, executeOnc
     if (typeof entry.between === 'string') entry.between = normaliseClockSpan(entry.between);
     return entry;
   });
-  if (conditionList.length > 0) next.condition = conditionList;
+  if (conditionList.length > 0) next.condition = inSourceShape(conditionList, source?.condition);
   if (executeOnce) next.execute_once = true;
   if (!active) next.active = false;
   // A hand-written top-level key (`description`) belongs to the automation, not to a field the

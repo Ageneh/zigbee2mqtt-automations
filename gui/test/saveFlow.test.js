@@ -127,6 +127,24 @@ describe('saveDefinition', () => {
     assert.deepEqual(saved(calls), [['save', 'Kitchen light', NEXT, 'h1']]);
   });
 
+  // A save is the owner's word that a spent one-shot may run again, so an unchanged definition must
+  // still reach the extension. Nothing here may short-circuit on the definition looking the same.
+  it('writes a definition that is unchanged, so a spent one-shot is re-armed', async () => {
+    const { api, calls } = fakeApi({ names: ['Kitchen light'] });
+
+    const result = await saveDefinition({
+      api,
+      creating: false,
+      target: 'Kitchen light',
+      next: DISK,
+      seededHash: 'h2',
+      currentHash: 'h2',
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(saved(calls), [['save', 'Kitchen light', DISK, 'h2']]);
+  });
+
   it('reports a conflict and writes nothing when the rows belong to an older version', async () => {
     const { api, calls } = fakeApi({ names: ['Kitchen light'] });
 

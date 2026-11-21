@@ -327,6 +327,51 @@ describe('a single entry and a list of one are the same definition (W16)', () =>
   });
 });
 
+// A save writes the file it read. `buildDefinition` used to write the list form whatever shape it
+// was handed, so the first console save of a README-shaped automation rewrote the file's shape — a
+// change the person never made. The shape comes back only where it is unambiguous: one object in,
+// one row out.
+describe('a save writes the shape it read (W16)', () => {
+  const OBJECT_FORM = { trigger: { time: '18:30:00' }, action: { entity: 'lamp_hall', payload: 'turn_on' } };
+
+  it('writes an untouched object-form automation back as the object it was', () => {
+    const saved = buildDefinition({ ...seedEditor(OBJECT_FORM), source: OBJECT_FORM });
+    assert.deepEqual(saved, OBJECT_FORM);
+  });
+
+  it('writes an object-form condition back as an object', () => {
+    const definition = { ...OBJECT_FORM, condition: { entity: 'lamp_hall', state: 'ON' } };
+    const saved = buildDefinition({ ...seedEditor(definition), source: definition });
+    assert.deepEqual(saved, definition);
+  });
+
+  it('writes the list form again once a second row is there', () => {
+    const rows = seedEditor(OBJECT_FORM);
+    rows.triggers.push(...definitionRows({ trigger: [{ entity: 'strip' }] }).triggers);
+    const saved = buildDefinition({ ...rows, source: OBJECT_FORM });
+    assert.equal(Array.isArray(saved.trigger), true);
+    assert.equal(saved.trigger.length, 2);
+  });
+
+  it('keeps a list that was already a list', () => {
+    const definition = { trigger: [{ time: '18:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
+    const saved = buildDefinition({ ...seedEditor(definition), source: definition });
+    assert.deepEqual(saved, definition);
+  });
+
+  it('keeps execute_once on the save, so a spent one-shot is re-armed', () => {
+    const definition = { ...OBJECT_FORM, execute_once: true };
+    const saved = buildDefinition({ ...seedEditor(definition), source: definition });
+    assert.deepEqual(saved, definition);
+  });
+
+  it('writes a new automation, which has no source, in the list form', () => {
+    const saved = buildDefinition(seedEditor(OBJECT_FORM));
+    assert.equal(Array.isArray(saved.trigger), true);
+    assert.equal(Array.isArray(saved.action), true);
+  });
+});
+
 describe('scene rows (FIX-11)', () => {
   it('yields no rows for a scene whose entries never arrived', () => {
     assert.deepEqual(sceneRows(undefined), []);
