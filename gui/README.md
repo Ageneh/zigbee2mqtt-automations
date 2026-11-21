@@ -126,7 +126,9 @@ that packaging it needed no rewrite:
 - **Automations** — name, active state, trigger kind, next fire (or the engine's reason when a sun
   event does not happen today, or the reason the extension refused the automation at load), last run
   and the latest record: a failure, or a trigger that ran late or was missed, each in its own words
-  and colour.
+  and colour. A filter above the table narrows the rows as you type, by name or entity id; the three
+  counts follow it and say so, a query that matches nothing offers the way back, and the console's
+  own waiting, stale and offline sentences stay above it untouched.
 - **Automation detail** — the definition, the last record the engine published (a failure in the
   engine's own text, a late or missed trigger in the console's), a test panel (trigger match and
   every condition, running nothing, against the house's state or a value you supply for any entity

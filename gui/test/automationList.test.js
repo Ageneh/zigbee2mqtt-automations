@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { filterAutomations, matchesAutomation } from '../src/automationFilter.js';
 
 // The clock times a rendered stamp shows are the browser's zone, so the suite pins it: the settle
 // lines state the time a trigger was due, and an assertion on them must not depend on the machine.
@@ -332,5 +333,137 @@ describe('a trigger the clock carried past is not an error', () => {
     const html = await render(components.AutomationList, { automations: [legacy], loaded: true, listState: 'ready', devices: DEVICES, now: NOW });
     assert.match(text(html), /Last error 11 min ago Action 1 payload off/);
     assert.match(html, /fd-pill--crit/);
+  });
+});
+
+describe('the automations list filter', () => {
+  // A house that outgrew one screen: 29 automations is what the scout measured, and 18 of them sat
+  // below the fold. Three stand in for them here, one matching by name, one by an entity id only.
+  const MANY = [
+    { name: 'evening lights', active: true, kind: 'time', entities: ['kitchen_plug'] },
+    { name: 'night light', active: false, kind: 'event', entities: ['motion_hall'] },
+    { name: 'terrace shade', active: true, kind: 'event', entities: ['contact_terrace'] },
+  ];
+
+  /**
+   * @param {Record<string, unknown>} props overrides on the ready list of three automations
+   * @returns {Promise<string>} the rendered markup
+   */
+  function renderMany(props = {}) {
+    return render(components.AutomationList, { automations: MANY, loaded: true, listState: 'ready', now: NOW, ...props });
+  }
+
+  it('narrows the rows a keystroke at a time', async () => {
+    // The matching is driven by the string a person types, one key at a time, which a server
+    // render cannot do through the input itself.
+    const typed = ['', 'n', 'ni', 'nig', 'nigh', 'night'];
+    const names = typed.map((query) => filterAutomations(MANY, query).map((automation) => automation.name));
+    assert.deepEqual(names, [
+      ['evening lights', 'night light', 'terrace shade'],
+      // `n` still keeps `terrace shade`: its entity id is `contact_terrace`.
+      ['evening lights', 'night light', 'terrace shade'],
+      ['evening lights', 'night light'],
+      ['night light'],
+      ['night light'],
+      ['night light'],
+    ]);
+
+    const html = await renderMany({ filter: 'night' });
+    assert.match(html, /<button[^>]*>night light<\/button>/);
+    assert.doesNotMatch(html, />evening lights<\/button>/);
+    assert.doesNotMatch(html, />terrace shade<\/button>/);
+  });
+
+  it('matches case-insensitively and covers entity ids', () => {
+    assert.deepEqual(
+      filterAutomations(MANY, 'EVENING').map((automation) => automation.name),
+      ['evening lights'],
+    );
+    // `Motion_Hall` is only an entity id: the row still has to be found by it.
+    assert.deepEqual(
+      filterAutomations(MANY, 'Motion_Hall').map((automation) => automation.name),
+      ['night light'],
+    );
+    assert.deepEqual(
+      filterAutomations(MANY, 'kitchen').map((automation) => automation.name),
+      ['evening lights'],
+    );
+    // A row the extension published without entities is matched by name, not crashed on.
+    assert.equal(matchesAutomation({ name: 'plain' }, 'PLAIN'), true);
+    assert.equal(matchesAutomation({ name: 'plain' }, 'kitchen'), false);
+  });
+
+  it('clearing restores the whole list', async () => {
+    // The same array, so clearing cannot reorder or copy the rows.
+    assert.equal(filterAutomations(MANY, ''), MANY);
+    assert.equal(filterAutomations(MANY, '   '), MANY);
+
+    const cleared = await renderMany({ filter: '' });
+    for (const automation of MANY) assert.match(cleared, new RegExp(`>${automation.name}</button>`));
+    assert.match(cleared, /class="fd-pill">3</);
+    assert.doesNotMatch(cleared, /automation-stats-note/);
+  });
+
+  it('says nothing matches, and offers the way back, instead of an empty table', async () => {
+    const html = await renderMany({ filter: 'zzz' });
+    assert.match(html, /data-testid="automation-empty"/);
+    assert.match(html, /No automation matches “zzz”/);
+    assert.match(html, /<button[^>]*aria-label="Clear the filter"[^>]*>Clear the filter<\/button>/);
+    // Not an empty table frame and not three zeroes that read as "you have none".
+    assert.doesNotMatch(html, /data-testid="automations"/);
+    assert.doesNotMatch(html, /data-testid="automation-stats"/);
+  });
+
+  it('counts what the filter left, and says so', async () => {
+    const html = await renderMany({ filter: 'night' });
+    assert.match(html, /data-testid="automation-stats"/);
+    assert.match(html, /<span class="fd-stat__label">automations<\/span>\s*<span class="fd-stat__value">1<\/span>/);
+    assert.match(html, /<span class="fd-stat__label">active<\/span>\s*<span class="fd-stat__value">0<\/span>/);
+    assert.match(html, /<span class="fd-stat__label">inactive<\/span>\s*<span class="fd-stat__value">1<\/span>/);
+    assert.match(html, /data-testid="automation-stats-note"/);
+    assert.match(html, /Counting the 1\s+automation that matches\s+“night”/);
+    // The count beside the heading agrees with the strip rather than claiming the whole list.
+    assert.match(html, /class="fd-pill">1 of 3</);
+  });
+
+  it('counts the whole list, without a note, when nothing is filtered', async () => {
+    const html = await renderMany();
+    assert.match(html, /<span class="fd-stat__label">automations<\/span>\s*<span class="fd-stat__value">3<\/span>/);
+    assert.match(html, /<span class="fd-stat__label">active<\/span>\s*<span class="fd-stat__value">2<\/span>/);
+    assert.doesNotMatch(html, /automation-stats-note/);
+  });
+
+  it('leaves the state sentences to the shell, filter or not', async () => {
+    // The filter applies to rows. A console that has heard nothing still says so, and offers no
+    // input that could only narrow an empty list.
+    const offline = await render(components.AutomationList, { automations: [], listState: 'offline', filter: 'night' });
+    assert.match(offline, /hasn&#39;t heard from Zigbee2MQTT yet/);
+    assert.doesNotMatch(offline, /automation-empty/);
+    assert.doesNotMatch(offline, /data-testid="automation-filter"/);
+
+    const stale = await renderMany({ listState: 'stale', filter: 'night' });
+    assert.match(stale, /data-testid="automations"/);
+    assert.doesNotMatch(stale, /automation-empty/);
+  });
+
+  it('keeps a filtered row opening the automation it names', async () => {
+    const html = await renderMany({ filter: 'terrace' });
+    assert.match(html, /<button class="fd-linkish"[^>]*aria-label="terrace shade"[^>]*>terrace shade<\/button>/);
+  });
+
+  it('offers the filter only where there are rows to narrow', async () => {
+    const ready = await renderMany();
+    assert.match(ready, /data-testid="automation-filter"/);
+    assert.match(ready, /placeholder="Filter by name or entity"/);
+    // The clear affordance appears with a filter, not before one.
+    assert.doesNotMatch(ready, /Clear the filter/);
+
+    const filtered = await renderMany({ filter: 'night' });
+    assert.match(filtered, /aria-label="Clear the filter"/);
+
+    for (const listState of ['empty', 'loading', 'waiting']) {
+      const html = await render(components.AutomationList, { automations: [], listState });
+      assert.doesNotMatch(html, /automation-filter/);
+    }
   });
 });

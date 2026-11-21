@@ -584,6 +584,21 @@ a {
   font-size: var(--fd-size-sm);
 }
 
+/* The automations list's filter sits in the heading row: it takes a comfortable width when there is
+   room and the whole row when there is not, which is the phone-width lookup it exists for. */
+.fd-list-filter {
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+/* A search input's native cancel glyph is a second, unlabelled way to clear the field, drawn beside
+   the console's own Clear button in Chrome and absent in Firefox. The console's button is the
+   affordance every browser gets. */
+.fd-list-filter::-webkit-search-cancel-button,
+.fd-list-filter::-webkit-search-decoration {
+  appearance: none;
+}
+
 .fd-field {
   display: flex;
   flex-direction: column;
@@ -934,6 +949,12 @@ a {
 
   .fd-main {
     padding: var(--fd-4);
+  }
+
+  /* At phone width the filter earns the row: it is the way to the one automation without scrolling
+     a card list, so it does not share the line with the heading and the button. */
+  .fd-list-filter {
+    flex: 1 1 100%;
   }
 
   .fd-topbar {

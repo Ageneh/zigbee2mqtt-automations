@@ -237,6 +237,15 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Added
 
+- [console]: **The automations list can be filtered while you type.** A house with 29 automations
+  does not fit one screen, and finding one meant scrolling and reading. The list now has an input
+  that narrows the table on every keystroke, matching the automation's name or any of its entity
+  ids, case-insensitively, with a visible Clear beside it. The three counts above the table follow
+  the filter and say so in a sentence, and the count beside the heading reads `3 of 29` rather than
+  the whole list. A query that matches nothing says so and offers the way back instead of an empty
+  table. The shell's own sentences — waiting, stale, offline — are untouched: the filter applies to
+  rows, never to what the console says about the extension. No wire change; the summary already
+  carries `name` and `entities`.
 - [console]: **The Test panel can be given a state to test against.** Test used to answer only
   "would this automation match what the house is doing right now?". The engine has taken
   `entity_state` all along, so the panel now lists every entity attribute the definition's trigger

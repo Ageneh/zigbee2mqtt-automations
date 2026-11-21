@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
 const props = defineProps({
@@ -19,6 +20,9 @@ const props = defineProps({
   // The clock relative times are measured against. The shell refreshes it; reading `Date.now()`
   // here would let a page left open keep saying "in 47 min" an hour after it was true.
   now: { type: Number, default: () => Date.now() },
+  // The filter the list opens with. The input below changes it from the page itself; the shell
+  // passes a value so a render can start already narrowed.
+  filter: { type: String, default: '' },
 });
 
 const emit = defineEmits(['open', 'create']);
@@ -42,9 +46,35 @@ const shellExplains = computed(() => state.value === 'waiting' || state.value ==
 // no number to show, and a `0` beside "has not published yet" reads as "there are none".
 const showCount = computed(() => props.automations.length > 0 || state.value === 'empty');
 
-// The readout strip's two counts. They are the same summaries the table is drawn from, so the strip
-// can never disagree with the rows below it.
-const activeCount = computed(() => props.automations.filter((automation) => automation.active === true).length);
+// The filter is the list's own state: what the person typed narrows the rows, and nothing above
+// the table (the shell's waiting, stale and offline sentences) is filtered.
+const filter = ref(props.filter);
+const query = computed(() => normaliseQuery(filter.value));
+const filtering = computed(() => query.value !== '');
+const visible = computed(() => filterAutomations(props.automations, filter.value));
+
+// A count beside a filtered table that still says 29 is a lie about what the person can see, so a
+// filter says how many of the whole it is showing. Unfiltered, it is the one number it always was.
+const countLabel = computed(() =>
+  filtering.value ? `${visible.value.length} of ${props.automations.length}` : String(props.automations.length),
+);
+
+// The readout strip's counts. They follow the filter and say so (the note above the table), so the
+// strip can never disagree with the rows below it — nor the count beside the heading.
+const activeCount = computed(() => visible.value.filter((automation) => automation.active === true).length);
+
+const filterEl = ref(null);
+
+/**
+ * Empty the filter and put the cursor back where the person was typing, so clearing is one gesture
+ * rather than a press and then a click.
+ *
+ * @returns {void}
+ */
+function clearFilter() {
+  filter.value = '';
+  filterEl.value?.focus();
+}
 
 /**
  * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
@@ -152,8 +182,27 @@ function nextFireTitle(automation) {
   <section class="fd-stack">
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">Automations</h1>
-      <span v-if="showCount" class="fd-pill">{{ automations.length }}</span>
+      <span v-if="showCount" class="fd-pill">{{ countLabel }}</span>
       <span class="fd-spacer" />
+      <!-- The filter narrows the rows and nothing else: the shell's sentences above stay as they
+           are. It appears only when there are rows to narrow, so the offline, loading and empty
+           screens read exactly as they did before. -->
+      <input
+        v-if="automations.length > 0"
+        ref="filterEl"
+        v-model="filter"
+        class="fd-input fd-list-filter"
+        type="search"
+        placeholder="Filter by name or entity"
+        aria-label="Filter automations by name or entity"
+        data-testid="automation-filter"
+      />
+      <button
+        v-if="automations.length > 0 && filter !== ''"
+        class="fd-btn fd-btn--sm"
+        aria-label="Clear the filter"
+        @click="clearFilter"
+      >Clear</button>
       <button
         class="fd-btn fd-btn--sm fd-btn--primary"
         :disabled="!canCreate"
@@ -175,107 +224,121 @@ function nextFireTitle(automation) {
     </div>
 
     <template v-else-if="automations.length > 0">
-      <!-- The telemetry strip: three facts about the list, in the same words the rows use. It is
-           drawn from the rows themselves, so it cannot disagree with them. -->
-      <div class="fd-panel fd-stats" data-testid="automation-stats">
-        <div class="fd-stat">
-          <span class="fd-stat__label">automations</span>
-          <span class="fd-stat__value">{{ automations.length }}</span>
-        </div>
-        <div class="fd-stat">
-          <span class="fd-stat__label">active</span>
-          <span class="fd-stat__value">{{ activeCount }}</span>
-        </div>
-        <div class="fd-stat">
-          <span class="fd-stat__label">inactive</span>
-          <span class="fd-stat__value">{{ automations.length - activeCount }}</span>
-        </div>
+      <!-- Nothing matched: the table would be an empty frame, so the list says so and offers the
+           way back in the same sentence. -->
+      <div v-if="visible.length === 0" class="fd-empty" role="status" data-testid="automation-empty">
+        No automation matches “{{ displayText(filter) }}”.
+        <button class="fd-btn fd-btn--sm" aria-label="Clear the filter" @click="clearFilter">Clear the filter</button>
       </div>
 
-      <div class="fd-panel fd-table-scroll">
-      <table class="fd-table" data-testid="automations">
-        <!-- The heading above says "Automations" on screen, but a table announced on its own has
-             no name without this: a screen reader reads "table, 6 columns" otherwise. -->
-        <caption class="fd-sr-only">Automations</caption>
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Active</th>
-            <th scope="col">Type</th>
-            <th scope="col">Next fire</th>
-            <th scope="col">Last run</th>
-            <!-- The column carries a failure and, beside it, the note that a trigger fired late or was
-                 skipped. Calling the whole column "Last error" framed an intended behaviour as a
-                 fault, which is what this change exists to stop. -->
-            <th scope="col">Last error or note</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="automation in automations" :key="automation.name">
-            <td>
-              <button
-                class="fd-linkish"
-                :title="displayText(automation.name)"
-                :aria-label="displayName(automation.name)"
-                @click="emit('open', automation.name)"
-              >{{ displayName(automation.name) }}</button>
-              <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
-              <!-- Below 900 px the next fire, last run and last record columns are hidden; this
-                   line is where their information stays readable, which is the width a person
-                   holds while standing in front of the light that did not come on. -->
-              <div class="fd-row-sub">
-                <span>Next fire</span>
-                <span>{{ nextFireText(automation) }}</span>
-                <span v-if="zoneLabel()" class="fd-muted">{{ zoneLabel() }}</span>
-                <span>· Last run</span>
-                <span>{{ relative(automation.last_run?.at, now) }}</span>
-                <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
-              </div>
-              <!-- The record's class decides its wording: a failure reads as an error, a late or
-                   missed trigger reads as what happened. Below 900 px this line is the only place
-                   either of them stays readable. -->
-              <div v-if="automation.last_error" class="fd-row-sub" :data-testid="errorKind(automation.last_error) === 'error' ? 'last-error' : 'last-settle'">
-                <span>{{ errorLabel(automation) }} {{ relative(automation.last_error.at, now) }} {{ errorSentence(automation) }}</span>
-              </div>
-            </td>
-            <td>
-              <span class="fd-pill" :class="automation.active ? 'fd-pill--ok' : ''">
-                {{ automation.active ? 'active' : 'inactive' }}
-              </span>
-            </td>
-            <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
-            <td class="fd-value" :title="nextFireTitle(automation)">
-              <span v-if="nextFireIsCurrent(automation)">{{ nextFireText(automation) }}</span>
-              <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
-            </td>
-            <td class="fd-value" :title="formatTime(automation.last_run?.at, props.now)">
-              {{ relative(automation.last_run?.at, now) }}
-              <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
-            </td>
-            <td>
-              <span
-                v-if="automation.last_error"
-                class="fd-pill"
-                :class="errorPill(automation)"
-                :title="formatTime(automation.last_error.at, props.now)"
-              >
-                {{ relative(automation.last_error.at, now) }}
-              </span>
-              <span v-else class="fd-muted">—</span>
-              <div
-                v-if="automation.last_error?.message"
-                class="fd-muted fd-truncate"
-                :title="errorSentence(automation)"
-              >
-                <!-- The leading space keeps the pill's time and the message apart in the cell's
-                     text, which is what a screen reader and a copy-paste read. -->
-                {{ ' ' + errorSentence(automation) }}
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      </div>
+      <template v-else>
+        <!-- The telemetry strip: three facts about the rows below it, in the same words the rows
+             use. It is drawn from the visible rows, so with a filter on it counts what the filter
+             left; the note says so, because three small numbers alone would claim the whole list. -->
+        <div class="fd-panel fd-stats" data-testid="automation-stats">
+          <div class="fd-stat">
+            <span class="fd-stat__label">automations</span>
+            <span class="fd-stat__value">{{ visible.length }}</span>
+          </div>
+          <div class="fd-stat">
+            <span class="fd-stat__label">active</span>
+            <span class="fd-stat__value">{{ activeCount }}</span>
+          </div>
+          <div class="fd-stat">
+            <span class="fd-stat__label">inactive</span>
+            <span class="fd-stat__value">{{ visible.length - activeCount }}</span>
+          </div>
+        </div>
+        <div v-if="filtering" class="fd-note" data-testid="automation-stats-note">
+          Counting the {{ visible.length }}
+          {{ visible.length === 1 ? 'automation that matches' : 'automations that match' }} “{{ displayText(filter) }}”.
+        </div>
+
+        <div class="fd-panel fd-table-scroll">
+        <table class="fd-table" data-testid="automations">
+          <!-- The heading above says "Automations" on screen, but a table announced on its own has
+               no name without this: a screen reader reads "table, 6 columns" otherwise. -->
+          <caption class="fd-sr-only">Automations</caption>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Active</th>
+              <th scope="col">Type</th>
+              <th scope="col">Next fire</th>
+              <th scope="col">Last run</th>
+              <!-- The column carries a failure and, beside it, the note that a trigger fired late or was
+                   skipped. Calling the whole column "Last error" framed an intended behaviour as a
+                   fault, which is what this change exists to stop. -->
+              <th scope="col">Last error or note</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="automation in visible" :key="automation.name">
+              <td>
+                <button
+                  class="fd-linkish"
+                  :title="displayText(automation.name)"
+                  :aria-label="displayName(automation.name)"
+                  @click="emit('open', automation.name)"
+                >{{ displayName(automation.name) }}</button>
+                <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
+                <!-- Below 900 px the next fire, last run and last record columns are hidden; this
+                     line is where their information stays readable, which is the width a person
+                     holds while standing in front of the light that did not come on. -->
+                <div class="fd-row-sub">
+                  <span>Next fire</span>
+                  <span>{{ nextFireText(automation) }}</span>
+                  <span v-if="zoneLabel()" class="fd-muted">{{ zoneLabel() }}</span>
+                  <span>· Last run</span>
+                  <span>{{ relative(automation.last_run?.at, now) }}</span>
+                  <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+                </div>
+                <!-- The record's class decides its wording: a failure reads as an error, a late or
+                     missed trigger reads as what happened. Below 900 px this line is the only place
+                     either of them stays readable. -->
+                <div v-if="automation.last_error" class="fd-row-sub" :data-testid="errorKind(automation.last_error) === 'error' ? 'last-error' : 'last-settle'">
+                  <span>{{ errorLabel(automation) }} {{ relative(automation.last_error.at, now) }} {{ errorSentence(automation) }}</span>
+                </div>
+              </td>
+              <td>
+                <span class="fd-pill" :class="automation.active ? 'fd-pill--ok' : ''">
+                  {{ automation.active ? 'active' : 'inactive' }}
+                </span>
+              </td>
+              <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
+              <td class="fd-value" :title="nextFireTitle(automation)">
+                <span v-if="nextFireIsCurrent(automation)">{{ nextFireText(automation) }}</span>
+                <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
+              </td>
+              <td class="fd-value" :title="formatTime(automation.last_run?.at, props.now)">
+                {{ relative(automation.last_run?.at, now) }}
+                <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+              </td>
+              <td>
+                <span
+                  v-if="automation.last_error"
+                  class="fd-pill"
+                  :class="errorPill(automation)"
+                  :title="formatTime(automation.last_error.at, props.now)"
+                >
+                  {{ relative(automation.last_error.at, now) }}
+                </span>
+                <span v-else class="fd-muted">—</span>
+                <div
+                  v-if="automation.last_error?.message"
+                  class="fd-muted fd-truncate"
+                  :title="errorSentence(automation)"
+                >
+                  <!-- The leading space keeps the pill's time and the message apart in the cell's
+                       text, which is what a screen reader and a copy-paste read. -->
+                  {{ ' ' + errorSentence(automation) }}
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+      </template>
     </template>
   </section>
 </template>
