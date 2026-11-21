@@ -42,6 +42,10 @@ const shellExplains = computed(() => state.value === 'waiting' || state.value ==
 // no number to show, and a `0` beside "has not published yet" reads as "there are none".
 const showCount = computed(() => props.automations.length > 0 || state.value === 'empty');
 
+// The readout strip's two counts. They are the same summaries the table is drawn from, so the strip
+// can never disagree with the rows below it.
+const activeCount = computed(() => props.automations.filter((automation) => automation.active === true).length);
+
 /**
  * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
  * row whose button had no visible box and could not be clicked; such a row says "Unnamed" instead.
@@ -170,7 +174,25 @@ function nextFireTitle(automation) {
       automations.yaml has no automations yet. Press “New automation” to create one.
     </div>
 
-    <div v-else-if="automations.length > 0" class="fd-panel fd-table-scroll">
+    <template v-else-if="automations.length > 0">
+      <!-- The telemetry strip: three facts about the list, in the same words the rows use. It is
+           drawn from the rows themselves, so it cannot disagree with them. -->
+      <div class="fd-panel fd-stats" data-testid="automation-stats">
+        <div class="fd-stat">
+          <span class="fd-stat__label">automations</span>
+          <span class="fd-stat__value">{{ automations.length }}</span>
+        </div>
+        <div class="fd-stat">
+          <span class="fd-stat__label">active</span>
+          <span class="fd-stat__value">{{ activeCount }}</span>
+        </div>
+        <div class="fd-stat">
+          <span class="fd-stat__label">inactive</span>
+          <span class="fd-stat__value">{{ automations.length - activeCount }}</span>
+        </div>
+      </div>
+
+      <div class="fd-panel fd-table-scroll">
       <table class="fd-table" data-testid="automations">
         <!-- The heading above says "Automations" on screen, but a table announced on its own has
              no name without this: a screen reader reads "table, 6 columns" otherwise. -->
@@ -253,6 +275,7 @@ function nextFireTitle(automation) {
           </tr>
         </tbody>
       </table>
-    </div>
+      </div>
+    </template>
   </section>
 </template>

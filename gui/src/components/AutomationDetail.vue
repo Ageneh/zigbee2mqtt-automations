@@ -966,7 +966,7 @@ onMounted(load);
         </div>
       </div>
 
-      <pre v-if="showJson && !definitionWithheld" class="fd-card fd-mono" style="overflow: auto; margin: 0">{{ JSON.stringify(definition, null, 2) }}</pre>
+      <pre v-if="showJson && !definitionWithheld" class="fd-card fd-mono fd-json">{{ JSON.stringify(definition, null, 2) }}</pre>
 
       <!-- Test, Run and History are the same automation seen three ways, so they are sections of
            the Definition panel rather than panels of their own: one subject, one box. -->
@@ -989,11 +989,11 @@ onMounted(load);
           <div v-for="trigger in testResult.triggers" :key="`tt${trigger.index}`" class="fd-card fd-mono">
             [{{ kindWord(trigger.kind) }}] {{ readable(trigger.detail) }}
           </div>
-          <div v-for="condition in testResult.conditions" :key="`tc${condition.index}`" class="fd-card fd-mono">
-            <span class="fd-pill" :class="condition.result ? 'fd-pill--ok' : 'fd-pill--warn'" style="margin-right: var(--fd-2)">
+          <div v-for="condition in testResult.conditions" :key="`tc${condition.index}`" class="fd-card fd-row fd-row-wrap">
+            <span class="fd-pill" :class="condition.result ? 'fd-pill--ok' : 'fd-pill--warn'">
               {{ condition.result ? 'met' : 'not met' }}
             </span>
-            {{ readable(condition.detail) }}
+            <span class="fd-mono">{{ readable(condition.detail) }}</span>
           </div>
         </div>
       </div>

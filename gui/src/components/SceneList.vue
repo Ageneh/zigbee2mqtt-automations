@@ -241,19 +241,6 @@ let confirmFocus;
 
 // An entry repeats its controls ("entity", "payload", "Remove"), so the visible label alone does not
 // say which entry a control belongs to. The suffix is read out, never shown.
-const CARD_SUFFIX_STYLE = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  padding: 0,
-  margin: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-  border: 0,
-};
-
 async function load() {
   // Every read starts the clock again: a card that says "still reading" must stop saying it the
   // moment a fresh answer arrives.
@@ -571,11 +558,11 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-stack">
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">entity<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
+              <span class="fd-label">entity<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
               <EntityPicker v-model="row.entity" :options="entityOptions" />
             </label>
-            <label class="fd-field" style="flex: 1">
-              <span class="fd-label">payload<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
+            <label class="fd-field fd-grow">
+              <span class="fd-label">payload<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
               <select v-model="row.payload.preset" class="fd-select">
                 <option value="turn_on">turn_on</option>
                 <option value="turn_off">turn_off</option>
@@ -586,7 +573,7 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
             <button class="fd-btn fd-btn--sm fd-btn--danger" :aria-label="`Remove entry ${index + 1}`" @click="editor.rows.splice(index, 1)">Remove</button>
           </div>
           <label v-if="row.payload.preset === 'object'" class="fd-field">
-            <span class="fd-label">payload JSON<span :style="CARD_SUFFIX_STYLE"> for entry {{ index + 1 }}</span></span>
+            <span class="fd-label">payload JSON<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
             <textarea v-model="row.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
         </div>

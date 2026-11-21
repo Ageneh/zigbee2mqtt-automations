@@ -82,19 +82,6 @@ let focusHandle;
 // A card repeats its controls ("Kind", "Remove", "Show all fields"), so the visible label alone does
 // not say which card a control belongs to. The suffix is part of the accessible name, not of the
 // layout: read out, never seen.
-const CARD_SUFFIX_STYLE = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  padding: 0,
-  margin: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-  border: 0,
-};
-
 // A refusal from the parent lands in this dialog's own error slot; the page's banner sits behind
 // the scrim, where nobody can read it.
 const errorText = computed(() => ERROR.value ?? props.error);
@@ -385,13 +372,13 @@ function save() {
             <span class="fd-label">Trigger {{ index + 1 }}</span>
             <span class="fd-spacer" />
             <label class="fd-note">
-              <input v-model="trigger.showAll" type="checkbox" class="fd-check" /> Show all fields<span :style="CARD_SUFFIX_STYLE"> for trigger {{ index + 1 }}</span>
+              <input v-model="trigger.showAll" type="checkbox" class="fd-check" /> Show all fields<span class="fd-sr-only"> for trigger {{ index + 1 }}</span>
             </label>
             <button class="fd-btn fd-btn--sm fd-btn--quiet" :aria-label="`Remove trigger ${index + 1}`" @click="triggers.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">Kind<span :style="CARD_SUFFIX_STYLE"> for trigger {{ index + 1 }}</span></span>
+              <span class="fd-label">Kind<span class="fd-sr-only"> for trigger {{ index + 1 }}</span></span>
               <select class="fd-select" :value="trigger.kind" @change="onKindChange(trigger, 'trigger', $event.target.value)">
                 <option value="event">Event</option>
                 <option value="time">Time</option>
@@ -399,7 +386,7 @@ function save() {
               </select>
             </label>
             <label v-for="field in fieldsForRow(trigger, 'trigger')" :key="field.key" class="fd-field">
-              <span class="fd-label">{{ field.label }}<span :style="CARD_SUFFIX_STYLE"> for trigger {{ index + 1 }}</span></span>
+              <span class="fd-label">{{ field.label }}<span class="fd-sr-only"> for trigger {{ index + 1 }}</span></span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="trigger.fields[field.key]"
@@ -454,20 +441,20 @@ function save() {
             <span class="fd-label">Condition {{ index + 1 }}</span>
             <span class="fd-spacer" />
             <label class="fd-note">
-              <input v-model="condition.showAll" type="checkbox" class="fd-check" /> Show all fields<span :style="CARD_SUFFIX_STYLE"> for condition {{ index + 1 }}</span>
+              <input v-model="condition.showAll" type="checkbox" class="fd-check" /> Show all fields<span class="fd-sr-only"> for condition {{ index + 1 }}</span>
             </label>
             <button class="fd-btn fd-btn--sm fd-btn--quiet" :aria-label="`Remove condition ${index + 1}`" @click="conditions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">Kind<span :style="CARD_SUFFIX_STYLE"> for condition {{ index + 1 }}</span></span>
+              <span class="fd-label">Kind<span class="fd-sr-only"> for condition {{ index + 1 }}</span></span>
               <select class="fd-select" :value="condition.kind" @change="onKindChange(condition, 'condition', $event.target.value)">
                 <option value="entity">Device</option>
                 <option value="time">Time</option>
               </select>
             </label>
             <label v-for="field in fieldsForRow(condition, 'condition')" :key="field.key" class="fd-field">
-              <span class="fd-label">{{ field.label }}<span :style="CARD_SUFFIX_STYLE"> for condition {{ index + 1 }}</span></span>
+              <span class="fd-label">{{ field.label }}<span class="fd-sr-only"> for condition {{ index + 1 }}</span></span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="condition.fields[field.key]"
@@ -502,20 +489,20 @@ function save() {
             <span class="fd-label">Action {{ index + 1 }}</span>
             <span class="fd-spacer" />
             <label class="fd-note">
-              <input v-model="action.showAll" type="checkbox" class="fd-check" /> Show all fields<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span>
+              <input v-model="action.showAll" type="checkbox" class="fd-check" /> Show all fields<span class="fd-sr-only"> for action {{ index + 1 }}</span>
             </label>
             <button class="fd-btn fd-btn--sm fd-btn--quiet" :aria-label="`Remove action ${index + 1}`" @click="actions.splice(index, 1)">Remove</button>
           </div>
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">Kind<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
+              <span class="fd-label">Kind<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
               <select class="fd-select" :value="action.kind" @change="onKindChange(action, 'action', $event.target.value)">
                 <option value="entity">Device</option>
                 <option value="scene">Scene</option>
               </select>
             </label>
             <label v-for="field in fieldsForRow(action, 'action')" :key="field.key" class="fd-field">
-              <span class="fd-label">{{ field.label }}<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
+              <span class="fd-label">{{ field.label }}<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="action.fields[field.key]"
@@ -539,7 +526,7 @@ function save() {
               />
             </label>
             <label class="fd-field">
-              <span class="fd-label">Payload<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
+              <span class="fd-label">Payload<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
               <select v-model="action.payload.preset" class="fd-select">
                 <option value="">none</option>
                 <option value="turn_on">turn_on</option>
@@ -550,11 +537,11 @@ function save() {
             </label>
           </div>
           <label v-if="action.payload.preset === 'object'" class="fd-field">
-            <span class="fd-label">Payload JSON<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
+            <span class="fd-label">Payload JSON<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
             <textarea v-model="action.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
           <label class="fd-field">
-            <span class="fd-label">Payload when turning off (JSON, optional)<span :style="CARD_SUFFIX_STYLE"> for action {{ index + 1 }}</span></span>
+            <span class="fd-label">Payload when turning off (JSON, optional)<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
             <textarea v-model="action.payloadOff" class="fd-input fd-input--mono" rows="2" />
           </label>
           <div v-if="unknownKeys(action, 'action').length" class="fd-note" data-testid="kept-keys">

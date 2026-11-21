@@ -47,7 +47,7 @@ function onManual(event) {
 </script>
 
 <template>
-  <div class="fd-stack" style="gap: var(--fd-1)">
+  <div class="fd-stack fd-stack--tight">
     <div v-if="notice" class="fd-note" data-testid="entity-picker-notice">{{ notice }}</div>
     <select
       v-if="!manual"

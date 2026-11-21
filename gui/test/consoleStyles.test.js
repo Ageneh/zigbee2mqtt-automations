@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-// The stylesheet is the only colour source, so the rules a person can measure are worth asserting
-// directly: the token set has no loose literals, the contrast claims hold, the shared control
-// vocabulary exists, and the narrow-screen layout actually collapses the table.
+// The stylesheet is the only place the console's presentation is written, so the rules a person can
+// measure are worth asserting directly: every rule reads a token, the token file is the only colour
+// source, the contrast claims hold, the shared control vocabulary exists, and the narrow-screen
+// layout actually collapses the table.
+//
+// Two files, one contract: `styles/tokens.css` owns every value a theme can change, and
+// `styles.css` owns the rules that read them. The split is what the token test in `tokens.test.js`
+// guards; this file guards the rules.
+const tokensCss = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 // The table's accessible name and its column scopes are markup, not styles, but this file is the
 // one place the console's presentation is asserted directly, and the two lines live beside the
@@ -44,11 +50,24 @@ function minMediaBlock(width) {
 }
 
 /**
+ * The body of one theme block in the token file.
+ *
+ * @param {string} selector the block's selector, without the brace
+ * @returns {string} the declarations between the braces
+ */
+function tokenBlock(selector) {
+  const start = tokensCss.indexOf(`${selector} {`);
+  assert.notEqual(start, -1, `${selector} is not declared`);
+  return tokensCss.slice(start + selector.length + 2, tokensCss.indexOf('\n}', start));
+}
+
+/**
  * @param {string} name a custom property name without the leading dashes
+ * @param {string} [block] the theme block to read from; the dark default by default
  * @returns {string} its declared value
  */
-function token(name) {
-  const match = css.match(new RegExp(`--${name}:\\s*([^;]+);`));
+function token(name, block = tokenBlock(':root')) {
+  const match = block.match(new RegExp(`--${name}:\\s*([^;]+);`));
   assert.ok(match, `--${name} is not defined`);
   return match[1].trim();
 }
@@ -75,23 +94,34 @@ function contrast(foreground, background) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-describe('Flight Deck tokens (FIX-33)', () => {
-  it('defines the status line tokens the pills use', () => {
-    assert.match(css, /--fd-ok-line:\s*rgba\(53, 199, 123, 0\.35\)/);
-    assert.match(css, /--fd-warn-line:\s*rgba\(233, 161, 59, 0\.35\)/);
+describe('token discipline (FIX-33)', () => {
+  it('imports the token file before every rule', () => {
+    // CSS requires @import to precede every other rule, so this is also what keeps the import
+    // working rather than silently dropped.
+    assert.match(css, /^\/\*[\s\S]*?\*\/\n\n@import '\.\/styles\/tokens\.css';/);
+    const importAt = css.indexOf("@import './styles/tokens.css';");
+    assert.ok(importAt < css.indexOf('body {'), 'the import comes before the first rule');
+  });
+
+  it('holds every colour token in the token file, not in the rules', () => {
+    assert.match(tokensCss, /--fd-ok-line:\s*rgba\(53, 199, 123, 0\.35\)/);
+    assert.match(tokensCss, /--fd-warn-line:\s*rgba\(233, 161, 59, 0\.35\)/);
   });
 
   it('uses the tokens instead of repeating the literals in rules', () => {
-    const body = css.slice(css.indexOf('--fd-crit-deep'));
-    assert.doesNotMatch(body, /rgba\(53, 199, 123, 0\.35\)/);
-    assert.doesNotMatch(body, /rgba\(233, 161, 59, 0\.35\)/);
+    assert.doesNotMatch(css, /rgba\(53, 199, 123, 0\.35\)/);
+    assert.doesNotMatch(css, /rgba\(233, 161, 59, 0\.35\)/);
     assert.match(rule('.fd-pill--ok'), /border-color: var\(--fd-ok-line\)/);
     assert.match(rule('.fd-pill--warn'), /border-color: var\(--fd-warn-line\)/);
   });
 
-  it('has no raw hex outside the token block', () => {
-    const body = css.slice(css.indexOf('\n}\n', css.indexOf(':root {')));
-    assert.doesNotMatch(body, /#[0-9a-fA-F]{3,8}\b/);
+  it('has no colour literal in any rule', () => {
+    // Every literal now lives in tokens.css, so the rules file must not name one at all. The
+    // narrower rule this replaces only forbade hex outside the token block and let an `rgba()`
+    // through; the token test next door does the same scan over every file in `src/`.
+    assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/);
+    assert.doesNotMatch(css, /\b(?:rgba?|hsla?)\s*\(/);
+    assert.doesNotMatch(css, /%23[0-9a-fA-F]{3,8}/);
   });
 
   it('has no fallback value that could disagree with a token', () => {
@@ -159,8 +189,11 @@ describe('control vocabulary (WP-05)', () => {
     assert.match(check, /background: var\(--fd-surface-3\)/);
     assert.match(check, /border: var\(--fd-bw\) solid var\(--fd-control-line\)/);
     assert.match(rule('.fd-check:checked'), /background: var\(--fd-accent\)/);
-    assert.match(rule('.fd-check::after'), /mask-image: url\("data:image\/svg\+xml/);
+    // The tick is a mask token: the data URI is a literal, so it lives in tokens.css and the rule
+    // reads it like any other token.
+    assert.match(rule('.fd-check::after'), /mask-image: var\(--fd-check-mask\)/);
     assert.match(rule('.fd-check::after'), /background-color: var\(--fd-text-on-accent\)/);
+    assert.match(tokensCss, /--fd-check-mask: url\("data:image\/svg\+xml/);
     assert.match(rule('.fd-check:focus-visible'), /box-shadow: var\(--fd-focus-ring\)/);
   });
 
@@ -198,7 +231,7 @@ describe('control vocabulary (WP-05)', () => {
     const toast = rule('.fd-toast');
     assert.match(toast, /position: fixed/);
     assert.match(toast, /right: var\(--fd-6\)/);
-    assert.match(toast, /bottom: var\(--fd-6\)/);
+    assert.match(toast, /bottom: calc\(var\(--fd-6\) \+ var\(--fd-statusbar-h\)\)/);
     assert.match(toast, /z-index: 40/);
     assert.match(toast, /max-width: 420px/);
     assert.match(toast, /box-shadow: var\(--fd-shadow-pop\)/);
@@ -231,6 +264,34 @@ describe('control vocabulary (WP-05)', () => {
     assert.match(th, /color: var\(--fd-text-2\)/);
     assert.match(th, /text-transform: uppercase/);
     assert.match(th, /letter-spacing: var\(--fd-track-micro\)/);
+  });
+});
+
+describe('status surface (flight deck shell)', () => {
+  it('pins the status bar to the shell and gives its cells a hairline', () => {
+    const bar = rule('.fd-statusbar');
+    assert.match(bar, /grid-column: 1 \/ -1/);
+    assert.match(bar, /flex-wrap: nowrap/);
+    assert.match(bar, /overflow-x: auto/);
+    assert.match(bar, /min-height: var\(--fd-statusbar-h\)/);
+    assert.match(bar, /border-top: var\(--fd-bw\) solid var\(--fd-line\)/);
+    assert.match(bar, /font-family: var\(--fd-font-mono\)/);
+    assert.match(rule('.fd-statusbar__cell'), /border-right: var\(--fd-bw\) solid var\(--fd-line\)/);
+  });
+
+  it('keeps the broker dot a separate element from the words', () => {
+    const dot = rule('.fd-statusbar__dot');
+    assert.match(dot, /width: 5px/);
+    assert.match(dot, /height: 5px/);
+    assert.match(dot, /background: currentColor/);
+    assert.match(rule('.fd-statusbar__dot--ok'), /color: var\(--fd-ok\)/);
+    assert.match(rule('.fd-statusbar__dot--warn'), /color: var\(--fd-warn\)/);
+    assert.match(rule('.fd-statusbar__dot--crit'), /color: var\(--fd-crit\)/);
+  });
+
+  it('drops the long-form cells below 720 px instead of wrapping the strip', () => {
+    const narrow = mediaBlock(720);
+    assert.match(narrow, /\.fd-statusbar__cell--wide\s*\{[^}]*display: none/);
   });
 });
 
@@ -303,9 +364,9 @@ describe('reflow at 320 px (W2-13)', () => {
 
   it('lets the shell rows grow with a wrapped topbar', () => {
     const shell = rule('.fd-shell');
-    assert.match(shell, /grid-template-rows: auto 1fr/);
+    assert.match(shell, /grid-template-rows: auto 1fr auto/);
     assert.match(rule('.fd-topbar'), /min-height: var\(--fd-topbar-h\)/);
-    assert.match(mediaBlock(720), /\.fd-shell\s*\{[^}]*grid-template-rows: auto auto 1fr/);
+    assert.match(mediaBlock(720), /\.fd-shell\s*\{[^}]*grid-template-rows: auto auto 1fr auto/);
   });
 });
 

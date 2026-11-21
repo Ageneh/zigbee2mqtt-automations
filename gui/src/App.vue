@@ -16,15 +16,17 @@ import {
   startShell,
   viewChangeClears,
 } from './shellState.js';
+import { applyTheme, nextTheme, readStoredTheme, storeTheme } from './theme.js';
 
 // Bound rather than written into the template: a literal `src="./..."` is treated by the Vue
 // compiler as an asset import, while a runtime string stays a plain relative URL, which is what
 // keeps the logo reachable when the console is mounted under a path prefix.
 //
-// The console is dark-only, so the dark asset is the one and only logo. Serving the light asset to
-// a light-mode machine through a `prefers-color-scheme` picture painted an invisible wordmark on
-// the one theme the console does not have.
+// Each theme has its own lockup. The dark asset draws a light wordmark for the near-black ground;
+// the light asset draws a dark one. Serving either to the other theme paints an invisible wordmark,
+// which is why the choice follows the theme rather than the system preference.
 const logoDarkSrc = './branding/logo-z2auto-dark@2x.png';
+const logoLightSrc = './branding/logo-z2auto@2x.png';
 
 // How often the shell refreshes the clock the screens read relative times from. A page left open
 // overnight would otherwise keep saying "12 min ago" about a run from yesterday.
@@ -53,6 +55,9 @@ const hasConnected = ref(false);
 const error = ref(undefined);
 const liveError = ref(undefined);
 const busy = ref(false);
+// Dark is the default, and it is what a server render shows. The stored choice is applied on mount,
+// where there is a document to carry the attribute.
+const theme = ref('dark');
 const reloadNote = ref(undefined);
 const reloadErrors = ref([]);
 const reloadToken = ref(0);
@@ -94,6 +99,47 @@ const listStateMessage = computed(() =>
     hasConnected: hasConnected.value,
   }),
 );
+
+// The status bar's cells. Each is the same fact a screen reads, stated once for the whole shell, and
+// each says it has no answer yet rather than showing a zero that would read as "there are none".
+const brokerState = computed(() => (connected.value === true ? 'connected' : connected.value === undefined ? 'connecting' : 'offline'));
+const brokerTone = computed(() => (connected.value === true ? 'ok' : connected.value === undefined ? 'warn' : 'crit'));
+const baseTopicText = computed(() => discovery.value?.base_topic ?? 'not published');
+const deviceCountText = computed(() => (discovery.value === undefined ? '—' : String(devices.value.length)));
+const automationCountText = computed(() => (loaded.value ? String(automations.value.length) : '—'));
+const sceneCountText = computed(() => (loaded.value ? String(scenes.value.length) : '—'));
+const stateText = computed(() => {
+  if (!loaded.value) return 'not published';
+  return discovery.value?.state_stale === true ? 'last known' : 'live';
+});
+const stateTone = computed(() => {
+  if (!loaded.value) return 'warn';
+  return discovery.value?.state_stale === true ? 'warn' : 'ok';
+});
+const themeLabel = computed(() => (theme.value === 'light' ? 'Switch to the dark theme' : 'Switch to the light theme'));
+const logoSrc = computed(() => (theme.value === 'light' ? logoLightSrc : logoDarkSrc));
+
+/**
+ * The browser's local storage, or undefined where reading the property itself throws — a browser
+ * with storage blocked refuses at the getter, not at `getItem`. The console then runs on the
+ * default theme and simply cannot remember the choice.
+ *
+ * @returns {Storage|undefined} local storage, when it can be reached
+ */
+function storageOrUndefined() {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function toggleTheme() {
+  theme.value = nextTheme(theme.value);
+  if (typeof document !== 'undefined') applyTheme(document.documentElement, theme.value);
+  storeTheme(storageOrUndefined(), theme.value);
+}
 
 // The mount sequence lives in shellState.js so its ordering can be tested without a browser. A
 // request that arrives before the shell has started (a child asking for a refresh) is a no-op.
@@ -170,6 +216,8 @@ function refreshClockWhenVisible() {
 watch(view, clearTransientOnViewChange);
 
 onMounted(() => {
+  theme.value = readStoredTheme(storageOrUndefined());
+  applyTheme(document.documentElement, theme.value);
   clockTimer = setInterval(refreshClock, CLOCK_TICK_MS);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshClockWhenVisible);
   // `startShell` opens the live stream before it awaits the initial bodies, so a slow link resolves
@@ -201,33 +249,68 @@ onBeforeUnmount(() => {
   <div class="fd-shell">
     <header class="fd-topbar">
       <div class="fd-brand">
-        <img class="fd-brand-logo" :src="logoDarkSrc" alt="z2auto" />
+        <img class="fd-brand-logo" :src="logoSrc" alt="z2auto" />
         <span>console</span>
       </div>
       <div class="fd-topbar-spacer" />
-      <span
-        class="fd-pill"
-        :class="connected === true ? 'fd-pill--ok' : 'fd-pill--warn'"
-        data-testid="connection"
-        role="status"
-      >
-        {{ connected === true ? 'broker connected' : connected === undefined ? 'broker connecting' : 'broker offline' }}
+      <span class="fd-state" :class="`fd-state--${brokerTone}`" data-testid="connection" role="status">
+        {{ brokerState === 'connected' ? 'broker connected' : brokerState === 'connecting' ? 'broker connecting' : 'broker offline' }}
       </span>
+      <button
+        class="fd-iconbtn"
+        type="button"
+        :aria-label="themeLabel"
+        :aria-pressed="theme === 'light'"
+        :title="themeLabel"
+        data-testid="theme-toggle"
+        @click="toggleTheme"
+      >
+        <!-- The icon shows the theme the press switches to: a sun while dark is active. -->
+        <svg v-if="theme === 'light'" class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7Z" />
+        </svg>
+        <svg v-else class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="3.2" />
+          <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+        </svg>
+      </button>
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="reload">Reload from disk</button>
     </header>
 
-    <nav class="fd-side">
+    <nav class="fd-side" aria-label="Screens">
       <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), back()">
+        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 4.5h10M3 8h10M3 11.5h6" />
+        </svg>
         Automations
       </button>
-      <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">Scenes</button>
-      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">Discovery</button>
-      <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">Event feed</button>
+      <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">
+        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m8 2 6 3-6 3-6-3 6-3Z" />
+          <path d="m2 8 6 3 6-3" />
+          <path d="m2 11 6 3 6-3" />
+        </svg>
+        Scenes
+      </button>
+      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">
+        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.5" />
+          <circle cx="8" cy="8" r="2" />
+          <path d="M8 2.5V4M13.5 8H12" />
+        </svg>
+        Discovery
+      </button>
+      <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">
+        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" />
+        </svg>
+        Event feed
+      </button>
     </nav>
 
     <main class="fd-main">
-      <div v-if="error" class="fd-error" role="alert" style="margin-bottom: var(--fd-4)">{{ error }}</div>
-      <div v-if="liveError" class="fd-error" role="alert" style="margin-bottom: var(--fd-4)">{{ liveError }}</div>
+      <div v-if="error" class="fd-error fd-error--spaced" role="alert">{{ error }}</div>
+      <div v-if="liveError" class="fd-error fd-error--spaced" role="alert">{{ liveError }}</div>
 
       <ReloadResult
         v-if="reloadNote"
@@ -285,5 +368,36 @@ onBeforeUnmount(() => {
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />
       <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
     </main>
+
+    <!-- The status surface: what this console is attached to, in mono cells, always on screen. The
+         top bar carries the state a person acts on; this strip carries the facts behind it. -->
+    <footer class="fd-statusbar" aria-label="Connection status">
+      <span class="fd-statusbar__cell">
+        <span class="fd-statusbar__dot" :class="`fd-statusbar__dot--${brokerTone}`" aria-hidden="true" />
+        <span class="fd-statusbar__label">broker</span>
+        <span class="fd-statusbar__value">{{ brokerState }}</span>
+      </span>
+      <span class="fd-statusbar__cell fd-statusbar__cell--wide">
+        <span class="fd-statusbar__label">base topic</span>
+        <span class="fd-statusbar__value">{{ baseTopicText }}</span>
+      </span>
+      <span class="fd-statusbar__cell">
+        <span class="fd-statusbar__label">devices</span>
+        <span class="fd-statusbar__value">{{ deviceCountText }}</span>
+      </span>
+      <span class="fd-statusbar__cell">
+        <span class="fd-statusbar__label">automations</span>
+        <span class="fd-statusbar__value">{{ automationCountText }}</span>
+      </span>
+      <span class="fd-statusbar__cell">
+        <span class="fd-statusbar__label">scenes</span>
+        <span class="fd-statusbar__value">{{ sceneCountText }}</span>
+      </span>
+      <span class="fd-statusbar__cell fd-statusbar__cell--wide">
+        <span class="fd-statusbar__dot" :class="`fd-statusbar__dot--${stateTone}`" aria-hidden="true" />
+        <span class="fd-statusbar__label">state</span>
+        <span class="fd-statusbar__value">{{ stateText }}</span>
+      </span>
+    </footer>
   </div>
 </template>

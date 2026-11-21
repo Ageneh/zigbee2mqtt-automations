@@ -1,112 +1,16 @@
 /*
- * Flight Deck tokens, copied by value from the Bifrost console's token set so this console reads
- * as the same product. Dark only: it is read next to a TV in a dark room.
+ * The console's stylesheet: every rule reads a token, and no rule holds a colour of its own.
+ *
+ * The tokens live in `./styles/tokens.css`, which is the one file allowed to name a colour. This
+ * file may only reference them through `var()`, so switching theme changes the tokens and leaves
+ * every rule here untouched.
+ *
+ * The shape is the Flight Deck console's: a top bar carrying the product and its connection, a left
+ * navigation with the four screens, a status bar naming the broker state, and boxed panels on a
+ * surface ramp. Depth is a step in the ramp; shadows are reserved for what floats.
  */
-:root {
-  color-scheme: dark;
 
-  /* Surfaces: a five-step neutral ramp, very slightly cool. Depth is a step, not a shadow. */
-  --fd-bg: #08090b;
-  --fd-surface-1: #121417;
-  --fd-surface-2: #1b1e22;
-  --fd-surface-3: #262a2f;
-  --fd-surface-4: #32373d;
-
-  /* Hairlines. Panels are separated by light, not by shadow. */
-  --fd-line: rgba(255, 255, 255, 0.07);
-  --fd-line-strong: rgba(255, 255, 255, 0.14);
-  /* A control's own edge. 1.4.11 asks 3:1 of a control's boundary; the 14 % white above composites
-     to 1.50:1 on surface-1 and 1.55:1 on surface-2, so a text input had no visible edge at all.
-     This opaque grey measures 4.13:1 on surface-1, 3.74:1 on surface-2 and 3.23:1 on the
-     --fd-surface-3 a button sits on. Panels keep the hairline; only form controls take this. */
-  --fd-control-line: #6f7884;
-
-  /* Text: three steps only. */
-  --fd-text: #eceff3;
-  --fd-text-2: #98a1ab;
-  --fd-text-3: #7c848d;
-  --fd-text-on-accent: #ffffff;
-
-  /* Accent: one, meaning "selected" or "press this". */
-  --fd-accent: #266aea;
-  /* 4.80:1 for the white label, above the 4.5:1 the 12 px button text needs. The old #3878ee
-     measured 4.13:1. Lighter than --fd-accent, so the hover still reads as a lift. */
-  --fd-accent-hover: #326ce2;
-  --fd-accent-press: #1d58c7;
-  --fd-accent-soft: rgba(38, 106, 234, 0.16);
-  /* The focus ring is non-text: 1.4.11 asks 3:1 against the surface behind it. This opaque blue
-     measures 3.72:1 on --fd-surface-4 (the darkest surface) and 4.47:1 on --fd-surface-3. The
-     translucent 55 % form it replaces measured 1.8–2.2:1, and a solid --fd-accent only reaches
-     2.91:1 on surface-4, so the ring needs its own, lighter value rather than more alpha. */
-  --fd-accent-line: #5b8def;
-  --fd-accent-ink: #cfe0ff;
-
-  /* Semantic status: machine state only. */
-  --fd-ok: #35c77b;
-  --fd-warn: #e9a13b;
-  --fd-crit: #e5484d;
-  --fd-ok-soft: rgba(53, 199, 123, 0.14);
-  --fd-ok-line: rgba(53, 199, 123, 0.35);
-  --fd-warn-soft: rgba(233, 161, 59, 0.14);
-  --fd-warn-line: rgba(233, 161, 59, 0.35);
-  --fd-crit-soft: rgba(229, 72, 77, 0.14);
-  --fd-crit-soft-hover: rgba(229, 72, 77, 0.22);
-  --fd-crit-line: rgba(229, 72, 77, 0.35);
-  --fd-crit-ink: #ff9ea1;
-  --fd-crit-deep: #a32328;
-
-  /* Type: one family; personality comes from the size/weight/tracking jumps. */
-  --fd-font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --fd-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
-
-  --fd-size-micro: 10px;
-  --fd-size-meta: 11px;
-  --fd-size-sm: 12px;
-  --fd-size-body: 13px;
-  --fd-size-value: 15px;
-  --fd-size-title: 17px;
-  --fd-size-display: 24px;
-
-  --fd-track-micro: 0.09em;
-  --fd-leading-tight: 1.2;
-  --fd-leading: 1.5;
-
-  /* Radii: radius encodes scale; child radius = parent radius - inset padding. */
-  --fd-r-panel: 20px;
-  --fd-r-card: 14px;
-  --fd-r-control: 10px;
-  --fd-r-inset: 8px;
-  --fd-r-seg: 7px;
-  --fd-r-tag: 6px;
-  --fd-r-pill: 999px;
-
-  /* Space: 4px base. */
-  --fd-1: 4px;
-  --fd-2: 8px;
-  --fd-3: 12px;
-  --fd-4: 16px;
-  --fd-5: 20px;
-  --fd-6: 24px;
-  --fd-8: 32px;
-  --fd-10: 40px;
-
-  --fd-shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -14px rgba(0, 0, 0, 0.9);
-  --fd-shadow-pop: 0 18px 44px -12px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --fd-focus-ring: 0 0 0 2px var(--fd-bg), 0 0 0 4px var(--fd-accent-line);
-  --fd-row-hover: rgba(255, 255, 255, 0.025);
-  --fd-scrim-bg: rgba(3, 4, 6, 0.72);
-
-  --fd-bw: 1px;
-  --fd-icon: 16px;
-  --fd-ctl-h: 34px;
-  --fd-ctl-h-sm: 28px;
-
-  --fd-side-w: 208px;
-  --fd-topbar-h: 56px;
-
-  --fd-fast: 110ms cubic-bezier(0.2, 0, 0.2, 1);
-  --fd-med: 180ms cubic-bezier(0.2, 0, 0.2, 1);
-}
+@import './styles/tokens.css';
 
 body {
   margin: 0;
@@ -142,14 +46,20 @@ a {
   color: var(--fd-accent-ink);
 }
 
+:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
 /* --- shell ------------------------------------------------------------------------------- */
 
 .fd-shell {
   display: grid;
   grid-template-columns: var(--fd-side-w) 1fr;
-  /* `auto`, not the topbar height: the bar wraps at 320 px, and a fixed row would clip the
-     second line instead of growing. The bar keeps its height through min-height. */
-  grid-template-rows: auto 1fr;
+  /* `auto` for the top bar, not the topbar height: the bar wraps at narrow widths, and a fixed row
+     would clip the second line instead of growing. The bar keeps its height through min-height.
+     The third row is the status bar, which spans both columns. */
+  grid-template-rows: auto 1fr auto;
   min-height: 100vh;
 }
 
@@ -157,8 +67,8 @@ a {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  /* The bar's min-content (logo + status pill + reload button) used to set the page's floor at
-     375 px. Wrapping lets the controls take a second line so the document fits 320 px. */
+  /* The bar's min-content (logo + status pill + controls) used to set the page's floor at 375 px.
+     Wrapping lets the controls take a second line so the document fits 320 px. */
   flex-wrap: wrap;
   gap: var(--fd-4);
   row-gap: var(--fd-2);
@@ -193,6 +103,48 @@ a {
   flex: 1;
 }
 
+/* The connection state is a machine state, so it carries a dot as well as its words. */
+.fd-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-2);
+  height: 24px;
+  padding: 0 var(--fd-3);
+  border-radius: var(--fd-r-pill);
+  border: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-2);
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-meta);
+  white-space: nowrap;
+}
+
+.fd-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.fd-state--ok {
+  background: var(--fd-ok-soft);
+  border-color: var(--fd-ok-line);
+  color: var(--fd-ok);
+}
+
+.fd-state--warn {
+  background: var(--fd-warn-soft);
+  border-color: var(--fd-warn-line);
+  color: var(--fd-warn);
+}
+
+.fd-state--crit {
+  background: var(--fd-crit-soft);
+  border-color: var(--fd-crit-line);
+  color: var(--fd-crit-ink);
+}
+
 .fd-side {
   border-right: var(--fd-bw) solid var(--fd-line);
   padding: var(--fd-4) var(--fd-3);
@@ -208,6 +160,7 @@ a {
   background: transparent;
   display: flex;
   align-items: center;
+  gap: var(--fd-3);
   height: var(--fd-ctl-h);
   text-align: left;
   padding: 0 var(--fd-3);
@@ -215,11 +168,6 @@ a {
   color: var(--fd-text-2);
   cursor: pointer;
   transition: background var(--fd-fast), color var(--fd-fast);
-}
-
-.fd-nav:focus-visible {
-  outline: none;
-  box-shadow: var(--fd-focus-ring);
 }
 
 .fd-nav:hover {
@@ -232,6 +180,18 @@ a {
   color: var(--fd-accent-ink);
 }
 
+.fd-nav:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+.fd-nav__icon {
+  width: var(--fd-icon);
+  height: var(--fd-icon);
+  flex: none;
+  stroke-width: 1.75;
+}
+
 /* A grid item's automatic minimum size is its min-content, which is what let a wide table push the
    whole document past the viewport. Zero lets the cell shrink and the table scroll inside its
    panel, as .fd-table-scroll already intends. */
@@ -239,6 +199,69 @@ a {
   padding: var(--fd-6);
   overflow: auto;
   min-width: 0;
+}
+
+/* The status bar names what the console is attached to, in mono cells separated by hairlines. It is
+   the one strip that is always visible, so it is where the broker facts live rather than in the
+   top bar, which has only room for the state itself. */
+.fd-statusbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  /* One strip, never two lines: a wrapped bar grew taller than its row and clipped at phone width.
+     What does not fit scrolls sideways instead. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0;
+  min-height: var(--fd-statusbar-h);
+  border-top: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-1);
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-size-micro);
+  color: var(--fd-text-3);
+}
+
+.fd-statusbar__cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-2);
+  padding: 0 var(--fd-3);
+  border-right: var(--fd-bw) solid var(--fd-line);
+  white-space: nowrap;
+}
+
+.fd-statusbar__cell:last-child {
+  border-right: 0;
+}
+
+.fd-statusbar__label {
+  text-transform: uppercase;
+  letter-spacing: var(--fd-track-micro);
+  color: var(--fd-text-3);
+}
+
+.fd-statusbar__value {
+  color: var(--fd-text-2);
+}
+
+.fd-statusbar__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+.fd-statusbar__dot--ok {
+  color: var(--fd-ok);
+}
+
+.fd-statusbar__dot--warn {
+  color: var(--fd-warn);
+}
+
+.fd-statusbar__dot--crit {
+  color: var(--fd-crit);
 }
 
 /* --- primitives -------------------------------------------------------------------------- */
@@ -260,6 +283,27 @@ a {
   border: var(--fd-bw) solid var(--fd-warn-line);
 }
 
+.fd-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--fd-4);
+  margin-bottom: var(--fd-4);
+}
+
+.fd-panel__title {
+  font-size: var(--fd-size-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.fd-panel__sub {
+  font-size: var(--fd-size-sm);
+  color: var(--fd-text-2);
+  margin-top: 3px;
+}
+
 .fd-card {
   background: var(--fd-surface-2);
   border: var(--fd-bw) solid var(--fd-line);
@@ -271,6 +315,23 @@ a {
   display: flex;
   flex-direction: column;
   gap: var(--fd-4);
+}
+
+/* A stack whose children are one control apart, for a picker and its notice. */
+.fd-stack--tight {
+  gap: var(--fd-1);
+}
+
+/* A block that takes the row's spare width, for a field or a toast body. */
+.fd-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A preformatted block that scrolls rather than widening its panel. */
+.fd-json {
+  overflow: auto;
+  margin: 0;
 }
 
 .fd-row {
@@ -316,6 +377,36 @@ a {
 .fd-mono {
   font-family: var(--fd-font-mono);
   font-size: var(--fd-size-sm);
+}
+
+/* A label over a value, for a number that changes: the pair keeps its width so a moving figure does
+   not shift the row it sits in. */
+.fd-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-1);
+  min-width: 0;
+}
+
+.fd-stat__label {
+  font-size: var(--fd-size-micro);
+  font-weight: 600;
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-3);
+}
+
+.fd-stat__value {
+  font-size: var(--fd-size-value);
+  font-weight: 650;
+  line-height: var(--fd-leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--fd-4) var(--fd-5);
 }
 
 /* Visible to a screen reader, invisible on screen: the table's caption names the list without
@@ -382,8 +473,7 @@ a {
 }
 
 /* A text button for actions that sit inside a card: the in-card Remove must not read as another
-   card-sized control competing with the card's own content. 6.39:1 for --fd-text-2 on the
-   --fd-surface-2 card it sits on. */
+   card-sized control competing with the card's own content. */
 .fd-btn--quiet {
   background: none;
   border-color: transparent;
@@ -400,8 +490,34 @@ a {
   cursor: not-allowed;
 }
 
+/* The theme switch is a control of the shell, not of a screen, so it is a round icon button that
+   does not compete with the primary action beside it. */
+.fd-iconbtn {
+  display: grid;
+  place-items: center;
+  width: var(--fd-ctl-h);
+  height: var(--fd-ctl-h);
+  padding: 0;
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-pill);
+  background: var(--fd-surface-3);
+  color: var(--fd-text-2);
+  cursor: pointer;
+  transition: background var(--fd-fast), color var(--fd-fast);
+}
+
+.fd-iconbtn:hover {
+  background: var(--fd-surface-4);
+  color: var(--fd-text);
+}
+
+.fd-iconbtn:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
 /* A tag is a word in a sentence, not a control: a bordered box reads as an input or a button and
-   invites a click that does nothing. 7.05:1 for --fd-text-2 on --fd-surface-1. */
+   invites a click that does nothing. */
 .fd-tag {
   display: inline-flex;
   align-items: center;
@@ -492,15 +608,15 @@ a {
   transition: background var(--fd-fast), border-color var(--fd-fast);
 }
 
-/* The data URI is a mask, not a colour: only its alpha is used, and the glyph is painted with the
-   on-accent token below. That keeps the tick on the palette without a second colour literal. */
+/* The mask is a token: only its alpha is used, and the glyph is painted with the on-accent token
+   below. That keeps the tick on the palette without a second colour literal. */
 .fd-check::after {
   content: '';
   width: 10px;
   height: 10px;
   background-color: var(--fd-text-on-accent);
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-image: var(--fd-check-mask);
+  mask-image: var(--fd-check-mask);
   -webkit-mask-position: center;
   mask-position: center;
   -webkit-mask-repeat: no-repeat;
@@ -526,7 +642,7 @@ a {
 }
 
 /* One labelled row of a definition: label column fixed so three triggers line up, value at body
-   size so it reads as prose rather than as a form field. 7.05:1 for --fd-text-2 on --fd-surface-1. */
+   size so it reads as prose rather than as a form field. */
 .fd-row--entry {
   display: grid;
   grid-template-columns: 96px 1fr;
@@ -747,7 +863,7 @@ a {
 .fd-toast {
   position: fixed;
   right: var(--fd-6);
-  bottom: var(--fd-6);
+  bottom: calc(var(--fd-6) + var(--fd-statusbar-h));
   z-index: 40;
   display: flex;
   align-items: flex-start;
@@ -772,6 +888,12 @@ a {
 .fd-note {
   color: var(--fd-text-2);
   font-size: var(--fd-size-sm);
+}
+
+/* A request failure sits above the screen's own content, so it owes the gap below it to the screen
+   rather than to an inline style on the element. */
+.fd-error--spaced {
+  margin-bottom: var(--fd-4);
 }
 
 /* --- narrow screens ---------------------------------------------------------------------- */
@@ -799,7 +921,7 @@ a {
 @media (max-width: 720px) {
   .fd-shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto 1fr auto;
   }
 
   .fd-side {
@@ -820,6 +942,12 @@ a {
   }
 
   .fd-brand span {
+    display: none;
+  }
+
+  /* The status bar keeps the broker state and drops the long-form cells rather than wrapping the
+     strip into three lines above the content. */
+  .fd-statusbar__cell--wide {
     display: none;
   }
 
@@ -899,7 +1027,7 @@ a {
   .fd-toast {
     left: var(--fd-4);
     right: var(--fd-4);
-    bottom: var(--fd-4);
+    bottom: calc(var(--fd-4) + var(--fd-statusbar-h));
     max-width: none;
   }
 

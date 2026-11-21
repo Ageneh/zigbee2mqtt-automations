@@ -144,6 +144,13 @@ that packaging it needed no rewrite:
 - **Event feed** — the live stream of triggers, failed conditions, runs, errors and a not-armed row
   for each sun event that does not happen today.
 
+The shell is the same on every screen: a top bar carrying the wordmark, the broker connection and
+the theme switch; a left navigation with the four screens; and a status bar naming the broker, the
+base topic, the device, automation and scene counts, and whether the state on screen is live. Dark
+is the default theme; the switch in the top bar selects light, and the choice is remembered in the
+browser. Every colour lives in `src/styles/tokens.css`, and `npm test` fails when another file names
+one.
+
 ## Tests
 
 ```sh

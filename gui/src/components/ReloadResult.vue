@@ -64,7 +64,7 @@ onBeforeUnmount(clearTimer);
 
 <template>
   <div class="fd-toast" role="status" data-testid="reload-result">
-    <div class="fd-stack" style="flex: 1; min-width: 0">
+    <div class="fd-stack fd-grow">
       <span class="fd-note">{{ note }}</span>
       <template v-if="errors.length">
         <span class="fd-label">{{ reloadFailureText(errors.length) }}</span>

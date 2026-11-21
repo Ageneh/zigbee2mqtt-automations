@@ -199,10 +199,15 @@ function capabilityList(device) {
     </div>
 
     <div class="fd-panel fd-stack">
-      <h2 class="fd-subtitle">
-        Devices <span class="fd-pill">{{ discovery?.devices?.length ?? 0 }}</span>
-        <span v-if="!reachable" class="fd-pill fd-pill--warn" data-testid="devices-stale">last known — not current</span>
-      </h2>
+      <div class="fd-panel__head">
+        <div>
+          <h2 class="fd-panel__title">
+            Devices <span class="fd-pill">{{ discovery?.devices?.length ?? 0 }}</span>
+            <span v-if="!reachable" class="fd-pill fd-pill--warn" data-testid="devices-stale">last known — not current</span>
+          </h2>
+          <div class="fd-panel__sub">What Zigbee2MQTT reports, and what each device can do.</div>
+        </div>
+      </div>
       <div v-if="!discovery?.devices?.length" class="fd-note">
         {{ reachable ? 'Zigbee2MQTT reports no devices.' : 'No live devices; see the config-file names below.' }}
       </div>
@@ -227,7 +232,12 @@ function capabilityList(device) {
     </div>
 
     <div class="fd-panel fd-stack">
-      <h2 class="fd-subtitle">Groups <span class="fd-pill">{{ discovery?.groups?.length ?? 0 }}</span></h2>
+      <div class="fd-panel__head">
+        <div>
+          <h2 class="fd-panel__title">Groups <span class="fd-pill">{{ discovery?.groups?.length ?? 0 }}</span></h2>
+          <div class="fd-panel__sub">The groups the network holds.</div>
+        </div>
+      </div>
       <div v-if="!discovery?.groups?.length" class="fd-note">
         {{ reachable ? 'No groups reported.' : 'No groups read from Zigbee2MQTT yet.' }}
       </div>
@@ -243,10 +253,15 @@ function capabilityList(device) {
     <div class="fd-panel fd-stack">
       <!-- M3: these are zigbee2mqtt's own device and group scenes, not the scenes.yaml entries the
            Scenes page lists and the engine validates. Same word, different list; the title says so. -->
-      <h2 class="fd-subtitle" data-testid="discovery-scenes-title">
-        Scenes in Zigbee2MQTT (not usable in automations)
-        <span class="fd-pill">{{ scenes.length }}</span>
-      </h2>
+      <div class="fd-panel__head">
+        <div>
+          <h2 class="fd-panel__title" data-testid="discovery-scenes-title">
+            Scenes in Zigbee2MQTT (not usable in automations)
+            <span class="fd-pill">{{ scenes.length }}</span>
+          </h2>
+          <div class="fd-panel__sub">Zigbee2MQTT's own scenes; automations cannot run these.</div>
+        </div>
+      </div>
       <div v-if="!scenes.length" class="fd-note">
         {{ reachable ? 'No scenes reported by Zigbee2MQTT.' : 'No scenes read from Zigbee2MQTT yet.' }}
       </div>

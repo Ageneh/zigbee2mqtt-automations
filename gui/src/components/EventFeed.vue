@@ -92,12 +92,7 @@ function pill(type) {
     <div v-else ref="feedEl" class="fd-feed" data-testid="event-feed">
       <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
            event and nothing it already read. -->
-      <span
-        role="status"
-        data-testid="event-announcement"
-        style="position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0"
-        >{{ announcement }}</span
-      >
+      <span role="status" data-testid="event-announcement" class="fd-sr-only">{{ announcement }}</span>
       <div v-for="row in rows" :key="row.key" class="fd-feed-item">
         <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
         <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
