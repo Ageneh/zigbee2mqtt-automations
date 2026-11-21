@@ -9,8 +9,8 @@ import {
   TRIGGER_KIND_FIELDS,
   buildDefinition,
   definitionRows,
-  definitionsEqual,
   fieldsForRow,
+  rowsChanged,
   sunCalcLabel,
   topLevelUnknownKeys,
   unknownKeys,
@@ -77,6 +77,7 @@ const confirmingCancel = ref(false);
 const dialogRef = ref(undefined);
 const nameInputRef = ref(undefined);
 const errorRef = ref(undefined);
+const confirmRef = ref(undefined);
 let focusHandle;
 
 // A card repeats its controls ("Kind", "Remove", "Show all fields"), so the visible label alone does
@@ -170,16 +171,7 @@ function triggerHasCriterion(row) {
  * not parse
  */
 function currentDefinition() {
-  return buildDefinition({
-    triggers: triggers.value,
-    conditions: conditions.value,
-    actions: actions.value,
-    executeOnce: executeOnce.value,
-    active: active.value,
-    // The automation as it arrived, so keys the editor has no field for survive the save and an
-    // untouched editor compares equal to the file it read.
-    source: props.definition,
-  });
+  return buildDefinition(editorState());
 }
 
 // Every clock field takes the `HH:MM` a person writes and writes the `HH:MM:SS` the engine requires,
@@ -199,9 +191,27 @@ function clockHint(key) {
   return CLOCK_HINTS[key];
 }
 
+/**
+ * The state `buildDefinition` reads: the rows as they stand now, and the definition they came from.
+ *
+ * @returns {object} the editor state a save or a comparison is built from
+ */
+function editorState() {
+  return {
+    triggers: triggers.value,
+    conditions: conditions.value,
+    actions: actions.value,
+    executeOnce: executeOnce.value,
+    active: active.value,
+    // The automation as it arrived, so keys the editor has no field for survive the save and an
+    // untouched editor compares equal to the file it read.
+    source: props.definition,
+  };
+}
+
 const dirty = computed(() => {
   try {
-    return !definitionsEqual(currentDefinition(), props.definition);
+    return rowsChanged(editorState());
   } catch (_error) {
     return true;
   }
@@ -221,6 +231,15 @@ watch(errorText, async (message) => {
   if (!message || typeof document === 'undefined') return;
   await nextTick();
   errorRef.value?.scrollIntoView?.({ block: 'nearest' });
+});
+
+// The confirm card sits at the end of a body that scrolls, above the fixed actions row, so a press
+// of Cancel on a long definition asked the question below the fold: the editor looked unchanged and
+// the button looked broken. Bring the card into view when it appears, the way the error slot is.
+watch(confirmingCancel, async (shown) => {
+  if (!shown || typeof document === 'undefined') return;
+  await nextTick();
+  confirmRef.value?.scrollIntoView?.({ block: 'nearest' });
 });
 
 function onBeforeUnload(event) {
@@ -550,7 +569,7 @@ function save() {
         </div>
       </section>
 
-      <div v-if="confirmingCancel" class="fd-card fd-stack">
+      <div v-if="confirmingCancel" ref="confirmRef" class="fd-card fd-stack">
         <div class="fd-note">You have unsaved changes. Close the editor and lose them?</div>
         <div class="fd-row">
           <span class="fd-spacer" />

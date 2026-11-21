@@ -55,6 +55,16 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Fixed
 
+- [console]: **An automation written the way the README documents no longer opens claiming unsaved
+  changes.** `trigger:`, `condition:` and `action:` may each be a single object or a list, and the
+  README writes them as objects; the editor rebuilds every definition in the list form, and its
+  comparison had no single-object-to-list-of-one rule, so every such automation opened dirty.
+  Cancel asked "You have unsaved changes" on a file nobody touched, the same flag raised the
+  browser's leave-site prompt, and the confirm card sat at the end of the scrolling body, below the
+  fold, so Cancel read as broken. A single entry and a list of one now compare equal in both
+  directions, recursively and in all three lists; a list of two still never equals a single entry,
+  and list order is still compared. The confirm card scrolls into view when it appears, the way the
+  error slot already does.
 - [console]: **A trigger that fired late or was missed is no longer reported as an error.** The list
   showed it in the Last error column, in the critical pill, which told an owner their automation was
   broken when the engine had done exactly what its rules say. It now reads

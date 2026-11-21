@@ -18,6 +18,7 @@ import {
   fromRow,
   parseScalar,
   rowKeys,
+  rowsChanged,
   sceneNameTaken,
   sceneRows,
   toList,
@@ -26,6 +27,7 @@ import {
   triggerKindOf,
   typedScalar,
 } from '../src/definitionModel.js';
+import { seedEditor } from '../src/editorState.js';
 
 const triggerKeys = TRIGGER_FIELDS.map((field) => field.key);
 const conditionKeys = CONDITION_FIELDS.map((field) => field.key);
@@ -244,6 +246,84 @@ describe('dirty comparison (FIX-32)', () => {
     const bare = { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
     assert.equal(definitionsEqual(bare, { ...bare, active: false }), false);
     assert.equal(definitionsEqual({ ...bare, active: true }, { ...bare, active: false }), false);
+  });
+});
+
+// The README documents `trigger:`, `condition:` and `action:` as single objects, and the schema also
+// allows a list of one. `buildDefinition` always writes the list form, so the comparison has to read
+// the two spellings as the same definition. It did not: an editor opened on a README-shaped file
+// claimed unsaved changes before the person touched anything, and the browser asked whether to leave
+// the site on the way out.
+describe('a single entry and a list of one are the same definition (W16)', () => {
+  const README_SHAPES = [
+    {
+      label: 'object trigger and object action',
+      definition: { trigger: { time: '18:30:00' }, action: { entity: 'lamp_hall', payload: 'turn_on' } },
+    },
+    {
+      label: 'object trigger and list action',
+      definition: { trigger: { time: '18:30:00' }, action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+    },
+    {
+      label: 'object condition with a weekday list',
+      definition: {
+        trigger: [{ entity: 'lamp_hall' }],
+        condition: { after: '08:30:00', before: '22:30:00', weekday: ['mon', 'tue', 'fri'] },
+        action: { entity: 'lamp_hall', payload: 'toggle' },
+      },
+    },
+    {
+      label: 'object trigger with a one-name entity list',
+      definition: {
+        trigger: { entity: ['Contact sensor'], attribute: 'contact', equal: false },
+        action: { entity: 'lamp_hall', payload: 'turn_on' },
+      },
+    },
+  ];
+
+  for (const { label, definition } of README_SHAPES) {
+    it(`reports an untouched ${label} as unchanged`, () => {
+      // The exact comparison the editor's `dirty` makes, from the rows it seeds.
+      assert.equal(rowsChanged({ ...seedEditor(definition), source: definition }), false);
+      // And the brief's own form: the rebuild equals the file it came from.
+      assert.equal(definitionsEqual(buildDefinition(seedEditor(definition)), definition), true);
+    });
+  }
+
+  it('reads the two spellings as equal in both directions', () => {
+    const objectForm = { trigger: { entity: 'lamp' }, action: { entity: 'lamp', payload: 'toggle' } };
+    const listForm = { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] };
+    assert.equal(definitionsEqual(objectForm, listForm), true);
+    assert.equal(definitionsEqual(listForm, objectForm), true);
+  });
+
+  it('never equates a list of two with a single entry', () => {
+    const one = { trigger: { entity: 'lamp' } };
+    const two = { trigger: [{ entity: 'lamp' }, { entity: 'strip' }] };
+    assert.equal(definitionsEqual(one, two), false);
+    assert.equal(definitionsEqual(two, one), false);
+  });
+
+  it('still compares the order of a list', () => {
+    const forward = { trigger: [{ entity: 'lamp' }, { entity: 'strip' }] };
+    const backward = { trigger: [{ entity: 'strip' }, { entity: 'lamp' }] };
+    assert.equal(definitionsEqual(forward, backward), false);
+  });
+
+  it('still reports an edit inside the object form', () => {
+    const opened = { trigger: { entity: 'lamp', state: 'ON' }, action: { entity: 'lamp', payload: 'turn_on' } };
+    const edited = { trigger: { entity: 'lamp', state: 'OFF' }, action: { entity: 'lamp', payload: 'turn_on' } };
+    assert.equal(definitionsEqual(opened, edited), false);
+    const rows = seedEditor(opened);
+    rows.triggers[0].fields.state = 'OFF';
+    assert.equal(rowsChanged({ ...rows, source: opened }), true);
+  });
+
+  it('does not hide a key the editor carries through a save', () => {
+    const withKey = { trigger: { time: '18:30:00' }, action: { entity: 'lamp', payload: 'toggle' }, description: 'why' };
+    const withoutKey = { trigger: { time: '18:30:00' }, action: { entity: 'lamp', payload: 'toggle' } };
+    assert.equal(definitionsEqual(withKey, withoutKey), false);
+    assert.equal(definitionsEqual(withoutKey, withKey), false);
   });
 });
 

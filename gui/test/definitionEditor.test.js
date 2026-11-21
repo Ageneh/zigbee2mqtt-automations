@@ -3,7 +3,9 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { TRIGGER_FIELDS, fieldsForRow } from '../src/definitionModel.js';
+import { TRIGGER_FIELDS, fieldsForRow, rowsChanged } from '../src/definitionModel.js';
+import { seedEditor } from '../src/editorState.js';
+import { escapeIntent } from '../src/dialogFocus.js';
 
 // The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
 // these are the real components with their real templates — no jsdom, no second copy of the
@@ -322,6 +324,41 @@ describe('DefinitionEditor — a control says which card it belongs to (W2-03)',
     assert.match(html, /<span class="fd-label">Entity<span[^>]*> for action 2<\/span>/);
     assert.match(html, /<span class="fd-label">Payload<span[^>]*> for action 2<\/span>/);
     assert.match(html, /Show all fields<span[^>]*> for action 2<\/span>/);
+  });
+});
+
+// The README's own shape: `trigger:` and `action:` as single objects, not lists of one. Before the
+// comparison normalised the two spellings, opening such an automation and pressing Cancel without
+// touching anything asked "You have unsaved changes" — and the confirm card it revealed sat below
+// the fold, so Cancel read as broken.
+describe('DefinitionEditor — a README-shaped definition is not dirty (W16)', () => {
+  const README_SHAPE = {
+    trigger: { time: '18:30:00' },
+    action: { entity: 'lamp_hall', payload: 'turn_on' },
+  };
+
+  it('makes Cancel close immediately, with no confirm, on an untouched editor', () => {
+    // A server render cannot click, so this asserts the decision `requestCancel` makes, from the
+    // rows the editor seeds: no confirm is asked for, so the click emits `cancel` straight away.
+    const rows = seedEditor(README_SHAPE);
+    const changed = rowsChanged({ ...rows, source: README_SHAPE });
+    assert.equal(changed, false);
+    assert.equal(escapeIntent(changed), 'close');
+  });
+
+  it('renders the object form exactly as the array form', async () => {
+    const objectForm = await render(components.DefinitionEditor, { name: 'x', definition: README_SHAPE });
+    const listForm = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ time: '18:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+    });
+    assert.equal(objectForm, listForm);
+  });
+
+  it('still asks before discarding a real edit to an object-form definition', () => {
+    const rows = seedEditor(README_SHAPE);
+    rows.actions[0].fields.entity = 'lamp_kitchen';
+    assert.equal(escapeIntent(rowsChanged({ ...rows, source: README_SHAPE })), 'confirm');
   });
 });
 

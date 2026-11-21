@@ -608,12 +608,56 @@ function withoutActiveTrue(definition) {
 }
 
 /**
+ * Write every one-element list as the value it holds.
+ *
+ * The schema lets a list be spelled as a single entry: `trigger:` may be an object or a list of one,
+ * and `condition:` and `action:` the same, and a nested value such as `entity:` may be a name or a
+ * list of one name. `buildDefinition` always writes the list form, so comparing its result with a
+ * file written in the object form reported a change the person never made — the README documents
+ * the object form, so that was every automation the documentation teaches. Unwrapping a one-element
+ * list on both sides makes the two spellings equal, and nothing looser: a list of two entries stays
+ * a list and never equals a single entry, and the order of a list is still compared.
+ *
+ * @param {unknown} value a definition or any value inside it
+ * @returns {unknown} the value with every one-element list unwrapped
+ */
+function withoutSingleItemLists(value) {
+  if (Array.isArray(value)) {
+    const list = value.map(withoutSingleItemLists);
+    return list.length === 1 ? list[0] : list;
+  }
+  if (value !== null && typeof value === 'object') {
+    const result = {};
+    for (const key of Object.keys(value)) result[key] = withoutSingleItemLists(value[key]);
+    return result;
+  }
+  return value;
+}
+
+/**
  * @param {unknown} left one definition
  * @param {unknown} right another definition
  * @returns {boolean} whether they are the same definition
  */
 export function definitionsEqual(left, right) {
-  return canonical(withoutActiveTrue(left)) === canonical(withoutActiveTrue(right));
+  return (
+    canonical(withoutSingleItemLists(withoutActiveTrue(left))) ===
+    canonical(withoutSingleItemLists(withoutActiveTrue(right)))
+  );
+}
+
+/**
+ * Whether an editor's rows hold work the person has not saved.
+ *
+ * `source` is the definition the rows were seeded from, and the comparison is the one an untouched
+ * editor needs: a row that came from the file and was not touched rebuilds to the same content, so
+ * this stays false until something is edited — whatever shape the file was written in.
+ *
+ * @param {{triggers: Array<object>, conditions?: Array<object>, actions: Array<object>, executeOnce?: boolean, active?: boolean, source?: Record<string, unknown>}} state editor state
+ * @returns {boolean} whether the rows differ from the definition they came from
+ */
+export function rowsChanged({ triggers, conditions = [], actions, executeOnce = false, active = true, source = undefined }) {
+  return !definitionsEqual(buildDefinition({ triggers, conditions, actions, executeOnce, active, source }), source);
 }
 
 /**
