@@ -128,7 +128,9 @@ that packaging it needed no rewrite:
   and the latest record: a failure, or a trigger that ran late or was missed, each in its own words
   and colour. A filter above the table narrows the rows as you type, by name or entity id; the three
   counts follow it and say so, a query that matches nothing offers the way back, and the console's
-  own waiting, stale and offline sentences stay above it untouched.
+  own waiting, stale and offline sentences stay above it untouched. Each row's Active cell carries
+  Enable or Disable, so one automation is switched without opening its page; a caller who may not
+  change anything reads the refusal there and nothing is sent.
 - **Automation detail** — the definition, the last record the engine published (a failure in the
   engine's own text, a late or missed trigger in the console's), a test panel (trigger match and
   every condition, running nothing, against the house's state or a value you supply for any entity

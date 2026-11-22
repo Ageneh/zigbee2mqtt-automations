@@ -742,6 +742,19 @@ a {
   background: var(--fd-row-hover);
 }
 
+/* The Active column's toggle: the pill states the fact and the button beside it offers the opposite
+   action, so the two share a line and the button keeps a gap of its own rather than relying on the
+   cell's padding. */
+.fd-row-toggle {
+  margin-left: var(--fd-2);
+}
+
+/* A refusal or a failed request for one row sits under that row's control, where the person
+   pressed, and stays inside the cell instead of widening the table. */
+.fd-row-toggle-error {
+  margin-top: var(--fd-2);
+}
+
 /* The row is opened by the name button, so the whole row need not be a click target: a table row
    is not focusable and gives a keyboard user nothing. */
 .fd-linkish {

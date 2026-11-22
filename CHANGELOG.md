@@ -237,6 +237,15 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Added
 
+- [console]: **An automation can be switched on or off from its row in the list.** Turning one off is
+  the everyday gesture, and it cost a page open, a wait for the definition read, a press and a walk
+  back. Each row's Active cell now carries Enable or Disable, naming the automation it acts on so a
+  screen reader hears which row it is on. The pill beside it stays what the extension published: the
+  list keeps no copy of `active`, so the row follows the state frame rather than disagreeing with it.
+  A request in flight disables that row's control only. A caller who cannot change anything reads
+  the console's own refusal beside the control and no request is sent, and a failed request shows its
+  message there without opening the automation. No wire change: the row calls the existing
+  `enable`/`disable` operations.
 - [console]: **The automations list can be filtered while you type.** A house with 29 automations
   does not fit one screen, and finding one meant scrolling and reading. The list now has an input
   that narrows the table on every keystroke, matching the automation's name or any of its entity

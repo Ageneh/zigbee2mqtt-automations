@@ -15,6 +15,9 @@ process.env.TZ = 'Europe/Berlin';
 // definitionModel.js and is tested there.
 let server;
 let components;
+// The component module itself, so the actions behind the row controls are the same functions the
+// page calls — a server render cannot click.
+let listModule;
 
 before(async () => {
   // api.js resolves its request base from the document at module load; a server render needs the
@@ -26,8 +29,9 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
   });
+  listModule = await server.ssrLoadModule('/src/components/AutomationList.vue');
   components = {
-    AutomationList: (await server.ssrLoadModule('/src/components/AutomationList.vue')).default,
+    AutomationList: listModule.default,
   };
 });
 
@@ -465,5 +469,154 @@ describe('the automations list filter', () => {
       const html = await render(components.AutomationList, { automations: [], listState });
       assert.doesNotMatch(html, /automation-filter/);
     }
+  });
+});
+
+describe('turning an automation on or off from its row', () => {
+  const ACTIVE = { name: 'evening lights', active: true, kind: 'event' };
+  const INACTIVE = { name: 'night light', active: false, kind: 'event' };
+  const SERVER_REFUSAL = 'Only an administrator can change automations.';
+
+  /**
+   * The row actions, with plain handles standing in for the page's refs.
+   *
+   * @param {Record<string, any>} api the request layer the actions call
+   * @param {Record<string, any>} [props] the list's props, so the capability answer can be pinned
+   * @returns {{toggle: Function, busy: Record<string, any>, errors: Record<string, any>}} the action
+   *   and the handles it writes
+   */
+  function actions(api, props = {}) {
+    const busy = {};
+    const errors = {};
+    const { toggle } = listModule.createListActions({ api, props, state: { busy, errors } });
+    return { toggle, busy, errors };
+  }
+
+  /**
+   * A request layer that records what it was asked and answers at once.
+   *
+   * @returns {{api: object, calls: Array<[string, string]>}} the layer and its record
+   */
+  function recordingApi() {
+    const calls = [];
+    return {
+      calls,
+      api: {
+        enable: async (name) => { calls.push(['enable', name]); },
+        disable: async (name) => { calls.push(['disable', name]); },
+      },
+    };
+  }
+
+  it('offers Disable on an active row, naming the automation, and calls disable with it', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [ACTIVE],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /<button[^>]*aria-label="Disable evening lights"[^>]*>Disable<\/button>/);
+
+    const { api, calls } = recordingApi();
+    const { toggle, errors } = actions(api);
+    await toggle(ACTIVE);
+    assert.deepEqual(calls, [['disable', 'evening lights']]);
+    assert.deepEqual(errors, {});
+  });
+
+  it('offers Enable on an inactive row and calls enable with it', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [INACTIVE],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /<button[^>]*aria-label="Enable night light"[^>]*>Enable<\/button>/);
+
+    const { api, calls } = recordingApi();
+    const { toggle } = actions(api);
+    await toggle(INACTIVE);
+    assert.deepEqual(calls, [['enable', 'night light']]);
+  });
+
+  it('refuses a caller without mutation rights beside the row, and sends nothing', async () => {
+    const { api, calls } = recordingApi();
+    const { toggle, errors } = actions(api, { canMutate: false, refusal: SERVER_REFUSAL });
+    await toggle(ACTIVE);
+    assert.deepEqual(calls, [], 'no request goes out for a caller the server would refuse');
+    assert.deepEqual(errors['evening lights'], { kind: 'refusal', message: SERVER_REFUSAL });
+
+    // A server that answered without a sentence of its own still leaves a person something to read.
+    const bare = actions(api, { canMutate: false });
+    await bare.toggle(INACTIVE);
+    assert.match(bare.errors['night light'].message, /cannot change anything from this console/);
+    assert.deepEqual(calls, []);
+  });
+
+  it('leaves the pill as published and shows the failure when the request is refused', async () => {
+    const api = {
+      enable: async () => {},
+      disable: async () => { throw new Error('The extension refused the write: unknown automation.'); },
+    };
+    const { toggle, busy, errors } = actions(api);
+    await toggle(ACTIVE);
+    assert.deepEqual(errors['evening lights'], {
+      kind: 'failure',
+      message: 'The extension refused the write: unknown automation.',
+    });
+    assert.deepEqual(busy, {}, 'the row is usable again after the failure');
+
+    // The list never wrote `active`, so the row still says what the extension published.
+    const html = await render(components.AutomationList, {
+      automations: [ACTIVE],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /fd-pill--ok[^>]*>\s*active\s*</);
+  });
+
+  it('keeps two rows in flight independently', async () => {
+    const release = {};
+    const calls = [];
+    const api = {
+      enable: (name) => new Promise((resolve) => { calls.push(['enable', name]); release[name] = resolve; }),
+      disable: (name) => new Promise((resolve) => { calls.push(['disable', name]); release[name] = resolve; }),
+    };
+    const { toggle, busy } = actions(api);
+
+    const first = toggle(ACTIVE);
+    const second = toggle(INACTIVE);
+    assert.deepEqual(calls, [['disable', 'evening lights'], ['enable', 'night light']]);
+    assert.equal(busy['evening lights'], true);
+    assert.equal(busy['night light'], true);
+
+    // A second press on a row already in flight sends nothing more.
+    await toggle(ACTIVE);
+    assert.equal(calls.length, 2);
+
+    release['evening lights']();
+    await first;
+    assert.equal(busy['evening lights'], undefined, 'the finished row is usable again');
+    assert.equal(busy['night light'], true, 'the other row is still in flight');
+
+    release['night light']();
+    await second;
+    assert.deepEqual(busy, {});
+  });
+
+  it('shows the refusal without navigating away or opening the automation', async () => {
+    // The control lives in the row's own cell, and the row is opened by its name button only, so a
+    // press on the control cannot reach the open handler. The markup is the evidence: the two are
+    // separate buttons.
+    const html = await render(components.AutomationList, {
+      automations: [ACTIVE],
+      loaded: true,
+      listState: 'ready',
+      canMutate: false,
+      now: NOW,
+    });
+    assert.match(html, /<button class="fd-linkish"[^>]*aria-label="evening lights"[^>]*>evening lights<\/button>/);
+    assert.match(html, /<button[^>]*aria-label="Disable evening lights"[^>]*>Disable<\/button>/);
   });
 });

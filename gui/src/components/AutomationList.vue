@@ -1,5 +1,61 @@
+<script>
+import { api } from '../api.js';
+import { mutationRefusal } from '../authorization.js';
+
+/**
+ * The row controls' behaviour, in one object a test can drive without a browser.
+ *
+ * The row's pill is never written here. The list re-renders from the state frame the extension
+ * publishes, so a local copy of `active` could only disagree with it: the request goes out, and the
+ * pill follows what comes back. `busy` and `errors` are the list's own handles, keyed by automation
+ * name, so one row's request neither disables another row nor overwrites its sentence.
+ *
+ * @param {{api: object, props: object, state: {busy: object, errors: object}}} input the request
+ *   layer, the list's props and its reactive handles
+ * @returns {{toggle: (automation: Record<string, any>) => Promise<void>}} the action the row's
+ *   control calls
+ */
+export function createListActions({ api, props, state }) {
+  const { busy, errors } = state;
+
+  /**
+   * Turn one automation on or off, from its own row.
+   *
+   * A caller who cannot change anything is told so where they pressed, and nothing is sent: the
+   * server would refuse the request, and a round-trip to read a sentence the console already holds
+   * is a refusal the person pays for.
+   *
+   * @param {Record<string, any>} automation the row's summary, as the extension published it
+   * @returns {Promise<void>} settles when the request does, or at once on a refusal
+   */
+  async function toggle(automation) {
+    const { name } = automation;
+    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    if (refusal !== undefined) {
+      errors[name] = { kind: 'refusal', message: refusal };
+      return;
+    }
+    if (busy[name] === true) return;
+    busy[name] = true;
+    delete errors[name];
+    try {
+      if (automation.active) await api.disable(name);
+      else await api.enable(name);
+    } catch (failure) {
+      // The message, never the structured details: the server already puts what it wants said into
+      // the message. The pill is left as the published state says, because it was never written here.
+      errors[name] = { kind: 'failure', message: failure.message };
+    } finally {
+      delete busy[name];
+    }
+  }
+
+  return { toggle };
+}
+</script>
+
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
@@ -23,6 +79,13 @@ const props = defineProps({
   // The filter the list opens with. The input below changes it from the page itself; the shell
   // passes a value so a render can start already narrowed.
   filter: { type: String, default: '' },
+  // What this caller may change, as the console asked the server when it loaded and after every
+  // reconnect. `undefined` means the question has not been answered, and a row behaves as it always
+  // has rather than refusing someone who may well be an administrator.
+  canMutate: { type: Boolean, default: undefined },
+  // The server's own sentence for that refusal, so a caller who cannot change anything reads it
+  // where they pressed instead of paying a round-trip to be refused.
+  refusal: { type: String, default: undefined },
 });
 
 const emit = defineEmits(['open', 'create']);
@@ -64,6 +127,34 @@ const countLabel = computed(() =>
 const activeCount = computed(() => visible.value.filter((automation) => automation.active === true).length);
 
 const filterEl = ref(null);
+
+// The row controls' own handles, keyed by automation name so one row's request is independent of
+// another's. `active` is deliberately not among them: the pill follows the published state, and a
+// second copy here could only disagree with it.
+const busy = reactive({});
+const errors = reactive({});
+const { toggle } = createListActions({ api, props, state: { busy, errors } });
+
+/**
+ * The word the row's control offers: the opposite of what the automation is now.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the action the control performs
+ */
+function toggleVerb(automation) {
+  return automation.active ? 'Disable' : 'Enable';
+}
+
+/**
+ * The control's accessible name, naming the automation it acts on, the way the scenes screen labels
+ * its per-row buttons, so a screen reader hears which row it is on.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the verb and the automation's visible name
+ */
+function toggleLabel(automation) {
+  return `${toggleVerb(automation)} ${displayName(automation.name)}`;
+}
 
 /**
  * Empty the filter and put the cursor back where the person was typing, so clearing is one gesture
@@ -304,6 +395,24 @@ function nextFireTitle(automation) {
                 <span class="fd-pill" :class="automation.active ? 'fd-pill--ok' : ''">
                   {{ automation.active ? 'active' : 'inactive' }}
                 </span>
+                <!-- The everyday gesture: turn one automation off from the list, without opening
+                     its page first. The label names the automation, so a screen reader hears which
+                     row it is on. The control is disabled for its own row only, so one request
+                     never blocks another row. -->
+                <button
+                  class="fd-btn fd-btn--sm fd-row-toggle"
+                  :aria-label="toggleLabel(automation)"
+                  :disabled="busy[automation.name] === true"
+                  @click="toggle(automation)"
+                >{{ toggleVerb(automation) }}</button>
+                <!-- Where the person pressed: a refusal from the console's capabilities answer, or
+                     the request's own failure. Either way the pill above stays as published. -->
+                <div
+                  v-if="errors[automation.name]"
+                  class="fd-error fd-row-toggle-error"
+                  role="alert"
+                  :data-testid="errors[automation.name].kind === 'refusal' ? 'automation-toggle-refusal' : 'automation-toggle-error'"
+                >{{ errors[automation.name].message }}</div>
               </td>
               <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
               <td class="fd-value" :title="nextFireTitle(automation)">

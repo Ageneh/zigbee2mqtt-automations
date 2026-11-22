@@ -349,6 +349,8 @@ onBeforeUnmount(() => {
           :has-connected="hasConnected"
           :devices="devices"
           :now="now"
+          :can-mutate="capabilities?.canMutate"
+          :refusal="capabilities?.refusal"
           @open="open"
           @create="openCreate"
         />

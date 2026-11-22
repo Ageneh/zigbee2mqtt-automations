@@ -14,19 +14,29 @@
 export const REMOVE_REFUSAL = 'You cannot change anything from this console.';
 
 /**
- * What pressing Remove does for this caller.
+ * The sentence a control that changes something shows instead of acting, for this caller.
  *
  * `canMutate` is `undefined` when the console never got an answer, and an unanswered question is
  * not a refusal: it must not take a working control away from an administrator. Only an explicit
  * `false` refuses.
  *
  * @param {{canMutate?: boolean, refusal?: string}} [capabilities] what the console learned about this caller
+ * @returns {string|undefined} the refusal to show, or `undefined` when the caller may act
+ */
+export function mutationRefusal({ canMutate, refusal } = {}) {
+  if (canMutate !== false) return undefined;
+  return typeof refusal === 'string' && refusal.trim() !== '' ? refusal : REMOVE_REFUSAL;
+}
+
+/**
+ * What pressing Remove does for this caller.
+ *
+ * @param {{canMutate?: boolean, refusal?: string}} [capabilities] what the console learned about this caller
  * @returns {{refuse: boolean, sentence?: string}} whether to refuse the dialog, and what to say
  */
 export function decideRemove({ canMutate, refusal } = {}) {
-  if (canMutate !== false) return { refuse: false };
-  const sentence = typeof refusal === 'string' && refusal.trim() !== '' ? refusal : REMOVE_REFUSAL;
-  return { refuse: true, sentence };
+  const sentence = mutationRefusal({ canMutate, refusal });
+  return sentence === undefined ? { refuse: false } : { refuse: true, sentence };
 }
 
 /**
