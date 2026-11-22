@@ -144,7 +144,8 @@ that packaging it needed no rewrite:
   holds. Removal checks what the caller may change before it opens its confirmation.
 - **Scenes** — list, run, create, edit, remove. A scene's run names every entry it skipped, in the
   same words as the automation page.
-- **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, and a
+- **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, the
+  automations that read each device (and “not used by any automation” when none does), and a
   pairing panel that opens and closes zigbee2mqtt's permit-join window.
 - **Event feed** — the live stream of triggers, failed conditions, runs, errors and a not-armed row
   for each sun event that does not happen today.

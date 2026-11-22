@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { clock, displayText, formatTime } from '../format.js';
 import {
+  automationsUsing,
   memberCount,
   namedScenes,
   optimisticPermit,
@@ -16,6 +17,10 @@ import {
 // that could drift out of sync with z2m.
 const props = defineProps({
   discovery: { type: Object, default: undefined },
+  // The automation summaries the shell already holds. The panel derives each device's users from
+  // their published `entities`, so nothing new is requested and a save, removal or enable that
+  // changes those entities re-renders the mapping with no reload.
+  automations: { type: Array, default: undefined },
 });
 
 const emit = defineEmits(['changed']);
@@ -113,6 +118,12 @@ function closePairing() {
 function capabilityList(device) {
   const capabilities = device?.capabilities ?? {};
   return Object.keys(capabilities).filter((name) => capabilities[name] === true);
+}
+
+// Which automations read this device, from the summaries the shell already holds. An empty answer
+// is a fact the row states, not a gap in the render.
+function usersOf(device) {
+  return automationsUsing(props.automations, device?.friendly_name);
 }
 </script>
 
@@ -224,10 +235,32 @@ function capabilityList(device) {
         <div class="fd-row fd-row-wrap">
           <span v-for="capability in capabilityList(device)" :key="capability" class="fd-pill">{{ capability }}</span>
         </div>
+        <!-- What depends on this device, from the automations' own published entities. An empty
+             answer is stated, so "nothing references it" is a fact and not a rendering gap. -->
+        <div class="fd-row fd-row-wrap" data-testid="device-automations">
+          <span class="fd-label">Used by</span>
+          <template v-if="usersOf(device).length">
+            <span v-for="name in usersOf(device)" :key="name" class="fd-pill" data-testid="device-automation">
+              {{ displayText(name) }}
+            </span>
+          </template>
+          <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+        </div>
       </div>
       <div v-if="!reachable && discovery?.config_devices?.length" class="fd-stack">
         <div class="fd-label">From the config file (not live)</div>
-        <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-card fd-mono">{{ displayText(entry.friendly_name) }}</div>
+        <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-card fd-stack">
+          <div class="fd-mono">{{ displayText(entry.friendly_name) }}</div>
+          <div class="fd-row fd-row-wrap" data-testid="device-automations">
+            <span class="fd-label">Used by</span>
+            <template v-if="usersOf(entry).length">
+              <span v-for="name in usersOf(entry)" :key="name" class="fd-pill" data-testid="device-automation">
+                {{ displayText(name) }}
+              </span>
+            </template>
+            <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -237,6 +237,15 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Added
 
+- [console]: **Each device in Discovery says which automations read it.** Someone about to unpair a
+  sensor, or wondering why a light still switches, had to open every automation to find out whether
+  any of them depended on that device. Every device row now lists the automations whose published
+  `entities` name it, and a device nothing reads says “not used by any automation”, so the absence is
+  a fact rather than a blank row. The match is exact, so a device called `Hall` is not listed against
+  an automation that only reads `Hall motion`. The mapping is derived from the summaries the console
+  already holds, so a save, a removal or an enable that changes `entities` re-renders it with no
+  reload and no new request. The devices, groups and scenes sections keep their headings, counts and
+  empty states.
 - [console]: **An automation can be switched on or off from its row in the list.** Turning one off is
   the everyday gesture, and it cost a page open, a wait for the definition read, a press and a walk
   back. Each row's Active cell now carries Enable or Disable, naming the automation it acts on so a

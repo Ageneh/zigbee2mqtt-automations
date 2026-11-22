@@ -282,3 +282,86 @@ describe('DiscoveryPanel', () => {
     assert.doesNotMatch(spoken, /\d/);
   });
 });
+
+describe('DiscoveryPanel device usage', () => {
+  const lamp = { friendly_name: 'lamp_hall', ieee_address: '0x1', model: 'M', supported: true, disabled: false, capabilities: {} };
+  const motion = { friendly_name: 'motion_hall', ieee_address: '0x2', model: 'M', supported: true, disabled: false, capabilities: {} };
+
+  /**
+   * One device's usage row, by its position in the list. Devices render in the order they arrive,
+   * so the nth usage row is the nth device's; scoping the assertion this way keeps one row's names
+   * from satisfying another's.
+   *
+   * @param {string} html rendered panel
+   * @param {number} index the device's position in the list
+   * @returns {string} that device's usage row
+   */
+  function usageRow(html, index) {
+    const rows = html.split('data-testid="device-automations"').slice(1);
+    assert.ok(rows[index], `usage row ${index} is rendered`);
+    return rows[index].slice(0, rows[index].indexOf('</div>'));
+  }
+
+  // The list names every automation that reads the device, not a bare count.
+  it('names both automations that reference one device', async () => {
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ devices: [lamp] }),
+        automations: [
+          { name: 'Hall light on motion', entities: ['motion_hall', 'lamp_hall'] },
+          { name: 'Evening scene', entities: ['lamp_hall'] },
+          { name: 'Porch at dusk', entities: ['porch_lamp'] },
+        ],
+      }),
+    );
+    const row = usageRow(html, 0);
+    assert.match(row, /Hall light on motion/);
+    assert.match(row, /Evening scene/);
+    assert.doesNotMatch(row, /Porch at dusk/);
+    assert.doesNotMatch(row, /not used by any automation/);
+  });
+
+  // An absence is a fact: a device nothing reads says so instead of showing an empty row.
+  it('says plainly when no automation uses a device', async () => {
+    const html = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ devices: [lamp, motion] }),
+        automations: [{ name: 'Evening scene', entities: ['lamp_hall'] }],
+      }),
+    );
+    assert.match(usageRow(html, 1), /not used by any automation/);
+    assert.doesNotMatch(usageRow(html, 0), /not used by any automation/);
+  });
+
+  // The mapping is read from the summaries on every render, so a changed `entities` list moves it
+  // without a reload: the second render is the panel after the shell published the new state.
+  it('moves the reference when the published entities change', async () => {
+    const before = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ devices: [lamp] }),
+        automations: [{ name: 'Hall light on motion', entities: ['lamp_hall'] }],
+      }),
+    );
+    assert.match(usageRow(before, 0), /Hall light on motion/);
+    const after = text(
+      await render(components.DiscoveryPanel, {
+        discovery: model({ devices: [lamp] }),
+        automations: [{ name: 'Hall light on motion', entities: ['motion_hall'] }],
+      }),
+    );
+    const row = usageRow(after, 0);
+    assert.doesNotMatch(row, /Hall light on motion/);
+    assert.match(row, /not used by any automation/);
+  });
+
+  // Names go through the console's one display helper, so an engine name carrying a control
+  // character cannot hide itself in the row.
+  it('shows automation names through displayText', async () => {
+    const html = await render(components.DiscoveryPanel, {
+      discovery: model({ devices: [lamp] }),
+      automations: [{ name: 'Hall\u0000light', entities: ['lamp_hall'] }],
+    });
+    assert.match(html, /Hall�light/);
+    assert.doesNotMatch(html, /Hall\u0000light/);
+  });
+});

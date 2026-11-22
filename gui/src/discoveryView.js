@@ -105,6 +105,29 @@ export function namedScenes(discovery) {
 }
 
 /**
+ * The automations whose published `entities` name this device.
+ *
+ * The match is exact, never a prefix or a substring: a device called `Hall` must not be listed
+ * against an automation that only reads `Hall motion`. The list is empty when no automation
+ * references the device, which the panel says out loud rather than leaving the row blank.
+ *
+ * @param {Array<{name?: string, entities?: unknown[]}>} automations the automation summaries the shell holds
+ * @param {unknown} deviceName the device's friendly name
+ * @returns {string[]} the names of the automations that reference it, in published order
+ */
+export function automationsUsing(automations, deviceName) {
+  const target = typeof deviceName === 'string' ? deviceName : String(deviceName ?? '');
+  if (target === '' || !Array.isArray(automations)) return [];
+  const names = [];
+  for (const automation of automations) {
+    if (!automation || typeof automation.name !== 'string' || automation.name === '') continue;
+    if (!Array.isArray(automation.entities)) continue;
+    if (automation.entities.some((entity) => String(entity) === target)) names.push(automation.name);
+  }
+  return names;
+}
+
+/**
  * How many members a group has, said in words a person reads: one lamp is `1 member`, none is
  * `0 members`. A raw count followed by a fixed plural reads like a machine wrote it.
  *

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { computed, reactive } from 'vue';
 import {
+  automationsUsing,
   memberCount,
   namedScenes,
   optimisticPermit,
@@ -151,6 +153,55 @@ describe('a forged pairing success clears on its own (F-3)', () => {
     const assumed = optimisticPermit(240, NOW);
     assert.equal(reconcilePermit(assumed, CLOSED, NOW + PERMIT_REQUEST_GRACE_MS), undefined);
     assert.equal(reconcilePermit(assumed, CLOSED, NOW + 65 * 60_000), undefined);
+  });
+});
+
+describe('automationsUsing', () => {
+  // The device list now says what depends on each device, so the mapping is exact: the published
+  // `entities` of an automation are what count, and nothing else.
+  it('names every automation whose entities include the device', () => {
+    const automations = [
+      { name: 'Hall light on motion', entities: ['motion_hall', 'lamp_hall'] },
+      { name: 'Evening scene', entities: ['lamp_hall'] },
+      { name: 'Porch at dusk', entities: ['porch_lamp'] },
+    ];
+    assert.deepEqual(automationsUsing(automations, 'lamp_hall'), ['Hall light on motion', 'Evening scene']);
+  });
+
+  it('says none when no automation references the device', () => {
+    const automations = [{ name: 'Evening scene', entities: ['lamp_hall'] }];
+    assert.deepEqual(automationsUsing(automations, 'spare_sensor'), []);
+  });
+
+  // A device whose name is a prefix of another's must not be matched by the shorter one: `Hall`
+  // is not `Hall motion`, and an automation reading the latter does not depend on the former.
+  it('matches exactly, never by prefix or substring', () => {
+    const automations = [{ name: 'Motion', entities: ['Hall motion'] }];
+    assert.deepEqual(automationsUsing(automations, 'Hall'), []);
+    assert.deepEqual(automationsUsing(automations, 'Hall motion'), ['Motion']);
+    const shorter = [{ name: 'Short', entities: ['Hall'] }];
+    assert.deepEqual(automationsUsing(shorter, 'Hall motion'), []);
+  });
+
+  // The mapping is derived from the summaries on every read, so a save, a removal or an enable that
+  // changes `entities` moves it with no reload. A reactive source proves the derivation re-runs.
+  it('follows a changed entities list without a reload', () => {
+    const automations = reactive([
+      { name: 'Hall light', entities: ['lamp_hall'] },
+      { name: 'Night watch', entities: [] },
+    ]);
+    const users = computed(() => automationsUsing(automations, 'lamp_hall'));
+    assert.deepEqual(users.value, ['Hall light']);
+    automations[0].entities = ['motion_hall'];
+    assert.deepEqual(users.value, []);
+    automations[1].entities = ['lamp_hall'];
+    assert.deepEqual(users.value, ['Night watch']);
+  });
+
+  it('tolerates summaries with no name and no entities', () => {
+    assert.deepEqual(automationsUsing([{ entities: ['lamp_hall'] }, { name: 'Bare' }, null], 'lamp_hall'), []);
+    assert.deepEqual(automationsUsing(undefined, 'lamp_hall'), []);
+    assert.deepEqual(automationsUsing([], ''), []);
   });
 });
 

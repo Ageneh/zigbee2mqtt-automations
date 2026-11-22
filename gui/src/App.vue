@@ -394,7 +394,7 @@ onBeforeUnmount(() => {
         :refusal="capabilities?.refusal"
         @changed="loadState"
       />
-      <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" @changed="loadDiscovery" />
+      <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" :automations="automations" @changed="loadDiscovery" />
       <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
     </main>
 
