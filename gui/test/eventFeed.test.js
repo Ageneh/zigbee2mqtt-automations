@@ -201,6 +201,78 @@ describe('EventFeed', () => {
     assert.match(region[1], /evil\.exe/);
   });
 
+  it('leaves only the rows of the chosen type (type filter)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      type: 'error',
+      events: [
+        { type: 'ran', name: 'evening lights', at: AT, actions: [] },
+        { type: 'error', name: 'evening lights', at: AT, error: 'device did not answer' },
+        { type: 'triggered', name: 'evening lights', at: AT, trigger: { entity: 'kitchen lamp', action: 'toggle' } },
+      ],
+    });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 1);
+    assert.match(html, /device did not answer/);
+    assert.doesNotMatch(html, /action toggle/, 'a triggered row the type filter hides reached the feed');
+    assert.doesNotMatch(html, /nothing to do/, 'a ran row the type filter hides reached the feed');
+  });
+
+  it('composes the type filter with the automation filter', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      filter: 'evening lights',
+      type: 'error',
+      events: [
+        { type: 'error', name: 'evening lights', at: AT, error: 'kitchen lamp did not answer' },
+        { type: 'error', name: 'night light', at: AT, error: 'hall did not answer' },
+        { type: 'ran', name: 'evening lights', at: AT, actions: [] },
+      ],
+    });
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 1);
+    assert.match(html, /kitchen lamp did not answer/);
+    assert.doesNotMatch(html, /hall did not answer/, 'an error for another automation reached the feed');
+    assert.doesNotMatch(html, /nothing to do/, 'a run the type filter hides reached the feed');
+  });
+
+  it('names the type filter when it is what hides the rows', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      type: 'error',
+      events: [{ type: 'ran', name: 'evening lights', at: AT, actions: [] }],
+    });
+    assert.match(html, /No “error” events yet\./);
+    assert.doesNotMatch(html, /Nothing yet\./, 'the feed claimed to be empty while rows were only hidden');
+  });
+
+  it('names the type, not only the automation, when both filters hide the rows', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      filter: 'night light',
+      type: 'error',
+      events: [{ type: 'ran', name: 'night light', at: AT, actions: [] }],
+    });
+    assert.match(html, /No “error” events for “night light” yet\./);
+    assert.doesNotMatch(html, /No events for “night light” yet\./, 'the automation was blamed for a type the filter hid');
+  });
+
+  it('announces the newest visible row, not one the type filter hides', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      type: 'error',
+      events: mergeHistory(
+        [],
+        [
+          { type: 'error', name: 'evening lights', at: '2026-11-16T10:10:00.000Z', error: 'old device did not answer' },
+          { type: 'ran', name: 'evening lights', at: AT, actions: [] },
+        ],
+      ),
+    });
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the feed has its own live region');
+    assert.match(region[1], /old device did not answer/);
+    assert.doesNotMatch(region[1], /nothing to do/, 'a hidden row was announced');
+  });
+
   it('does not duplicate a live event that is already in the history it merged', () => {
     const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
     const merged = mergeHistory([event], [event]);

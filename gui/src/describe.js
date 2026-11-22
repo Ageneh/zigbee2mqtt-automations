@@ -426,6 +426,17 @@ export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
 }
 
 /**
+ * Every event type the feed can receive, in the order a run tends to produce them.
+ *
+ * The console already owns this vocabulary: `eventTypeLabel` words each type and the feed's own
+ * `pill` colours it. This list is the single place that names them all, so a type filter offers
+ * exactly what a row can show and nothing invented.
+ *
+ * @type {ReadonlyArray<string>}
+ */
+export const EVENT_TYPES = ['triggered', 'ran', 'conditions_failed', 'missed', 'not_armed', 'error'];
+
+/**
  * @param {string} type event type as the extension records it
  * @returns {string} the label a person reads
  */

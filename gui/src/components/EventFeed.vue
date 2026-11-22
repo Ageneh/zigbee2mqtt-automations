@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import { clock, displayText, formatTime } from '../format.js';
-import { describeEvent, eventTypeLabel } from '../describe.js';
+import { describeEvent, EVENT_TYPES, eventTypeLabel } from '../describe.js';
 import { anchorScrollTop, eventRowKey } from '../shellState.js';
 
 const props = defineProps({
@@ -14,12 +14,37 @@ const props = defineProps({
   // The selected automation, when the shell wants to open the feed already narrowed. The select
   // below changes it from the page itself.
   filter: { type: String, default: '' },
+  // The selected event type, when the shell wants to open the feed already narrowed to one kind.
+  // The second select below changes it from the page itself.
+  type: { type: String, default: '' },
 });
 
 const filter = ref(props.filter);
+const typeFilter = ref(props.type);
 const feedEl = ref(null);
 
-const visible = computed(() => (filter.value === '' ? props.events : props.events.filter((event) => event.name === filter.value)));
+// The type options carry the same label a row's pill shows, so the select and the rows speak one
+// vocabulary rather than two.
+const typeOptions = EVENT_TYPES.map((type) => ({ value: type, label: eventTypeLabel(type) }));
+
+// Both filters narrow the same list: a row shows only when it matches the chosen automation (or none
+// is chosen) and the chosen type (or none is chosen).
+const visible = computed(() =>
+  props.events.filter(
+    (event) => (filter.value === '' || event.name === filter.value) && (typeFilter.value === '' || event.type === typeFilter.value),
+  ),
+);
+
+// What to say when no rows show. It names the filter that is hiding rows instead of claiming the
+// feed is empty, and it never blames the automation when the type is what hides them.
+const emptyText = computed(() => {
+  const typeLabel = typeFilter.value === '' ? '' : eventTypeLabel(typeFilter.value);
+  const automation = filter.value;
+  if (typeLabel !== '' && automation !== '') return `No “${typeLabel}” events for “${displayText(automation)}” yet.`;
+  if (typeLabel !== '') return `No “${typeLabel}” events yet.`;
+  if (automation !== '') return `No events for “${displayText(automation)}” yet.`;
+  return 'Nothing yet. Triggers, runs, failed conditions and errors appear here as they happen.';
+});
 
 const rows = computed(() => {
   const tick = props.now;
@@ -85,10 +110,13 @@ function pill(type) {
         <option value="">All automations</option>
         <option v-for="automation in automations" :key="automation.name" :value="automation.name">{{ displayText(automation.name) }}</option>
       </select>
+      <select v-model="typeFilter" class="fd-select" data-testid="event-type-filter">
+        <option value="">All events</option>
+        <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </select>
     </div>
 
-    <div v-if="rows.length === 0 && filter !== ''" class="fd-empty" data-testid="event-empty">No events for “{{ displayText(filter) }}” yet.</div>
-    <div v-else-if="rows.length === 0" class="fd-empty" data-testid="event-empty">Nothing yet. Triggers, runs, failed conditions and errors appear here as they happen.</div>
+    <div v-if="rows.length === 0" class="fd-empty" data-testid="event-empty">{{ emptyText }}</div>
     <div v-else ref="feedEl" class="fd-feed" data-testid="event-feed">
       <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
            event and nothing it already read. -->
