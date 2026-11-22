@@ -55,6 +55,30 @@ export function createConflicts({ creating, target, names }) {
 }
 
 /**
+ * The first free name for a copy of an automation.
+ *
+ * The copy is offered as `<source> copy`, then `<source> copy 2`, `<source> copy 3` and so on, and
+ * the first one no listed automation already holds is returned. The comparison is the one a create
+ * uses (`createConflicts`), so a suggestion this function calls free is one the save will accept:
+ * two names that read the same are one name, and the engine keeps them apart only on bytes.
+ *
+ * @param {{source?: string, names?: Array<string|{name: string}>}} [state] the automation being
+ *   copied and the automations the console already lists
+ * @returns {string} a name no listed automation holds
+ */
+export function duplicateName({ source, names } = {}) {
+  const stem = String(source ?? '').trim();
+  const taken = new Set((names ?? []).map((entry) => comparableName(typeof entry === 'string' ? entry : entry?.name)));
+  const first = stem === '' ? 'copy' : `${stem} copy`;
+  if (!taken.has(comparableName(first))) return first;
+  // A finite list of taken names means one of the numbered candidates is free, so this terminates.
+  for (let count = 2; ; count += 1) {
+    const candidate = stem === '' ? `copy ${count}` : `${stem} copy ${count}`;
+    if (!taken.has(comparableName(candidate))) return candidate;
+  }
+}
+
+/**
  * What pressing Edit must do before the editor appears.
  *
  * The rows are seeded from the definition the page holds. When the extension has moved on, the card

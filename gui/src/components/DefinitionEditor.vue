@@ -25,6 +25,10 @@ import { enterDialog, escapeIntent, trapTab as trapTabIn } from '../dialogFocus.
 // reachable even when the kind detector would not have chosen that kind.
 const props = defineProps({
   name: { type: String, default: '' },
+  // The name a create starts with. A duplicate opens this dialog on the source's definition, so the
+  // person begins from a suggestion that does not collide rather than an empty field. Edit mode
+  // never reads it: its name is fixed and shown read-only.
+  initialName: { type: String, default: '' },
   definition: { type: Object, required: true },
   // The hash of the definition above. It changes exactly when the content on disk changed, which is
   // what tells the editor its rows are stale and must be re-derived.
@@ -55,7 +59,9 @@ const emit = defineEmits(['cancel', 'reload', 'save']);
 
 const seed = seedEditor(props.definition);
 const seededHash = ref(props.hash);
-const nameValue = ref(props.name);
+// In edit mode the field is read-only and bound to `name`; in create mode this is what the person
+// can change, seeded from the suggestion a duplicate carries.
+const nameValue = ref(props.name !== '' ? props.name : props.initialName);
 const creating = computed(() => props.name === '');
 // A name of only whitespace has nothing to show and nothing the extension will save: `save()` trims
 // the target to '' and `requireName` refuses it. The editor refuses first, with the one sentence

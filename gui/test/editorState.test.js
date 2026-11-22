@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { beginEditing, createConflicts, editOpening, saveAllowed, seedEditor } from '../src/editorState.js';
+import { beginEditing, createConflicts, duplicateName, editOpening, saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The editor's rows belong to one version of the definition. Two defects live here: rows seeded
 // once and never re-derived (so a re-read never reaches the person), and rows sent under a hash
@@ -126,6 +126,40 @@ describe('createConflicts near-identical names', () => {
     // Diacritics are deliberately not folded: Küche and Kuce are different names.
     assert.equal(createConflicts({ creating: true, target: 'Küche', names: ['Kuce'] }), false);
     assert.equal(createConflicts({ creating: true, target: 'Hallway', names: ['Kitchen light'] }), false);
+  });
+});
+
+describe('duplicateName', () => {
+  // A duplicate starts from a name the save will accept, so the first press of Save is not a
+  // duplicate refusal. It takes " copy", then " copy 2", then " copy 3", whichever is free.
+  it('offers the source name plus “ copy” when nothing holds it', () => {
+    assert.equal(duplicateName({ source: 'Evening', names: [] }), 'Evening copy');
+  });
+
+  it('steps to “ copy 2”, then “ copy 3”, as those are taken', () => {
+    assert.equal(duplicateName({ source: 'Evening', names: ['Evening copy'] }), 'Evening copy 2');
+    assert.equal(duplicateName({ source: 'Evening', names: ['Evening copy', 'Evening copy 2'] }), 'Evening copy 3');
+  });
+
+  it('accepts the list entries the console keeps, which are objects', () => {
+    assert.equal(duplicateName({ source: 'Evening', names: [{ name: 'Evening copy' }] }), 'Evening copy 2');
+  });
+
+  it('treats the source’s own name as no obstacle', () => {
+    assert.equal(duplicateName({ source: 'Evening', names: ['Evening'] }), 'Evening copy');
+  });
+
+  it('counts a near-identical name as taken, the way the save does', () => {
+    // `createConflicts` folds case and whitespace, so a suggestion this function calls free is one
+    // the save accepts; a name that reads the same is taken even when its bytes differ.
+    assert.equal(duplicateName({ source: 'Evening', names: ['evening COPY'] }), 'Evening copy 2');
+    assert.equal(duplicateName({ source: 'Evening', names: ['Evening  copy'] }), 'Evening copy 2');
+  });
+
+  it('returns a name a create accepts', () => {
+    const names = ['Evening', 'Evening copy', 'Evening copy 2'];
+    const offered = duplicateName({ source: 'Evening', names });
+    assert.equal(createConflicts({ creating: true, target: offered, names }), false);
   });
 });
 

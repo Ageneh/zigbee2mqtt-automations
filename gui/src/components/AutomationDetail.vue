@@ -1,7 +1,7 @@
 <script>
 import { nextTick as nextTickForScroll } from 'vue';
-import { beginEditing } from '../editorState.js';
-import { removeRequest } from '../authorization.js';
+import { beginEditing, duplicateName } from '../editorState.js';
+import { mutationRefusal, removeRequest } from '../authorization.js';
 import { definitionStaleness } from '../format.js';
 import { resolveConflict, saveDefinition } from '../saveFlow.js';
 
@@ -217,6 +217,7 @@ export function createDetailActions({ api, props, state }) {
     confirming,
     creating,
     definition,
+    duplicateRefusal,
     editorConflict,
     editorError,
     editing,
@@ -469,6 +470,38 @@ export function createDetailActions({ api, props, state }) {
   }
 
   /**
+   * Start a new automation from this one's definition.
+   *
+   * The source is only read: the copy is opened in the editor's create mode, so nothing this
+   * gesture does can write to the automation it came from. The read is the same one Edit makes and
+   * fails the same way — a failure stays on this page with its reason, rather than opening an empty
+   * editor — and the name offered is the first free one, so a save under it is accepted. A caller
+   * who cannot change anything is refused where they pressed, before any read.
+   */
+  async function duplicate() {
+    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    if (refusal !== undefined) {
+      duplicateRefusal.value = refusal;
+      return;
+    }
+    if (busy.value) return;
+    duplicateRefusal.value = undefined;
+    busy.value = 'duplicate';
+    try {
+      const outcome = await readForEdit();
+      // `load` has already left the reason on screen, and the editor must not open on a copy the
+      // page could not verify.
+      if (!outcome.ok) return;
+      emit('duplicate', {
+        definition: outcome.definition,
+        name: duplicateName({ source: props.name, names: props.names }),
+      });
+    } finally {
+      busy.value = undefined;
+    }
+  }
+
+  /**
    * Whether this page's copy of the definition is the extension's current version.
    *
    * It compares the version of the copy on screen, never the save token: a conflict moves the token
@@ -486,7 +519,7 @@ export function createDetailActions({ api, props, state }) {
     });
   }
 
-  return { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle };
+  return { askRemove, confirmRemove, duplicate, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle };
 }
 </script>
 
@@ -510,6 +543,13 @@ import DefinitionEditor from './DefinitionEditor.vue';
 
 const props = defineProps({
   name: { type: String, default: '' },
+  // The automations the console lists, so a duplicate can offer a name nothing already holds.
+  names: { type: Array, default: () => [] },
+  // The definition and name a duplicate opens its new automation with. Given, the page starts in
+  // create mode on the source's own definition instead of the blank one; absent, it is a plain
+  // create.
+  seedDefinition: { type: Object, default: undefined },
+  seedName: { type: String, default: '' },
   discovery: { type: Object, default: undefined },
   // The names the engine validates against, so the scene picker offers the ones a save accepts.
   sceneNames: { type: Array, default: () => [] },
@@ -572,10 +612,12 @@ const props = defineProps({
   refusedRemoval: { type: String, default: undefined },
 });
 
-const emit = defineEmits(['back', 'changed', 'created']);
+const emit = defineEmits(['back', 'changed', 'created', 'duplicate']);
 
 const creating = computed(() => props.name === '');
-const definition = ref(props.definition ?? (creating.value ? BLANK_DEFINITION : undefined));
+const definition = ref(
+  props.definition ?? (creating.value ? (props.seedDefinition ?? BLANK_DEFINITION) : undefined),
+);
 // The version of `definition`, set only where `definition` is assigned. `hash` is a different fact:
 // it is the concurrency token a save or a removal sends, and a conflict deliberately moves it to the
 // version on disk while the copy on screen stays the one the person read. Comparing the published
@@ -590,6 +632,9 @@ const summaryBeforeRun = ref(props.summaryBeforeRun);
 const history = ref(props.history ?? []);
 const error = ref(undefined);
 const editorError = ref(undefined);
+// The refusal a caller who cannot change anything reads where they pressed Duplicate, before any
+// read or editor opens. It is its own slot rather than the page banner so it sits beside the button.
+const duplicateRefusal = ref(undefined);
 const busy = ref(undefined);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
@@ -654,6 +699,7 @@ const pageActions = createDetailActions({
     confirming,
     creating,
     definition,
+    duplicateRefusal,
     editorConflict,
     editorError,
     editing,
@@ -674,7 +720,7 @@ const pageActions = createDetailActions({
     testedOverrides,
   },
 });
-const { askRemove, confirmRemove, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle } = pageActions;
+const { askRemove, confirmRemove, duplicate, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle } = pageActions;
 
 /**
  * Whether the extension holds a different version of this automation than the one the page loaded.
@@ -974,6 +1020,7 @@ watch(
     if (value !== true) return;
     removalRefused.value = false;
     refusalSentence.value = undefined;
+    duplicateRefusal.value = undefined;
   },
 );
 
@@ -1027,6 +1074,7 @@ onMounted(load);
           Run now
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEditing">Edit</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="duplicate">Duplicate</button>
         <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove">Remove</button>
       </template>
     </div>
@@ -1034,6 +1082,9 @@ onMounted(load);
     <!-- Where the person pressed: a caller who cannot remove anything is told so here, without the
          destructive dialog opening first. -->
     <div v-if="removeRefusal" class="fd-error" role="alert" data-testid="remove-refusal">{{ removeRefusal }}</div>
+    <!-- The same rule for Duplicate: a caller who cannot change anything reads the refusal where
+         they pressed, and neither the read nor the editor opens. -->
+    <div v-if="duplicateRefusal" class="fd-error" role="alert" data-testid="duplicate-refusal">{{ duplicateRefusal }}</div>
 
     <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
@@ -1265,6 +1316,7 @@ onMounted(load);
     <DefinitionEditor
       v-if="editing"
       :name="name"
+      :initial-name="seedName"
       :definition="definition"
       :hash="hash"
       :discovery="discovery"

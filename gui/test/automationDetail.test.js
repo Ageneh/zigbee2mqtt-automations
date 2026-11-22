@@ -845,23 +845,27 @@ describe('AutomationDetail — the actions the buttons call', () => {
   const DEFINITION = { trigger: [{ time: '21:30:00' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] };
 
   /**
-   * @param {{canMutate?: boolean, name?: string, api?: object, definition?: object, removalRefused?: boolean, summary?: object, testOverrides?: object}} [options]
-   *   the capabilities answer, the automation's name, the request layer, the definition the page
-   *   holds, whether a refusal stands, the summary the extension published, and the text typed into
-   *   the Test panel's override rows
-   * @returns {{actions: object, state: object}} the actions and the state they act on
+   * @param {{canMutate?: boolean, name?: string, names?: Array<string>, api?: object, creating?: boolean, definition?: object, removalRefused?: boolean, summary?: object, testOverrides?: object}} [options]
+   *   the capabilities answer, the automation's name and the names the console lists, the request
+   *   layer, whether the page creates a new automation, the definition the page holds, whether a
+   *   refusal stands, the summary the extension published, and the text typed into the Test panel's
+   *   override rows
+   * @returns {{actions: object, state: object, emitted: Array<Array<unknown>>}} the actions, the state
+   *   they act on, and the events they emitted
    */
-  function harness({ canMutate, name = 'evening', api = {}, definition = DEFINITION, removalRefused = false, summary, testOverrides = {} } = {}) {
+  function harness({ canMutate, name = 'evening', names = [], api = {}, creating = false, definition = DEFINITION, removalRefused = false, summary, testOverrides = {} } = {}) {
+    const emitted = [];
     const state = {
       active: { value: true },
       busy: { value: undefined },
       confirming: { value: undefined },
-      creating: { value: false },
+      creating: { value: creating },
       definition: { value: definition },
+      duplicateRefusal: { value: undefined },
       editorConflict: { value: false },
       editorError: { value: undefined },
       editing: { value: false },
-      emit: () => {},
+      emit: (...args) => emitted.push(args),
       error: { value: undefined },
       hash: { value: 'v1' },
       history: { value: [] },
@@ -877,8 +881,8 @@ describe('AutomationDetail — the actions the buttons call', () => {
       testedOverrides: { value: undefined },
     };
     state.refusedToChange = { get value() { return state.removalRefused.value && canMutate !== true; } };
-    const actions = firstSave.createDetailActions({ api, props: { name, canMutate, refusal: SERVER_SENTENCE, summary }, state });
-    return { actions, state };
+    const actions = firstSave.createDetailActions({ api, props: { name, names, canMutate, refusal: SERVER_SENTENCE, summary }, state });
+    return { actions, state, emitted };
   }
 
   it('refuses Remove beside the button, and offers no dialog, to a caller who may not remove', () => {
@@ -1080,6 +1084,115 @@ describe('AutomationDetail — the actions the buttons call', () => {
     await actions.test();
     assert.deepEqual(calls[1], ['evening'], 'the cleared panel is the untouched panel');
     assert.equal(state.testedOverrides.value, undefined, 'and the answer names no override');
+  });
+
+  // Duplicating reads the source the way Edit does, then opens a create page on what it read.
+  const SOURCE = {
+    trigger: [{ entity: 'lamp_hall', action: 'occupancy' }],
+    condition: [{ entity: 'lamp_hall', state: 'ON' }],
+    action: [{ entity: 'lamp_hall', payload: 'turn_on' }],
+    description: 'hand-written, kept',
+  };
+
+  it('reads the source the way Edit does, and hands the create page a free name', async () => {
+    const order = [];
+    const api = {
+      read: async (target) => {
+        order.push(`read ${target}`);
+        return { definition: SOURCE, hash: 'v9' };
+      },
+      history: async () => [],
+    };
+    const { actions, emitted, state } = harness({ api, names: ['evening', 'Evening copy'] });
+    await actions.duplicate();
+    assert.deepEqual(order, ['read evening'], 'the read runs before anything opens');
+    assert.deepEqual(emitted, [['duplicate', { definition: SOURCE, name: 'evening copy 2' }]]);
+    assert.equal(state.duplicateRefusal.value, undefined);
+    assert.equal(state.busy.value, undefined, 'the page is free again afterwards');
+  });
+
+  it('stays on the page, with the reason, when the read fails', async () => {
+    const api = {
+      read: async () => {
+        throw new Error('the console is restarting');
+      },
+      history: async () => [],
+    };
+    const { actions, emitted, state } = harness({ api });
+    await actions.duplicate();
+    assert.deepEqual(emitted, [], 'no editor is opened on a copy it could not read');
+    assert.equal(state.error.value, 'the console is restarting');
+  });
+
+  it('refuses a caller who cannot change anything, without reading or opening', async () => {
+    const calls = [];
+    const { actions, emitted, state } = harness({
+      canMutate: false,
+      api: { read: () => calls.push('read'), history: () => calls.push('history') },
+    });
+    await actions.duplicate();
+    assert.deepEqual(calls, [], 'no read was made');
+    assert.deepEqual(emitted, [], 'no editor was opened');
+    assert.equal(state.duplicateRefusal.value, SERVER_SENTENCE);
+  });
+
+  it('saves the copy through the create path, leaving the source untouched', async () => {
+    const summary = { name: 'evening', active: true, definition_hash: 'v1' };
+    const saved = [];
+    const removed = [];
+    const api = {
+      read: async () => ({ definition: SOURCE, hash: 'v1' }),
+      history: async () => [],
+      list: async () => ['evening'],
+      validate: async () => ({ valid: true }),
+      save: async (...args) => saved.push(args),
+      remove: async (...args) => removed.push(args),
+    };
+    const { actions, emitted } = harness({ api, creating: true, summary });
+    await actions.duplicate();
+    const [, seed] = emitted[0];
+    await actions.save(SOURCE, seed.name, undefined);
+    assert.deepEqual(saved, [[seed.name, SOURCE, '']], 'a create carries no expected hash');
+    assert.equal(saved[0][0], 'evening copy');
+    assert.deepEqual(removed, [], 'nothing was removed');
+    assert.deepEqual(summary, { name: 'evening', active: true, definition_hash: 'v1' }, 'the source summary is unchanged');
+    assert.ok(
+      emitted.some(([event, name]) => event === 'created' && name === 'evening copy'),
+      'the console moves to the copy it created',
+    );
+  });
+});
+
+describe('AutomationDetail — Duplicate opens the editor in create mode on the source', () => {
+  // Duplicating is starting a second automation from an existing one's definition. The source is
+  // only read: the editor opens in create mode, so a save is the ordinary create request and cannot
+  // write to the automation it came from.
+  const SOURCE = {
+    trigger: [{ entity: 'lamp_hall', action: 'occupancy' }],
+    condition: [{ entity: 'lamp_hall', state: 'ON' }],
+    action: [{ entity: 'lamp_hall', payload: 'turn_on' }],
+    description: 'hand-written, kept',
+  };
+
+  it('renders a create page seeded with the source definition and a free name', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: '',
+      seedDefinition: SOURCE,
+      seedName: 'Evening copy 2',
+    });
+    assert.match(html, /New automation/, 'it is a create, not an edit of the source');
+    assert.match(html, /<input[^>]*value="Evening copy 2"/, 'the name field is prefilled');
+    assert.doesNotMatch(html, /value="Evening copy 2"[^>]*disabled/, 'and the person can change it');
+    // The source's own rows, not the blank starting definition.
+    assert.match(html, /lamp_hall/);
+    assert.match(html, /data-testid="kept-keys-automation"/);
+    assert.match(html, /Kept as written: description/);
+  });
+
+  it('starts blank when nothing is seeded', async () => {
+    const html = await render(components.AutomationDetail, { name: '' });
+    assert.match(html, /New automation/);
+    assert.doesNotMatch(html, /value="Evening copy/);
   });
 });
 

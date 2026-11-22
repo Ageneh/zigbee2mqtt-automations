@@ -121,6 +121,22 @@ describe('DefinitionEditor', () => {
     assert.match(html, /New automation/);
     assert.doesNotMatch(html, /<input[^>]*value="[^"]+"[^>]*disabled/);
   });
+
+  it('seeds the name field from the suggested copy name in create mode', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: '',
+      initialName: 'Evening copy 2',
+      definition: { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] },
+    });
+    assert.match(html, /<input[^>]*value="Evening copy 2"/);
+    assert.doesNotMatch(html, /value="Evening copy 2"[^>]*disabled/, 'the suggestion is editable');
+  });
+
+  it('ignores the suggestion in edit mode, where the name is read-only', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', initialName: 'suggested', definition: DEFINITION });
+    assert.match(html, /<span class="fd-label">Name<\/span><input class="fd-input" value="x" disabled>/);
+    assert.doesNotMatch(html, /value="suggested"/);
+  });
 });
 
 describe('DefinitionEditor — only the fields that matter (WP-07)', () => {

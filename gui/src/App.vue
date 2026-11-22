@@ -36,6 +36,9 @@ const view = ref('automations');
 const selected = ref(undefined);
 // A new automation has no name yet, so an empty selection is a create, not an empty page.
 const creating = ref(false);
+// The definition and name a duplicate opens its create page with. Any other way into or out of
+// create mode clears it, so the list's own "new automation" still starts blank.
+const createSeed = ref(undefined);
 const state = ref(undefined);
 const discovery = ref(undefined);
 // What this browser may change, asked when the console loads and after every reconnect. A control
@@ -65,6 +68,8 @@ const now = ref(Date.now());
 let clockTimer;
 
 const automations = computed(() => state.value?.automations ?? []);
+// The names a duplicate checks a suggested copy name against, so it offers one nothing holds.
+const automationNames = computed(() => automations.value.map((automation) => automation.name));
 // The extension publishes each scene with the run it last made and the record that run left. The
 // name is all the pickers and the card list need; the summary is what the Run answer reads. An
 // older extension publishes bare names, which carry no record but still name their scene.
@@ -188,21 +193,39 @@ function clearTransientOnViewChange() {
 function open(name) {
   selected.value = name;
   creating.value = false;
+  createSeed.value = undefined;
 }
 
 function openCreate() {
   selected.value = '';
   creating.value = true;
+  createSeed.value = undefined;
+}
+
+/**
+ * Open a create page from an existing automation's definition.
+ *
+ * The page handed the read copy here never writes to its source: it is the editor's ordinary create
+ * mode, so a save is the same create request a blank new automation makes.
+ *
+ * @param {{definition: Record<string, unknown>, name: string}} seed the definition and suggested name
+ */
+function duplicate(seed) {
+  selected.value = '';
+  creating.value = true;
+  createSeed.value = seed;
 }
 
 function created(name) {
   selected.value = name;
   creating.value = false;
+  createSeed.value = undefined;
 }
 
 function back() {
   selected.value = undefined;
   creating.value = false;
+  createSeed.value = undefined;
 }
 
 function refreshClock() {
@@ -327,6 +350,9 @@ onBeforeUnmount(() => {
           v-if="selected !== undefined"
           :key="creating ? 'new' : selected"
           :name="selected"
+          :names="automationNames"
+          :seed-definition="createSeed?.definition"
+          :seed-name="createSeed?.name ?? ''"
           :discovery="discovery"
           :scene-names="scenes"
           :summary="summary"
@@ -339,6 +365,7 @@ onBeforeUnmount(() => {
           @back="back"
           @changed="loadState"
           @created="created"
+          @duplicate="duplicate"
         />
         <AutomationList
           v-else
