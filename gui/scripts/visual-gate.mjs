@@ -12,6 +12,8 @@
  *   3. The humanised last error is present somewhere on the list at 390 px.
  *   4. The transient feedback the console really has is visible at 390 px, and the reload result
  *      covers none of the list's controls: the reload reply and the editor's refusal slot.
+ *   5. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
+ *      the top of the list and with it scrolled to the end.
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Fact 4 drives the
  * controls that produce its elements, so it always has something to measure and can always fail:
@@ -109,6 +111,89 @@ const STATE = {
       last_run: null,
       last_error: null,
       entities: ['lamp_hall'],
+    },
+    // Nine more rows, so the list is twelve long: fact 5 needs a list that does not fit the
+    // viewport, which is the only state in which the status strip used to scroll off screen.
+    {
+      name: 'Hallway night light',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T02:41:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
+    },
+    {
+      name: 'Morning blinds',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-18T06:45:00.000Z',
+      last_run: { at: '2026-11-17T06:45:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: [],
+    },
+    {
+      name: 'Away mode',
+      active: false,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-15T09:00:00.000Z', outcome: 'skipped' },
+      last_error: null,
+      entities: ['motion_hall'],
+    },
+    {
+      name: 'Kitchen ceiling off at midnight',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-18T00:00:00.000Z',
+      last_run: { at: '2026-11-17T00:00:01.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Porch light dusk to dawn',
+      active: true,
+      kind: 'suncalc',
+      next_fire: '2026-11-17T16:20:00.000Z',
+      last_run: { at: '2026-11-16T16:22:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Bathroom fan timer',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T07:02:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: [],
+    },
+    {
+      name: 'Guest room lamp',
+      active: false,
+      kind: 'event',
+      next_fire: null,
+      last_run: null,
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Weekend wake-up',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-22T08:30:00.000Z',
+      last_run: { at: '2026-11-16T08:30:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Hall lamp off when nobody home',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T11:14:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
     },
   ],
   scenes: [{ name: 'Evening', entries: [] }],
@@ -615,6 +700,64 @@ async function measureTransientFeedback(page) {
 }
 
 /**
+ * Fact 5: with the twelve-row list, the status strip is inside the viewport at every width.
+ *
+ * The long list is the state in which the strip used to sit below the fold: `top:1199` against a
+ * 900 px viewport at 1280, `top:2696` against 800 at 390. It is measured at the top of the list
+ * and again with the main column scrolled to its end, so a strip that only starts in view and
+ * scrolls away still fails. The page is reloaded first: fact 4 leaves its editor open.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} baseUrl the console root
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureStatusStripVisibility(page, baseUrl) {
+  const viewports = [
+    { width: 1280, height: 900 },
+    { width: 390, height: 800 },
+    { width: 320, height: 800 },
+  ];
+  const failures = [];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+    const report = await page.evaluate(() => {
+      const rows = document.querySelectorAll('[data-testid="automations"] tbody tr').length;
+      const strip = document.querySelector('.fd-statusbar');
+      const main = document.querySelector('.fd-main');
+      if (!strip || !main) return { missing: true, rows };
+      const atTop = strip.getBoundingClientRect().top;
+      main.scrollTop = main.scrollHeight;
+      const atEnd = strip.getBoundingClientRect().top;
+      return { rows, atTop, atEnd, viewport: window.innerHeight };
+    });
+    const label = `${viewport.width}×${viewport.height}`;
+    if (report.missing) {
+      failures.push(`the status strip or the main column is missing at ${label}`);
+      continue;
+    }
+    if (report.rows !== 12) {
+      failures.push(`the list has ${report.rows} rows at ${label}, not the 12 the strip is measured against`);
+      continue;
+    }
+    if (!(report.atTop >= 0 && report.atTop < report.viewport)) {
+      failures.push(`the strip's top is ${Math.round(report.atTop)} px against a ${report.viewport} px viewport at ${label}, list at the top`);
+    }
+    if (!(report.atEnd >= 0 && report.atEnd < report.viewport)) {
+      failures.push(`the strip's top is ${Math.round(report.atEnd)} px against a ${report.viewport} px viewport at ${label}, list scrolled to the end`);
+    }
+  }
+  if (failures.length > 0) {
+    return { pass: false, detail: `${failures.length} failure(s) with the 12-row list; first: ${failures[0]}` };
+  }
+  return {
+    pass: true,
+    detail: 'the status strip is inside the viewport at 1280×900, 390×800 and 320×800 with the 12-row list, at the top and scrolled to the end',
+  };
+}
+
+/**
  * Print one line per fact and decide the exit code.
  *
  * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
@@ -664,7 +807,8 @@ async function main() {
     browser = await launchBrowser(chromium);
     const page = await browser.newPage({ viewport: NARROW_VIEWPORT, extraHTTPHeaders: { authorization: `Bearer ${GATE_TOKEN}` } });
     page.setDefaultTimeout(15_000);
-    await page.goto(`http://127.0.0.1:${consoleApp.port}/`, { waitUntil: 'domcontentloaded' });
+    const baseUrl = `http://127.0.0.1:${consoleApp.port}/`;
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
 
     const facts = [
@@ -674,6 +818,10 @@ async function main() {
       {
         name: 'the transient feedback is visible and the reload result covers no list control',
         result: await measureTransientFeedback(page),
+      },
+      {
+        name: 'with a 12-row list the status strip is inside the viewport at 1280, 390 and 320 px',
+        result: await measureStatusStripVisibility(page, baseUrl),
       },
     ];
     process.exitCode = report(facts);

@@ -1078,3 +1078,23 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* --- G2: the status strip is always on screen -------------------------------------------- */
+
+/* The shell is exactly one viewport tall and the main column scrolls inside it, so the status
+   bar's grid row is always on screen. With `min-height` the document grew with the list and the
+   bar sat at the document bottom, below the fold: 12 rows put it at top:1199 against a 900 px
+   viewport, top:2696 against 800 at 390, top:2845 at 320.
+
+   `position: sticky` cannot do this job: the bar is a grid item in a row sized to its own content,
+   so its grid area gives it no room to travel and it never leaves its place. */
+.fd-shell {
+  height: 100vh;
+}
+
+.fd-main {
+  /* The 1fr row may not grow past the shell's height, or the bar is pushed off screen again.
+     `overflow: auto` already makes the cell a scroll container, which zeroes its automatic minimum
+     size; this states the intent rather than relying on that. */
+  min-height: 0;
+}
