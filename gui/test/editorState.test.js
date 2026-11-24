@@ -161,6 +161,34 @@ describe('duplicateName', () => {
     const offered = duplicateName({ source: 'Evening', names });
     assert.equal(createConflicts({ creating: true, target: offered, names }), false);
   });
+
+  // G9b: the console used to seed a duplicate with the whole source name plus " copy", so the
+  // audit's 107-character automation produced a suggestion that could not be read inside the
+  // editor's own name field. A long source is cut to a readable stem and marked "(copy)".
+  describe('when the source name is too long for the name field', () => {
+    const LONG_SOURCE =
+      'Kitchen ceiling light on motion override while the hallway sensor is armed and the evening sun has set today';
+
+    it('shortens the stem and marks it as a copy instead of copying the whole name', () => {
+      assert.ok(LONG_SOURCE.length > 100, 'the fixture stands in for the audit’s 107-character name');
+      const offered = duplicateName({ source: LONG_SOURCE, names: [] });
+      assert.notEqual(offered, `${LONG_SOURCE} copy`);
+      assert.match(offered, / \(copy\)$/);
+      assert.ok(offered.length <= 47, `the suggestion fits a phone-width name field (was ${offered.length} characters)`);
+      assert.ok(LONG_SOURCE.startsWith(offered.replace(/ \(copy\)$/, '')), 'the stem is the source name’s own opening');
+    });
+
+    it('still steps past names already taken, numbered inside the marker', () => {
+      const first = duplicateName({ source: LONG_SOURCE, names: [] });
+      assert.equal(duplicateName({ source: LONG_SOURCE, names: [first] }), first.replace(/ \(copy\)$/, ' (copy 2)'));
+    });
+
+    it('returns a shortened name a create accepts', () => {
+      const names = [LONG_SOURCE, 'Evening'];
+      const offered = duplicateName({ source: LONG_SOURCE, names });
+      assert.equal(createConflicts({ creating: true, target: offered, names }), false);
+    });
+  });
 });
 
 describe('editOpening', () => {

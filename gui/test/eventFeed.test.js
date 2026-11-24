@@ -94,6 +94,18 @@ describe('EventFeed', () => {
     assert.doesNotMatch(html, /<\/strong> Living room lamp/);
   });
 
+  // G7: the separator exists only to hold the name apart from what happened. An event with nothing
+  // to describe — an error whose message is empty is the case the engine publishes — used to render
+  // a dangling "·" after the name.
+  it('omits the separator and the line when there is nothing to describe', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [{ type: 'error', name: 'Evening scene', at: AT, error: '' }],
+    });
+    assert.doesNotMatch(html, /fd-feed-sep/, 'an empty description still rendered the separator');
+    assert.match(html, /<strong>Evening scene<\/strong>/, 'the name is still shown');
+  });
+
   it('resolves a device to its friendly name, and leaves one it does not know as written', async () => {
     const html = await render({
       now: Date.parse(AT),

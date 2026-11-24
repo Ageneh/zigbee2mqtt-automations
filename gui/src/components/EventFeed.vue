@@ -124,9 +124,13 @@ function pill(type) {
       <div v-for="row in rows" :key="row.key" class="fd-feed-item">
         <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
         <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
+        <!-- The separator only exists to hold the name apart from what happened, so an event with
+             nothing to describe (`describeEvent` returns an empty string) shows no dot. The line
+             itself already renders nothing when it is empty. An error with an empty message is the
+             case that reaches here. -->
         <span class="fd-value"
           ><strong>{{ displayText(row.event.name) }}</strong
-          ><span class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
+          ><span v-if="row.line" class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
         >
       </div>
     </div>

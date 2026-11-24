@@ -1094,6 +1094,25 @@ a {
   border-radius: 4px;
 }
 
+/* ─── motion-g4-polish ──────────────────────────────────────────────────────────────────────────
+ * The reload toast used to appear instantly while every other surface changed over the motion
+ * token. It now enters on the arrival token (--fd-med, 180 ms), which is what that token is for:
+ * the toast is something that arrives, not a state change. A keyframe rather than a transition,
+ * because an inserted element has no previous style to transition from. The reduced-motion block
+ * below neutralises it like everything else, and `visual-gate.mjs` fact 7 measures both.
+ */
+.fd-toast {
+  animation: fd-toast-in var(--fd-med) both;
+}
+
+@keyframes fd-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--fd-1));
+  }
+}
+/* ─── end motion-g4-polish ───────────────────────────────────────────────────────────────────── */
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

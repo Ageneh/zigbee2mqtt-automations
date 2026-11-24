@@ -16,6 +16,8 @@
  *      the top of the list and with it scrolled to the end.
  *   6. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
  *      name is still reachable (wrapped, or carried in `title`).
+ *   7. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
+ *      reduce` collapses that entrance to 0.01 ms.
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Fact 4 drives the
  * controls that produce its elements, so it always has something to measure and can always fail:
@@ -840,6 +842,111 @@ async function measureDiscoveryPills(page) {
 }
 
 /**
+ * Read a CSS time as milliseconds.
+ *
+ * @param {string} value a CSS time, e.g. `0.18s`, `180ms` or `1e-05s`
+ * @returns {number} milliseconds, or NaN when the value is not a time
+ */
+function timeToMs(value) {
+  const text = String(value).trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return Number.NaN;
+  if (text.endsWith('ms')) return amount;
+  if (text.endsWith('s')) return amount * 1000;
+  return Number.NaN;
+}
+
+/**
+ * The duration part of a motion token, e.g. `180ms cubic-bezier(...)` → 180.
+ *
+ * @param {string} token the computed custom property value
+ * @returns {number} milliseconds, or NaN when the token is not a time
+ */
+function tokenDurationMs(token) {
+  const first = String(token).trim().split(/\s+/)[0] ?? '';
+  return timeToMs(first);
+}
+
+/**
+ * Read the reload toast's entrance animation and the arrival token it is meant to follow. Presses
+ * Reload itself when no toast is up, so the measurement does not depend on what ran before it.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{name: string, duration: string, token: string}>} computed animation and token
+ */
+async function readToastEntrance(page) {
+  if ((await page.locator('[data-testid="reload-result"]').count()) === 0) {
+    await page.getByRole('button', { name: 'Reload from disk' }).click();
+  }
+  await page.locator('[data-testid="reload-result"]').waitFor({ state: 'visible', timeout: 15_000 });
+  return page.evaluate(() => {
+    const toast = document.querySelector('[data-testid="reload-result"]');
+    const style = getComputedStyle(toast);
+    const token = getComputedStyle(document.documentElement).getPropertyValue('--fd-med').trim();
+    return { name: style.animationName, duration: style.animationDuration, token };
+  });
+}
+
+/**
+ * Fact 7: the reload toast enters on the arrival token, and reduced motion neutralises it.
+ *
+ * The toast used to appear instantly while every other surface changed over a motion token. This
+ * measures the entrance against the token itself, then emulates `prefers-reduced-motion: reduce`
+ * and proves the same animation collapses to 0.01 ms — the state change still lands, decoration
+ * does not run.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} url the console's loopback URL
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureToastEntrance(page, url) {
+  // The facts before this one leave the page on Discovery at phone width; start again from the
+  // list at the width this gate measures.
+  await page.setViewportSize(NARROW_VIEWPORT);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  const normal = await readToastEntrance(page);
+  const wanted = tokenDurationMs(normal.token);
+  const measured = timeToMs(normal.duration);
+
+  await page.locator('[data-testid="reload-result"]').getByRole('button', { name: 'Dismiss' }).click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const reduced = await readToastEntrance(page);
+  const reducedMs = timeToMs(reduced.duration);
+  await page.emulateMedia({ reducedMotion: null });
+  await page
+    .locator('[data-testid="reload-result"]')
+    .getByRole('button', { name: 'Dismiss' })
+    .click({ timeout: 2000 })
+    .catch(() => {});
+
+  if (normal.name === 'none') return { pass: false, detail: 'the reload toast has no entrance animation' };
+  if (!Number.isFinite(wanted)) {
+    return { pass: false, detail: `the arrival token --fd-med does not name a duration (“${normal.token}”)` };
+  }
+  if (!Number.isFinite(measured) || Math.abs(measured - wanted) > 1) {
+    return {
+      pass: false,
+      detail: `the toast enters over ${normal.duration}, not the arrival token’s ${wanted} ms`,
+    };
+  }
+  if (!Number.isFinite(reducedMs) || reducedMs > 0.02) {
+    return {
+      pass: false,
+      detail: `reduced motion still animates the toast (${reduced.duration}, expected 0.01 ms)`,
+    };
+  }
+  return {
+    pass: true,
+    detail:
+      `the toast enters over the arrival token --fd-med (${normal.name} ${normal.duration} = ${wanted} ms) ` +
+      `and collapses to ${reduced.duration} under reduced motion`,
+  };
+}
+
+/**
  * Print one line per fact and decide the exit code.
  *
  * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
@@ -908,6 +1015,10 @@ async function main() {
       {
         name: 'at 390 px every Discovery “Used by” pill stays inside its container and the long name is reachable',
         result: await measureDiscoveryPills(page),
+      },
+      {
+        name: 'the reload toast enters on the arrival token and reduced motion neutralises it',
+        result: await measureToastEntrance(page, baseUrl),
       },
     ];
     process.exitCode = report(facts);
