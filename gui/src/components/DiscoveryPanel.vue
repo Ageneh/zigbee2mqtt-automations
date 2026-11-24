@@ -240,7 +240,13 @@ function usersOf(device) {
         <div class="fd-row fd-row-wrap" data-testid="device-automations">
           <span class="fd-label">Used by</span>
           <template v-if="usersOf(device).length">
-            <span v-for="name in usersOf(device)" :key="name" class="fd-pill" data-testid="device-automation">
+            <span
+              v-for="name in usersOf(device)"
+              :key="name"
+              class="fd-pill fd-pill--truncate"
+              data-testid="device-automation"
+              :title="displayText(name)"
+            >
               {{ displayText(name) }}
             </span>
           </template>
@@ -254,7 +260,13 @@ function usersOf(device) {
           <div class="fd-row fd-row-wrap" data-testid="device-automations">
             <span class="fd-label">Used by</span>
             <template v-if="usersOf(entry).length">
-              <span v-for="name in usersOf(entry)" :key="name" class="fd-pill" data-testid="device-automation">
+              <span
+                v-for="name in usersOf(entry)"
+                :key="name"
+                class="fd-pill fd-pill--truncate"
+                data-testid="device-automation"
+                :title="displayText(name)"
+              >
                 {{ displayText(name) }}
               </span>
             </template>

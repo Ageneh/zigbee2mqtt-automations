@@ -14,6 +14,8 @@
  *      covers none of the list's controls: the reload reply and the editor's refusal slot.
  *   5. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
  *      the top of the list and with it scrolled to the end.
+ *   6. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
+ *      name is still reachable (wrapped, or carried in `title`).
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Fact 4 drives the
  * controls that produce its elements, so it always has something to measure and can always fail:
@@ -81,6 +83,12 @@ const DEFINITION = {
 // What the stub answers a save with. A refusal is the editor's error slot, which fact 4 measures.
 const SAVE_REFUSAL = 'The extension refused the write: “lamp_hall” is not in its device list.';
 
+// The motion audit's G1 used a 107-character automation name; the Discovery "Used by" pill for it
+// rendered 596 px wide inside a 390 px viewport and was clipped. This name is long enough to
+// overflow a 390 px row without truncation, so fact 5 can tell a clipped pill from a contained one.
+const LONG_AUTOMATION_NAME =
+  'Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty';
+
 // Plausible retained state: one row per fact the list can show, including the last error the
 // humanisation check reads.
 const STATE = {
@@ -104,7 +112,10 @@ const STATE = {
       entities: ['lamp_hall'],
     },
     {
-      name: 'Sunset dim',
+      // The long name fact 6 measures on the Discovery panel: it references lamp_hall, so it is the
+      // "Used by" pill whose width the old CSS let run past its row. It replaces a short row rather
+      // than adding one, so the list stays the twelve rows fact 5's status-strip check expects.
+      name: LONG_AUTOMATION_NAME,
       active: false,
       kind: 'suncalc',
       next_fire: '2026-11-17T16:05:00.000Z',
@@ -758,6 +769,77 @@ async function measureStatusStripVisibility(page, baseUrl) {
 }
 
 /**
+ * Fact 6: at 390 px, every Discovery "Used by" pill stays inside its container and a long
+ * automation name is still reachable.
+ *
+ * The audit's G1: the pill for a long name rendered 596 px wide inside a 390 px viewport and was
+ * silently clipped. This measures the real pills the Discovery panel renders for the stub's
+ * automations, so a pill that overflows its row fails it, and a long name that is neither wrapped
+ * nor carried in `title` fails it too.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureDiscoveryPills(page) {
+  // Fact 5 leaves the viewport at 320 px and the page at the list; restore the narrow phone width
+  // this fact measures. Fact 5 also reloads the page, so any editor fact 4 opened is already gone.
+  await page.setViewportSize(NARROW_VIEWPORT);
+  await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Discovery' }).click();
+  await page.locator('[data-testid="device-automation"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+
+  const report = await page.evaluate((longName) => {
+    const pills = Array.from(document.querySelectorAll('[data-testid="device-automation"]'));
+    const measured = pills.map((pill) => {
+      const container = pill.parentElement;
+      const pillRect = pill.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      const style = getComputedStyle(pill);
+      const text = pill.textContent.replace(/\s+/g, ' ').trim();
+      return {
+        text,
+        inside: pillRect.right <= containerRect.right + 0.5 && pillRect.width <= containerRect.width + 0.5,
+        // Reachable either by wrapping onto a second line, or by carrying the full text in `title`.
+        reachable: pillRect.height > 22.5 || style.whiteSpace !== 'nowrap' || (pill.getAttribute('title') ?? '').trim() === text,
+        right: Math.round(pillRect.right),
+        containerRight: Math.round(containerRect.right),
+        width: Math.round(pillRect.width),
+        containerWidth: Math.round(containerRect.width),
+      };
+    });
+    return {
+      count: measured.length,
+      overflowing: measured.filter((item) => !item.inside),
+      unreachable: measured.filter((item) => !item.reachable),
+      longPill: measured.find((item) => item.text === longName),
+    };
+  }, LONG_AUTOMATION_NAME);
+
+  if (report.count === 0) return { pass: false, detail: 'the Discovery panel rendered no “Used by” pill to measure' };
+  if (!report.longPill) {
+    return { pass: false, detail: `no “Used by” pill carries the long name “${LONG_AUTOMATION_NAME.slice(0, 40)}…”` };
+  }
+  if (report.overflowing.length > 0) {
+    const first = report.overflowing[0];
+    return {
+      pass: false,
+      detail: `“${first.text.slice(0, 40)}…” runs ${first.width} px wide to right ${first.right}, past its ${first.containerWidth} px container ending at ${first.containerRight}`,
+    };
+  }
+  if (report.unreachable.length > 0) {
+    return {
+      pass: false,
+      detail: `“${report.unreachable[0].text.slice(0, 40)}…” is neither wrapped nor carries its full text in title`,
+    };
+  }
+  return {
+    pass: true,
+    detail: `all ${report.count} “Used by” pill(s) sit inside their container at 390 px; the long name is reachable (${report.longPill.width} px, truncated with title)`,
+  };
+}
+
+/**
  * Print one line per fact and decide the exit code.
  *
  * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
@@ -822,6 +904,10 @@ async function main() {
       {
         name: 'with a 12-row list the status strip is inside the viewport at 1280, 390 and 320 px',
         result: await measureStatusStripVisibility(page, baseUrl),
+      },
+      {
+        name: 'at 390 px every Discovery “Used by” pill stays inside its container and the long name is reachable',
+        result: await measureDiscoveryPills(page),
       },
     ];
     process.exitCode = report(facts);

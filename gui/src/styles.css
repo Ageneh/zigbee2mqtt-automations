@@ -1070,6 +1070,30 @@ a {
   }
 }
 
+/* fm/z2auto-motion-g1-pill — the two phone-reading fixes from the motion audit's gap list, kept in
+   one marked block so the sibling slices' branches merge cleanly.
+
+   G1: a Discovery "Used by" pill for a long automation name ran 596 px wide inside a 390 px
+   viewport and was silently clipped. It truncates on one line rather than wrapping: a 107-character
+   name wrapped inside a pill-shaped box becomes a multi-line lozenge that swamps the phone row,
+   while a single ellipsised line keeps the row scannable. The full name stays reachable — the DOM
+   text and the accessible name are unchanged, and `title` carries it for hover. */
+.fd-pill--truncate {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+  vertical-align: middle;
+}
+
+/* G6: `.fd-check` was 16×16 with a 7 px radius, so it read as a radio button. 4 px is a square
+   enough corner to read as a checkbox and still keeps the 10 px tick centred. */
+.fd-check {
+  border-radius: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
