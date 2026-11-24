@@ -55,7 +55,7 @@ export function createListActions({ api, props, state }) {
 </script>
 
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
@@ -86,9 +86,12 @@ const props = defineProps({
   // The server's own sentence for that refusal, so a caller who cannot change anything reads it
   // where they pressed instead of paying a round-trip to be refused.
   refusal: { type: String, default: undefined },
+  // The automation whose detail was just left, so the row that opened it takes focus back. The
+  // shell sets it on open and clears it here once the row has focus, so a plain mount steals nothing.
+  returnFocusName: { type: String, default: undefined },
 });
 
-const emit = defineEmits(['open', 'create']);
+const emit = defineEmits(['open', 'create', 'focus-restored']);
 
 // The shell supplies the state; the fallback keeps the component usable on its own and reads the
 // only two facts it has.
@@ -127,6 +130,44 @@ const countLabel = computed(() =>
 const activeCount = computed(() => visible.value.filter((automation) => automation.active === true).length);
 
 const filterEl = ref(null);
+// Each row's name button, keyed by the automation's real name. A map rather than a data attribute:
+// a name is the engine's own text and may carry bidi or control characters, which the markup must
+// not publish — the row's visible text is sanitised for exactly that reason.
+const rowButtons = new Map();
+
+/**
+ * Record or forget one row's name button.
+ *
+ * @param {string} name the automation's real name
+ * @param {object|null} element the row's button, or null when it is unmounted
+ * @returns {void}
+ */
+function setRowButton(name, element) {
+  if (element) rowButtons.set(name, element);
+  else rowButtons.delete(name);
+}
+
+/**
+ * Put focus back on the row whose link opened the detail.
+ *
+ * Going back re-mounts this list, so the row link the person pressed is a new element and the browser
+ * has no reason to focus it. The shell names the automation; that row's button takes focus, and the
+ * shell is told so it can forget the name — otherwise the next plain mount would steal focus.
+ *
+ * @returns {void}
+ */
+function restoreRowFocus() {
+  const name = props.returnFocusName;
+  if (name === undefined) return;
+  const row = rowButtons.get(name);
+  if (typeof row?.focus === 'function') row.focus();
+  // Told even when no row matched: an automation removed meanwhile must not leave a name behind that
+  // a later mount would act on.
+  emit('focus-restored');
+}
+
+onMounted(restoreRowFocus);
+watch(() => props.returnFocusName, restoreRowFocus);
 
 // The row controls' own handles, keyed by automation name so one row's request is independent of
 // another's. `active` is deliberately not among them: the pill follows the published state, and a
@@ -370,6 +411,7 @@ function nextFireTitle(automation) {
                   class="fd-linkish"
                   :title="displayText(automation.name)"
                   :aria-label="displayName(automation.name)"
+                  :ref="(element) => setRowButton(automation.name, element)"
                   @click="emit('open', automation.name)"
                 >{{ displayName(automation.name) }}</button>
                 <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>

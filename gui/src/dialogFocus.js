@@ -36,12 +36,17 @@ function focusablesIn(dialog) {
 /**
  * Move focus to the first control inside a dialog, remembering what had it.
  *
+ * `previous` is the opener, read from the document by default. A caller passes one explicitly when
+ * the control that opened the dialog can no longer hold focus by the time the dialog mounts — a
+ * button disabled while the open runs has already lost it, and the browser has dropped focus to
+ * `<body>`, so the document's answer would restore the keyboard to nowhere.
+ *
  * @param {{querySelectorAll?: (selector: string) => ArrayLike<object>}|undefined} dialog the dialog element
  * @param {{activeElement?: {focus?: () => void}}|undefined} [doc] the document; injected in tests
+ * @param {{focus?: () => void}|undefined} [previous] the opener, when the document no longer holds it
  * @returns {{restore: () => void}} handle that puts focus back where it came from
  */
-export function takeFocus(dialog, doc = globalThis.document) {
-  const previous = doc?.activeElement;
+export function takeFocus(dialog, doc = globalThis.document, previous = doc?.activeElement) {
   const [first] = focusablesIn(dialog);
   if (typeof first?.focus === 'function') first.focus();
   return {
@@ -129,11 +134,12 @@ export function setBackgroundInert(dialog, doc = globalThis.document) {
  *
  * @param {object|undefined} dialog the dialog element
  * @param {object|undefined} [doc] the document; injected in tests
+ * @param {{focus?: () => void}|undefined} [previous] the opener, when the document no longer holds it
  * @returns {{restore: () => void}} handle that clears `inert` first, then restores focus
  */
-export function enterDialog(dialog, doc = globalThis.document) {
+export function enterDialog(dialog, doc = globalThis.document, previous) {
   const background = setBackgroundInert(dialog, doc);
-  const focus = takeFocus(dialog, doc);
+  const focus = takeFocus(dialog, doc, previous);
   return {
     restore() {
       background.restore();

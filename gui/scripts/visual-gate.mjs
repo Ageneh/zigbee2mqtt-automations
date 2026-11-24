@@ -10,18 +10,20 @@
  *   1. A checked `.fd-check` paints a non-zero area.
  *   2. At 390 px, no table column is clipped without a visible replacement for its information.
  *   3. The humanised last error is present somewhere on the list at 390 px.
- *   4. The transient feedback the console really has is visible at 390 px, and the reload result
+ *   4. Opening a detail by keyboard leaves the keyboard on the detail heading, closing the editor
+ *      returns it to the "Edit" button, and going back returns it to the originating row.
+ *   5. The transient feedback the console really has is visible at 390 px, and the reload result
  *      covers none of the list's controls: the reload reply and the editor's refusal slot.
- *   5. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
+ *   6. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
  *      the top of the list and with it scrolled to the end.
- *   6. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
+ *   7. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
  *      name is still reachable (wrapped, or carried in `title`).
- *   7. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
+ *   8. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
  *      reduce` collapses that entrance to 0.01 ms.
  *
- * Fact 3 reports PENDING when the element it measures is not in the console yet. Fact 4 drives the
- * controls that produce its elements, so it always has something to measure and can always fail:
- * a gate fact that can never fail is worse than no fact at all.
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 8 drive
+ * the controls that produce their elements, so they always have something to measure and can always
+ * fail: a gate fact that can never fail is worse than no fact at all.
  *
  * Invocation (no new dependency; Playwright comes from the machine's npx cache)
  *
@@ -76,9 +78,11 @@ const DEVICES = [
 const LAST_ERROR_MESSAGE = 'config validation error: action[0] payload_off is not a valid payload for #lamp_hall#';
 
 // The definition the editor opens for a row. Only its shape matters: the stub answers validation
-// itself, so the editor needs rows to build and nothing more.
+// itself, so the editor needs rows to build and nothing more. The clock is written HH:MM:SS, the
+// form the editor itself saves, so an untouched editor compares equal to this and closes on Escape
+// rather than asking whether to discard an edit nobody made.
 const DEFINITION = {
-  trigger: [{ time: '07:00' }],
+  trigger: [{ time: '07:00:00' }],
   action: [{ entity: 'lamp_hall', payload: { state: 'ON' } }],
 };
 
@@ -629,7 +633,82 @@ async function measureHumanisedError(page) {
 }
 
 /**
- * Fact 4: the transient feedback the console really has is visible at 390 px, and the reload result
+ * Fact 4: opening a detail by keyboard leaves the keyboard on the detail, closing the editor puts it
+ * back on the "Edit" button that opened it, and going back puts it on the row that opened the detail.
+ *
+ * Both ends were `<body>` before this slice. Opening a detail removes the row link that had focus,
+ * and entering edit mode disables the Edit button — a disabled control cannot hold focus — before the
+ * dialog captures its opener. The way back is measured too: it is the other end of the same gesture,
+ * and a list that re-mounts without restoring focus loses the keyboard just as thoroughly.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureKeyboardFocus(page) {
+  /**
+   * @returns {Promise<{tag: string, text: string, name: string|null}>} the element that has focus
+   */
+  const active = () =>
+    page.evaluate(() => {
+      const element = document.activeElement;
+      return {
+        tag: element?.tagName ?? '',
+        text: (element?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        label: element?.getAttribute?.('aria-label') ?? null,
+      };
+    });
+  const short = (text) => text.slice(0, 40);
+
+  // The row's own accessible name: the visible, sanitised text, which is what the detail's heading
+  // shows as well. The real name is never published in the markup.
+  const row = page.locator('[data-testid="automations"] tbody tr .fd-linkish').first();
+  const opened = await row.getAttribute('aria-label');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: opened, exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+
+  const afterOpen = await active();
+  if (afterOpen.tag !== 'H1' || afterOpen.text !== opened) {
+    return {
+      pass: false,
+      detail: `opening “${opened}” by keyboard left focus on ${afterOpen.tag || 'nothing'} (“${short(afterOpen.text)}”), not the detail heading`,
+    };
+  }
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.fd-scrim [role="dialog"]').waitFor({ state: 'visible', timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await page.locator('.fd-scrim').waitFor({ state: 'detached', timeout: 15_000 });
+
+  const afterClose = await active();
+  if (afterClose.tag !== 'BUTTON' || afterClose.text !== 'Edit') {
+    return {
+      pass: false,
+      detail: `closing the editor left focus on ${afterClose.tag || 'nothing'} (“${short(afterClose.text)}”), not the Edit button`,
+    };
+  }
+
+  await page.getByRole('button', { name: '← All automations' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+
+  const afterBack = await active();
+  if (afterBack.label !== opened) {
+    return {
+      pass: false,
+      detail: `going back left focus on ${afterBack.tag || 'nothing'} (“${short(afterBack.text)}”), not the row for “${opened}”`,
+    };
+  }
+
+  return {
+    pass: true,
+    detail: `keyboard open lands on the detail heading, closing the editor returns to “Edit”, and going back returns to the “${opened}” row`,
+  };
+}
+
+/**
+ * Fact 5: the transient feedback the console really has is visible at 390 px, and the reload result
  * covers none of the list's controls.
  *
  * Both halves are driven, not waited for: the gate presses Reload and reads the reply, then opens an
@@ -1004,6 +1083,10 @@ async function main() {
       { name: 'a checked .fd-check paints a non-zero area', result: await measureCheckboxPaint(page) },
       { name: 'at 390 px no table column is clipped without a visible replacement', result: await measureTableColumns(page) },
       { name: 'the humanised last error is present on the list at 390 px', result: await measureHumanisedError(page) },
+      {
+        name: 'a keyboard open, editor close and back each land focus on a real element',
+        result: await measureKeyboardFocus(page),
+      },
       {
         name: 'the transient feedback is visible and the reload result covers no list control',
         result: await measureTransientFeedback(page),

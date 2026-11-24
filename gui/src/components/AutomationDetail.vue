@@ -220,6 +220,7 @@ export function createDetailActions({ api, props, state }) {
     duplicateRefusal,
     editorConflict,
     editorError,
+    editorOpener,
     editing,
     emit,
     error,
@@ -458,6 +459,10 @@ export function createDetailActions({ api, props, state }) {
     // One read at a time: a second press while the first is still in flight would open the editor on
     // whichever read lands last, and the button is disabled only once this one has set the state.
     if (busy.value) return;
+    // Remember what opened the editor before the read disables the button: a disabled control cannot
+    // hold focus, so the browser drops it to `<body>` and the dialog's own capture finds nothing to
+    // give back on close.
+    if (typeof document !== 'undefined') editorOpener.value = document.activeElement ?? undefined;
     busy.value = 'edit';
     try {
       const opening = await beginEditing({ creating: creating.value, read: readForEdit });
@@ -632,6 +637,12 @@ const summaryBeforeRun = ref(props.summaryBeforeRun);
 const history = ref(props.history ?? []);
 const error = ref(undefined);
 const editorError = ref(undefined);
+// The control that opened the editor, remembered before entering edit mode disabled it. The dialog
+// hands focus back to it on close; without it the keyboard falls to `<body>`.
+const editorOpener = ref(undefined);
+// The detail's own heading. It takes focus when the page opens, so a keyboard user lands on the
+// detail rather than on `<body>` after the row link they pressed is gone.
+const headingRef = ref(undefined);
 // The refusal a caller who cannot change anything reads where they pressed Duplicate, before any
 // read or editor opens. It is its own slot rather than the page banner so it sits beside the button.
 const duplicateRefusal = ref(undefined);
@@ -702,6 +713,7 @@ const pageActions = createDetailActions({
     duplicateRefusal,
     editorConflict,
     editorError,
+    editorOpener,
     editing,
     emit,
     error,
@@ -1052,6 +1064,15 @@ onUnmounted(() => {
   clearInterval(clockTimer);
 });
 
+// Opening a detail replaces the list, so the row link that had focus no longer exists and the browser
+// drops the keyboard to `<body>`. The heading names the page the person just opened and takes focus
+// instead; the list puts focus back on the originating row when they go back. A create page skips
+// this: its editor is already open and owns focus.
+onMounted(() => {
+  if (creating.value) return;
+  if (typeof headingRef.value?.focus === 'function') headingRef.value.focus();
+});
+
 onMounted(load);
 </script>
 
@@ -1087,7 +1108,9 @@ onMounted(load);
     <div v-if="duplicateRefusal" class="fd-error" role="alert" data-testid="duplicate-refusal">{{ duplicateRefusal }}</div>
 
     <div class="fd-row fd-row-wrap">
-      <h1 class="fd-title">{{ creating ? 'New automation' : displayText(name) }}</h1>
+      <!-- tabindex="-1" so the page can take focus on open: a heading is not a tab stop, and this one
+           is focused only by the page itself. -->
+      <h1 ref="headingRef" class="fd-title" tabindex="-1">{{ creating ? 'New automation' : displayText(name) }}</h1>
       <span v-if="!creating" class="fd-pill" :class="statusLabel === 'not armed' ? 'fd-pill--crit' : armed ? 'fd-pill--ok' : ''">{{ statusLabel }}</span>
     </div>
 
@@ -1325,6 +1348,7 @@ onMounted(load);
       :conflict="editorConflict"
       :reseed-token="reseedToken"
       :saving="savingEditor"
+      :opener="editorOpener"
       @cancel="closeEditor"
       @reload="reloadSaved"
       @save="save"

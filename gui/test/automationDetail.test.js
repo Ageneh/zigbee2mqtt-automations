@@ -864,6 +864,7 @@ describe('AutomationDetail — the actions the buttons call', () => {
       duplicateRefusal: { value: undefined },
       editorConflict: { value: false },
       editorError: { value: undefined },
+      editorOpener: { value: undefined },
       editing: { value: false },
       emit: (...args) => emitted.push(args),
       error: { value: undefined },
@@ -928,6 +929,26 @@ describe('AutomationDetail — the actions the buttons call', () => {
     assert.deepEqual(order, ['read'], 'the read ran before the editor opened');
     assert.equal(state.editing.value, true);
     assert.equal(state.definition.value, disk.definition, 'the rows are seeded from the copy just read');
+  });
+
+  it('remembers the control that opened the editor before the read disables it', async () => {
+    // Entering edit mode disables the Edit button, and a disabled control cannot hold focus: the
+    // document's active element is `<body>` by the time the dialog mounts. The opener is remembered
+    // here, so the dialog has a live node to hand focus back to on close.
+    const editButton = { name: 'edit', focus() {} };
+    const original = globalThis.document;
+    globalThis.document = { ...original, activeElement: editButton };
+    try {
+      const api = {
+        read: async () => ({ definition: DEFINITION, hash: 'v2' }),
+        history: async () => [],
+      };
+      const { actions, state } = harness({ api });
+      await actions.startEditing();
+      assert.equal(state.editorOpener.value, editButton);
+    } finally {
+      globalThis.document = original;
+    }
   });
 
   it('keeps the editor shut when the read it makes fails', async () => {

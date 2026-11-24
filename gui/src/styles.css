@@ -1141,3 +1141,31 @@ a {
      size; this states the intent rather than relying on that. */
   min-height: 0;
 }
+
+/* ==== Focus slice (G3, G5) — one block, so the parallel branches merge cleanly ==== */
+
+/* The detail heading takes focus when a page opens, because the row link that had it is gone from
+   the DOM. A heading is not a tab stop and is only ever focused by the console itself, so the ring
+   is drawn on :focus rather than :focus-visible: a programmatic focus does not reliably match
+   :focus-visible, and a keyboard user would otherwise land with no visible position at all. */
+.fd-title:focus {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* At phone width the per-row toggle is the control a thumb reaches for, and its 28 px height is
+   under a comfortable target. The hit area grows to 44 px without touching the button's own box, so
+   the desktop row keeps its height and the control keeps its visual weight. */
+@media (max-width: 390px) {
+  .fd-row-toggle {
+    position: relative;
+  }
+
+  .fd-row-toggle::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}

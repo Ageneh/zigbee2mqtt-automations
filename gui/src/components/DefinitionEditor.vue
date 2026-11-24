@@ -46,6 +46,10 @@ const props = defineProps({
   // save replaces it, and reseeding then would discard the edit the person chose to keep.
   reseedToken: { type: Number, default: 0 },
   saving: { type: Boolean, default: false },
+  // The control that opened this dialog, remembered by the page before entering edit mode disabled
+  // it. A disabled button cannot hold focus, so by the time the dialog mounts the document's active
+  // element is `<body>`; restoring to that would put the keyboard nowhere.
+  opener: { type: Object, default: undefined },
 });
 
 const entityOptions = computed(() => entityGroups(props.discovery));
@@ -261,8 +265,10 @@ onMounted(() => {
   // wherever the last one was left, with the title scrolled away.
   if (dialog) dialog.scrollTop = 0;
   // The page behind the scrim leaves the accessibility tree, and focus moves in. The handle clears
-  // `inert` before handing focus back, which is the order a browser needs.
-  focusHandle = enterDialog(dialog);
+  // `inert` before handing focus back, which is the order a browser needs. The opener is passed in
+  // rather than read here: edit mode disables the Edit button before this dialog mounts, and a
+  // disabled button has already lost focus.
+  focusHandle = enterDialog(dialog, undefined, props.opener);
   // Create mode starts at the name, which is the first thing the person has to decide. Edit mode
   // starts on the dialog itself, so the title stays in view and nothing is prefilled over.
   const target = creating.value ? nameInputRef.value : dialog;

@@ -82,6 +82,23 @@ describe('takeFocus', () => {
 
     assert.equal(doc.activeElement, opener);
   });
+
+  it('restores to an opener the document no longer holds, when one is passed', () => {
+    // The editor's Edit button is disabled while its read runs, and a disabled control cannot hold
+    // focus: by the time the dialog mounts, the document's active element is `<body>`. The page
+    // remembers the button before that happens and hands it over.
+    const doc = {};
+    const editButton = control('edit', doc);
+    const body = control('body', doc);
+    const cancel = control('cancel', doc);
+    doc.activeElement = body;
+
+    const handle = takeFocus(fakeDialog([cancel]), doc, editButton);
+    assert.equal(doc.activeElement, cancel);
+    handle.restore();
+
+    assert.equal(doc.activeElement, editButton);
+  });
 });
 
 describe('trapTab', () => {

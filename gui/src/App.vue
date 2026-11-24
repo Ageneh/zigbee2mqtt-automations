@@ -34,6 +34,10 @@ const CLOCK_TICK_MS = 30_000;
 
 const view = ref('automations');
 const selected = ref(undefined);
+// The automation whose detail was opened from the list. Going back re-mounts the list, which puts
+// focus on that row's link; the list then reports it so the name is forgotten and a later mount
+// steals nothing.
+const returnFocusName = ref(undefined);
 // A new automation has no name yet, so an empty selection is a create, not an empty page.
 const creating = ref(false);
 // The definition and name a duplicate opens its create page with. Any other way into or out of
@@ -194,6 +198,9 @@ function open(name) {
   selected.value = name;
   creating.value = false;
   createSeed.value = undefined;
+  // Remembered for the way back: the row link that was pressed disappears with the list, and focus
+  // would otherwise fall to `<body>`.
+  returnFocusName.value = name;
 }
 
 function openCreate() {
@@ -227,6 +234,12 @@ function back() {
   creating.value = false;
   createSeed.value = undefined;
 }
+
+// Leaving the automations screen drops the way back: the list the name points into is gone, and a
+// later visit must open where the person navigated rather than focus a row they left long ago.
+watch(view, (value) => {
+  if (value !== 'automations') returnFocusName.value = undefined;
+});
 
 function refreshClock() {
   now.value = Date.now();
@@ -378,8 +391,10 @@ onBeforeUnmount(() => {
           :now="now"
           :can-mutate="capabilities?.canMutate"
           :refusal="capabilities?.refusal"
+          :return-focus-name="returnFocusName"
           @open="open"
           @create="openCreate"
+          @focus-restored="returnFocusName = undefined"
         />
       </template>
 
