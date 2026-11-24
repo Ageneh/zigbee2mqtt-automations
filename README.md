@@ -107,19 +107,19 @@ Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `
 
 ## Screenshots
 
-Captures of the console running against a local broker. Four come from a small fixture network (the devices and groups zigbee2mqtt reports, five automations and two scenes); the discovery capture comes from a console whose zigbee2mqtt has paired nothing yet.
+Captures of the console running against a local broker carrying one fixture network: twelve automations and three scenes published by the extension, and eight devices and one group reported by zigbee2mqtt on its bridge topics.
 
-![The automations list: five automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
+![The automations list: twelve automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
 _The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
 
 ![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
 _One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
 
-![The scenes page listing two scenes and the entries each one holds](docs/screenshots/03-scenes.png)
+![The scenes page listing three scenes and the entries each one holds](docs/screenshots/03-scenes.png)
 _Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
 
-![The discovery page of a console whose zigbee2mqtt has paired no devices yet, with the pairing panel open for use](docs/screenshots/04-discovery-nothing-paired.png)
-_Discovery before anything is paired. The pairing panel is the first thing to reach for, and it says what pressing it will do; the device, group and scene lists stay empty until zigbee2mqtt reports them._
+![The discovery page: eight paired devices, each with the automations that use it, above the pairing panel and the group list](docs/screenshots/04-discovery-nothing-paired.png)
+_Discovery. Each device reports the automations that reference it, so a light's users are visible before anything is changed; the pairing panel sits above the device, group and scene lists._
 
 ![The automations list at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
 _The same list at 390 px. The next fire, last run and last record move into the row itself instead of being dropped, which is the width someone holds while standing in front of the light that did not come on._
