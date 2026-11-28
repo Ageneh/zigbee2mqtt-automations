@@ -363,8 +363,11 @@ describe('reflow at 320 px (W2-13)', () => {
   });
 
   it('lets the shell rows grow with a wrapped topbar', () => {
+    // Four auto rows since the lens bar became its own row: the top bar, the lens bar, the 1fr
+    // content and the status strip. Every row still sizes to its content rather than a fixed height,
+    // so a wrapped top bar grows instead of clipping.
     const shell = rule('.fd-shell');
-    assert.match(shell, /grid-template-rows: auto 1fr auto/);
+    assert.match(shell, /grid-template-rows: auto auto 1fr auto/);
     assert.match(rule('.fd-topbar'), /min-height: var\(--fd-topbar-h\)/);
     assert.match(mediaBlock(720), /\.fd-shell\s*\{[^}]*grid-template-rows: auto auto 1fr auto/);
   });

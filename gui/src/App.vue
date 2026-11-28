@@ -46,10 +46,10 @@ const RELOAD_HINT = 'Reloads automations.yaml and scenes.yaml. Definitions that 
 
 const view = ref('automations');
 const selected = ref(undefined);
-// The automation whose detail was opened from the list. Going back re-mounts the list, which puts
-// focus on that row's link; the list then reports it so the name is forgotten and a later mount
-// steals nothing.
-const returnFocusName = ref(undefined);
+// The rule the register opens on arrival — the one just created — so the new automation is on
+// screen after a save rather than a collapsed list the person has to find it in. The list clears
+// this once it has opened the row.
+const expandName = ref(undefined);
 // A new automation has no name yet, so an empty selection is a create, not an empty page.
 const creating = ref(false);
 // The definition and name a duplicate opens its create page with. Any other way into or out of
@@ -206,19 +206,11 @@ function clearTransientOnViewChange() {
   if (clears.clearLiveError) liveError.value = undefined;
 }
 
-function open(name) {
-  selected.value = name;
-  creating.value = false;
-  createSeed.value = undefined;
-  // Remembered for the way back: the row link that was pressed disappears with the list, and focus
-  // would otherwise fall to `<body>`.
-  returnFocusName.value = name;
-}
-
 function openCreate() {
   selected.value = '';
   creating.value = true;
   createSeed.value = undefined;
+  expandName.value = undefined;
 }
 
 /**
@@ -233,12 +225,16 @@ function duplicate(seed) {
   selected.value = '';
   creating.value = true;
   createSeed.value = seed;
+  expandName.value = undefined;
 }
 
 function created(name) {
-  selected.value = name;
+  // The new automation is opened in the register rather than a page of its own, so the save lands
+  // on the row that now holds it.
+  selected.value = undefined;
   creating.value = false;
   createSeed.value = undefined;
+  expandName.value = name;
 }
 
 function back() {
@@ -246,12 +242,6 @@ function back() {
   creating.value = false;
   createSeed.value = undefined;
 }
-
-// Leaving the automations screen drops the way back: the list the name points into is gone, and a
-// later visit must open where the person navigated rather than focus a row they left long ago.
-watch(view, (value) => {
-  if (value !== 'automations') returnFocusName.value = undefined;
-});
 
 function refreshClock() {
   now.value = Date.now();
@@ -368,35 +358,24 @@ onBeforeUnmount(() => {
       <span class="fd-note fd-topbar-help">{{ RELOAD_HINT }}</span>
     </header>
 
+    <!-- The lens bar: the register's one navigation. A lens changes what the same page is ordered
+         by, and never leaves the page — Rules, Scenes and Events are three readings of one register.
+         Discovery is the device-shaped surface beside it. -->
     <nav class="fd-side" aria-label="Screens">
-      <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), back()">
-        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 4.5h10M3 8h10M3 11.5h6" />
-        </svg>
-        Automations
-      </button>
-      <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">
-        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m8 2 6 3-6 3-6-3 6-3Z" />
-          <path d="m2 8 6 3 6-3" />
-          <path d="m2 11 6 3 6-3" />
-        </svg>
-        Scenes
-      </button>
-      <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">
-        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" />
-          <circle cx="8" cy="8" r="2" />
-          <path d="M8 2.5V4M13.5 8H12" />
-        </svg>
-        Discovery
-      </button>
-      <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">
-        <svg class="fd-nav__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" />
-        </svg>
-        Event feed
-      </button>
+      <div class="fd-lens">
+        <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), back()">
+          Rules <span class="fd-count">{{ automationCountText }}</span>
+        </button>
+        <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">
+          Scenes <span class="fd-count">{{ sceneCountText }}</span>
+        </button>
+        <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">
+          Events <span class="fd-count">{{ events.length }}</span>
+        </button>
+        <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">
+          Discovery <span class="fd-count">{{ deviceCountText }}</span>
+        </button>
+      </div>
     </nav>
 
     <main class="fd-main">
@@ -415,16 +394,17 @@ onBeforeUnmount(() => {
 
       <template v-if="view === 'automations'">
         <div v-if="listStateMessage" id="list-state" class="fd-empty" data-testid="list-state">{{ listStateMessage }}</div>
+        <!-- A create opens the editor as a page of its own: it has no rule to expand into yet.
+             Everything else is the register, and a rule opens where it sits. -->
         <AutomationDetail
-          v-if="selected !== undefined"
-          :key="creating ? 'new' : selected"
-          :name="selected"
+          v-if="creating"
+          :key="createSeed ? `new-${createSeed.name}` : 'new'"
+          :name="''"
           :names="automationNames"
           :seed-definition="createSeed?.definition"
           :seed-name="createSeed?.name ?? ''"
           :discovery="discovery"
           :scene-names="scenes"
-          :summary="summary"
           :engine-zone="engineZoneName"
           :stale="isStaleListState(listState)"
           :has-connected="hasConnected"
@@ -447,10 +427,18 @@ onBeforeUnmount(() => {
           :now="now"
           :can-mutate="capabilities?.canMutate"
           :refusal="capabilities?.refusal"
-          :return-focus-name="returnFocusName"
-          @open="open"
+          :names="automationNames"
+          :discovery="discovery"
+          :scene-names="scenes"
+          :engine-zone="engineZoneName"
+          :stale="isStaleListState(listState)"
+          :reload-token="reloadToken"
+          :expand="expandName"
           @create="openCreate"
-          @focus-restored="returnFocusName = undefined"
+          @changed="loadState"
+          @created="created"
+          @duplicate="duplicate"
+          @expanded="expandName = undefined"
         />
       </template>
 

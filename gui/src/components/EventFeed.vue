@@ -130,7 +130,7 @@ function pill(type) {
 
 <template>
   <section class="fd-stack">
-    <div class="fd-row">
+    <div class="fd-row fd-row-wrap">
       <h1 class="fd-title">Event feed</h1>
       <span class="fd-spacer" />
       <select v-model="filter" class="fd-select" aria-label="Automation">
