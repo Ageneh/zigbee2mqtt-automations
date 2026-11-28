@@ -99,6 +99,14 @@ a {
   font-weight: 400;
 }
 
+/* The reload sentence, beside the button it explains. A caption rather than a panel, so it is
+   dropped before anything else in the bar when the row runs out of room: the tooltip keeps the
+   wording reachable at every width. */
+.fd-topbar-help {
+  max-width: 46ch;
+  line-height: var(--fd-leading-tight);
+}
+
 .fd-topbar-spacer {
   flex: 1;
 }
@@ -354,6 +362,15 @@ a {
   letter-spacing: -0.02em;
   line-height: var(--fd-leading-tight);
   margin: 0;
+}
+
+/* The shell's orientation line: what the console is, and what an automation is against a scene. It
+   is copy, not a panel, so it carries no surface of its own and sits directly above the screen's
+   own heading. */
+.fd-intro {
+  margin: 0 0 var(--fd-3);
+  font-size: var(--fd-size-sm);
+  color: var(--fd-text-2);
 }
 
 .fd-subtitle {
@@ -944,6 +961,15 @@ a {
   }
 }
 
+/* The reload sentence needs about 280 px beside the button, and below this the top bar wraps to a
+   second row rather than dropping it. The tooltip keeps the wording at every width, so the line
+   goes first. */
+@media (max-width: 1023px) {
+  .fd-topbar-help {
+    display: none;
+  }
+}
+
 /* Below 720 px the sidebar costs more than it gives: it becomes a horizontal bar under the
    topbar, and the feed's fixed columns collapse to one. */
 @media (max-width: 720px) {
@@ -976,6 +1002,14 @@ a {
   }
 
   .fd-brand span {
+    display: none;
+  }
+
+  /* Neither orientation sentence earns its height here: the first list row already sits past the
+     middle of a 390x844 screen, and the navigation and the screen's own heading say enough about
+     what the console is. The button's tooltip still carries the reload wording. */
+  .fd-intro,
+  .fd-topbar-help {
     display: none;
   }
 
