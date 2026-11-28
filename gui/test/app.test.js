@@ -72,6 +72,25 @@ describe('App', () => {
     const html = await render(components.App, {});
     assert.match(html, /data-testid="connection"[^>]*role="status"|role="status"[^>]*data-testid="connection"/);
   });
+
+  it('says what the console is before the screen says what it lists', async () => {
+    // A cold landing used to carry the product name only in the wordmark's alt text, so the first
+    // thing a newcomer read was a dense table. The line is the first thing in the content column.
+    const html = await render(components.App, {});
+    assert.match(html, /<main class="fd-main"><p class="fd-intro">/);
+    assert.match(html, /Automations and scenes for Zigbee2MQTT\./);
+    assert.match(html, /An automation fires on a trigger; a scene sets a group of devices at once\./);
+    assert.ok(html.indexOf('fd-intro') < html.indexOf('fd-title'), 'the orientation precedes the screen heading');
+  });
+
+  it('explains what Reload from disk re-reads and what it can drop', async () => {
+    // The sentence is one value read twice: the button's tooltip and the line beside it. Asserting
+    // both against the same string is what keeps them from drifting apart.
+    const html = await render(components.App, {});
+    const hint = 'Reloads automations.yaml and scenes.yaml. Definitions that no longer validate are dropped.';
+    assert.ok(html.includes(`title="${hint}"`), 'the button carries the sentence as its tooltip');
+    assert.ok(html.includes(`<span class="fd-note fd-topbar-help">${hint}</span>`), 'and shows it in the bar');
+  });
 });
 
 describe('ReloadResult', () => {

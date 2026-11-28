@@ -32,6 +32,16 @@ const logoLightSrc = './branding/logo-z2auto@2x.png';
 // overnight would otherwise keep saying "12 min ago" about a run from yesterday.
 const CLOCK_TICK_MS = 30_000;
 
+// What the console says about itself. The only product name a cold landing used to carry was the
+// wordmark's alt text, so a first-time reader met a dense table and had to infer the rest.
+const SHELL_INTRO =
+  'Automations and scenes for Zigbee2MQTT. An automation fires on a trigger; a scene sets a group of devices at once.';
+
+// "Reload" reads as "refresh the page" to most people and as a re-read of the YAML files to the ones
+// who know the engine, so the sentence states both halves, including what a bad definition costs.
+// It is the button's tooltip and the line beside it, so it is written once.
+const RELOAD_HINT = 'Reloads automations.yaml and scenes.yaml. Definitions that no longer validate are dropped.';
+
 const view = ref('automations');
 const selected = ref(undefined);
 // The automation whose detail was opened from the list. Going back re-mounts the list, which puts
@@ -310,7 +320,11 @@ onBeforeUnmount(() => {
           <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
         </svg>
       </button>
-      <button class="fd-btn fd-btn--sm" :disabled="busy" @click="reload">Reload from disk</button>
+      <button class="fd-btn fd-btn--sm" :disabled="busy" :title="RELOAD_HINT" @click="reload">Reload from disk</button>
+      <!-- The same sentence as the tooltip, in the bar: a tooltip is unreachable on touch and
+           invisible to someone who never hovers, and this is the one top-bar action that can lose
+           definitions. -->
+      <span class="fd-note fd-topbar-help">{{ RELOAD_HINT }}</span>
     </header>
 
     <nav class="fd-side" aria-label="Screens">
@@ -345,6 +359,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <main class="fd-main">
+      <p class="fd-intro">{{ SHELL_INTRO }}</p>
       <div v-if="error" class="fd-error fd-error--spaced" role="alert">{{ error }}</div>
       <div v-if="liveError" class="fd-error fd-error--spaced" role="alert">{{ liveError }}</div>
 
