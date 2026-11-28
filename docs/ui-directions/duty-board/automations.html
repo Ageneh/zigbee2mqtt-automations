@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Duty board — Automations</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+
+<header class="topbar">
+  <span class="brand">z2auto <small>console</small></span>
+  <span class="spacer"></span>
+  <span class="state">broker connected</span>
+  <button class="iconbtn" aria-label="Switch to the light theme" aria-pressed="false">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+    </svg>
+  </button>
+  <button class="btn"><span class="long">Reload from disk</span><span class="short">Reload</span></button>
+</header>
+
+<nav class="tabs" aria-label="Screens">
+  <a class="tab" href="automations.html" aria-current="page">Board</a>
+  <a class="tab" href="automation.html">Rule</a>
+  <a class="tab" href="scenes.html">Moments</a>
+  <a class="tab" href="events.html">Past</a>
+  <span class="spacer"></span>
+  <button class="btn btn--primary">New automation</button>
+</nav>
+
+<main>
+  <p class="intro">Automations and scenes for Zigbee2MQTT. An automation fires on a trigger; a scene sets a group of devices at once.</p>
+  <div class="screen-head">
+    <h1>Duty board</h1>
+    <span class="note">Tuesday 17 November, 12:04 · next 24 h and what just happened</span>
+  </div>
+
+  <div class="board" id="board">
+    <section class="lane" aria-labelledby="next-title">
+      <div class="lane-head"><h2 id="next-title">Next</h2><span class="count">6 scheduled</span><span class="spacer"></span><span class="note">times in Europe/Berlin</span></div>
+      <div class="rail">
+        <div class="now-marker">now · 12:04</div>
+        <div class="rail-item">
+          <span class="when">16:05<small>4 h</small></span><span class="dot dot--accent"></span>
+          <span class="what"><button>Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty</button>
+            <span class="sub"><span class="pill">inactive</span><span>won't fire until enabled</span></span>
+          </span>
+        </div>
+        <div class="rail-item">
+          <span class="when">16:20<small>4 h 16 m</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Porch light dusk to dawn</button>
+            <span class="sub"><span class="mono">sunset</span><span>· 1 action</span></span>
+          </span>
+        </div>
+        <div class="rail-item">
+          <span class="when">18:30<small>6 h</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Evening scene</button>
+            <span class="sub"><span class="mono">every day 18:30</span><span>· 3 actions</span><span class="pill pill--crit">last run failed</span></span>
+          </span>
+        </div>
+        <div class="rail-item">
+          <span class="when">00:00<small>12 h</small></span><span class="dot"></span>
+          <span class="what"><button>Kitchen ceiling off at midnight</button>
+            <span class="sub"><span class="mono">every day 00:00</span><span>· 1 action</span></span>
+          </span>
+        </div>
+        <div class="rail-item">
+          <span class="when">06:45<small>tomorrow</small></span><span class="dot"></span>
+          <span class="what"><button>Morning blinds</button>
+            <span class="sub"><span class="mono">every day 06:45</span><span>· 1 action</span></span>
+          </span>
+        </div>
+        <div class="rail-item">
+          <span class="when">08:30<small>Sun 22 Nov</small></span><span class="dot"></span>
+          <span class="what"><button>Weekend wake-up</button>
+            <span class="sub"><span class="mono">Saturday and Sunday</span><span>· 2 actions</span></span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <section class="lane" aria-labelledby="now-title">
+      <div class="lane-head"><h2 id="now-title">Just now</h2><span class="count">today</span></div>
+      <div class="rail">
+        <div class="rail-item">
+          <span class="when">11:14<small>51 min ago</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Hall lamp off when nobody home</button><span class="sub"><span class="pill pill--ok">ran</span><span>Hall lamp turn off</span></span></span>
+        </div>
+        <div class="rail-item">
+          <span class="when">07:12<small>4 h 52 m</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Hall light on motion</button><span class="sub"><span class="pill pill--ok">ran</span><span>Hall lamp turn on</span></span></span>
+        </div>
+        <div class="rail-item">
+          <span class="when">07:02<small>5 h</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Bathroom fan timer</button><span class="sub"><span class="pill pill--ok">ran</span><span>Bathroom fan turn off</span></span></span>
+        </div>
+        <div class="rail-item">
+          <span class="when">06:45<small>5 h 19 m</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Morning blinds</button><span class="sub"><span class="pill pill--ok">ran</span><span>Bedroom blinds open</span></span></span>
+        </div>
+        <div class="rail-item">
+          <span class="when">02:41<small>9 h 23 m</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Hallway night light</button><span class="sub"><span class="pill pill--ok">ran</span><span>Hall lamp turn on at 20 %</span></span></span>
+        </div>
+        <div class="rail-item">
+          <span class="when">00:00<small>12 h</small></span><span class="dot dot--ok"></span>
+          <span class="what"><button>Kitchen ceiling off at midnight</button><span class="sub"><span class="pill pill--ok">ran</span><span>Kitchen ceiling turn off</span></span></span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="roster" aria-labelledby="roster-title">
+    <div class="roster-head"><h2 id="roster-title">Roster</h2><span class="note">all 12 rules, by their next appearance · 6 wait on a device</span><button class="btn btn--primary">New automation</button></div>
+    <div class="roster-list">
+      <div class="roster-row"><span class="next">16:05<small>4 h</small></span><span class="name">Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty</span><span class="pill">inactive</span><span class="last">never run</span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Enable Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty"><i></i></button></div>
+      <div class="roster-row"><span class="next">16:20<small>4 h 16 m</small></span><span class="name">Porch light dusk to dawn</span><span class="pill pill--ok">active</span><span class="last">yesterday 16:22 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Porch light dusk to dawn"><i></i></button></div>
+      <div class="roster-row"><span class="next">18:30<small>6 h</small></span><span class="name">Evening scene</span><span class="pill pill--ok">active</span><span class="last">yesterday 18:30 · ran · error 18:31</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Evening scene"><i></i></button></div>
+      <div class="roster-row"><span class="next">00:00<small>12 h</small></span><span class="name">Kitchen ceiling off at midnight</span><span class="pill pill--ok">active</span><span class="last">today 00:00 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Kitchen ceiling off at midnight"><i></i></button></div>
+      <div class="roster-row"><span class="next">06:45<small>tomorrow</small></span><span class="name">Morning blinds</span><span class="pill pill--ok">active</span><span class="last">today 06:45 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Morning blinds"><i></i></button></div>
+      <div class="roster-row"><span class="next">08:30<small>Sun 22 Nov</small></span><span class="name">Weekend wake-up</span><span class="pill pill--ok">active</span><span class="last">today 08:30 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Weekend wake-up"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Hall light on motion</span><span class="pill pill--ok">active</span><span class="last">today 07:12 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Hall light on motion"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Hallway night light</span><span class="pill pill--ok">active</span><span class="last">today 02:41 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Hallway night light"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Bathroom fan timer</span><span class="pill pill--ok">active</span><span class="last">today 07:02 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Bathroom fan timer"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Hall lamp off when nobody home</span><span class="pill pill--ok">active</span><span class="last">today 11:14 · ran</span><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Disable Hall lamp off when nobody home"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Away mode</span><span class="pill">inactive</span><span class="last">Sun 15 Nov 09:00 · skipped</span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Enable Away mode"><i></i></button></div>
+      <div class="roster-row"><span class="next">on motion<small>no instant</small></span><span class="name">Guest room lamp</span><span class="pill">inactive</span><span class="last">never run</span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Enable Guest room lamp"><i></i></button></div>
+    </div>
+  </section>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Duty board — Moments</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+  <span class="brand">z2auto <small>console</small></span>
+  <span class="spacer"></span>
+  <span class="state">broker connected</span>
+  <button class="iconbtn" aria-label="Switch to the light theme" aria-pressed="false">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+    </svg>
+  </button>
+  <button class="btn"><span class="long">Reload from disk</span><span class="short">Reload</span></button>
+</header>
+
+<nav class="tabs" aria-label="Screens">
+  <a class="tab" href="automations.html">Board</a>
+  <a class="tab" href="automation.html">Rule</a>
+  <a class="tab" href="scenes.html" aria-current="page">Moments</a>
+  <a class="tab" href="events.html">Past</a>
+  <span class="spacer"></span>
+  <button class="btn btn--primary">New scene</button>
+</nav>
+
+<main id="main">
+  <p class="intro">A scene is a moment you press: a saved set of device commands. It has no trigger and no next fire, so it sits beside the board rather than on it.</p>
+  <div class="screen-head">
+    <h1>Moments</h1>
+    <span class="note">3 scenes · pressed, not scheduled</span>
+  </div>
+
+  <div class="moment-grid">
+    <article class="moment">
+      <header><h2>Evening</h2><span class="pill pill--crit">last run failed</span></header>
+      <p class="last">Last run yesterday 18:30 · 3 actions sent. Last error yesterday 18:31: Action 1 payload off is not a valid payload for “Hall lamp”.</p>
+      <div class="entries">
+        <div class="entry"><span class="entry-label">Entry 1</span><div class="entry-body"><span class="mono">Hall lamp</span> turn_on</div></div>
+        <div class="entry"><span class="entry-label">Entry 2</span><div class="entry-body"><span class="mono">Living room lamp</span> turn_on</div></div>
+        <div class="entry"><span class="entry-label">Entry 3</span><div class="entry-body"><span class="mono">TV plug</span> turn_off</div></div>
+      </div>
+      <div class="actions"><button class="btn btn--primary">Run</button><button class="btn">Edit</button><button class="btn btn--danger">Remove</button></div>
+    </article>
+
+    <article class="moment">
+      <header><h2>Movie</h2><span class="pill pill--ok">ran</span></header>
+      <p class="last">Last run Sun 15 Nov 20:10 · 2 actions sent.</p>
+      <div class="entries">
+        <div class="entry"><span class="entry-label">Entry 1</span><div class="entry-body"><span class="mono">Living room lamp</span> { "brightness": 102 }</div></div>
+        <div class="entry"><span class="entry-label">Entry 2</span><div class="entry-body"><span class="mono">TV plug</span> turn_on</div></div>
+      </div>
+      <div class="actions"><button class="btn btn--primary">Run</button><button class="btn">Edit</button><button class="btn btn--danger">Remove</button></div>
+    </article>
+
+    <article class="moment">
+      <header><h2>Away</h2><span class="pill pill--ok">ran</span></header>
+      <p class="last">Last run Sat 14 Nov 17:02 · 4 actions sent.</p>
+      <div class="entries">
+        <div class="entry"><span class="entry-label">Entry 1</span><div class="entry-body"><span class="mono">Hall lamp</span> turn_off</div></div>
+        <div class="entry"><span class="entry-label">Entry 2</span><div class="entry-body"><span class="mono">Kitchen ceiling</span> turn_off</div></div>
+        <div class="entry"><span class="entry-label">Entry 3</span><div class="entry-body"><span class="mono">Living room lamp</span> turn_off</div></div>
+        <div class="entry"><span class="entry-label">Entry 4</span><div class="entry-body"><span class="mono">Porch light</span> turn_off</div></div>
+      </div>
+      <div class="actions"><button class="btn btn--primary">Run</button><button class="btn">Edit</button><button class="btn btn--danger">Remove</button></div>
+    </article>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

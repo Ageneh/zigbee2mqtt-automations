@@ -1,0 +1,192 @@
+/*
+ * The console's design tokens, and the only file under `gui/src` that may hold a literal colour.
+ *
+ * The vocabulary is the Flight Deck console's: a near-black ground, four surface steps, hairlines
+ * instead of shadows, one accent that means "selected" or "press this", status colours for machine
+ * state only, and a 4 px space grid. Components read these names; a theme change is a change here
+ * and nowhere else.
+ *
+ * Two themes, both first class:
+ *
+ * - Dark is the default, declared on `:root`. It is what the console looks like in a dark room,
+ *   which is where a lighting console is read.
+ * - Light is declared on `:root[data-theme='light']`, so a person chooses it explicitly with the
+ *   control in the top bar. The system preference is deliberately not consulted: the console has a
+ *   dark default, and a machine set to light must not silently restyle the product.
+ *
+ * `gui/test/tokens.test.js` fails when the two blocks drift apart, when a contrast claim below
+ * stops holding in either theme, or when any other file under `gui/src` introduces a colour
+ * literal.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces: a five-step neutral ramp, very slightly cool. Depth is a step, not a shadow. */
+  --fd-bg: #08090b;
+  --fd-surface-1: #121417;
+  --fd-surface-2: #1b1e22;
+  --fd-surface-3: #262a2f;
+  --fd-surface-4: #32373d;
+
+  /* Hairlines. Panels are separated by light, not by shadow. */
+  --fd-line: rgba(255, 255, 255, 0.07);
+  --fd-line-strong: rgba(255, 255, 255, 0.14);
+  /* A control's own edge. 1.4.11 asks 3:1 of a control's boundary; the 14 % white above composites
+     to 1.50:1 on surface-1 and 1.55:1 on surface-2, so a text input had no visible edge at all.
+     This opaque grey measures 4.13:1 on surface-1, 3.74:1 on surface-2 and 3.23:1 on the
+     --fd-surface-3 a button sits on. Panels keep the hairline; only form controls take this. */
+  --fd-control-line: #6f7884;
+
+  /* Text: three steps only. */
+  --fd-text: #eceff3;
+  --fd-text-2: #98a1ab;
+  --fd-text-3: #7c848d;
+  --fd-text-on-accent: #ffffff;
+
+  /* Accent: one, meaning "selected" or "press this". */
+  --fd-accent: #266aea;
+  /* 4.80:1 for the white label, above the 4.5:1 the 12 px button text needs. The old #3878ee
+     measured 4.13:1. Lighter than --fd-accent, so the hover still reads as a lift. */
+  --fd-accent-hover: #326ce2;
+  --fd-accent-press: #1d58c7;
+  --fd-accent-soft: rgba(38, 106, 234, 0.16);
+  /* The focus ring is non-text: 1.4.11 asks 3:1 against the surface behind it. This opaque blue
+     measures 3.72:1 on --fd-surface-4 (the darkest surface) and 4.47:1 on --fd-surface-3. The
+     translucent 55 % form it replaces measured 1.8–2.2:1, and a solid --fd-accent only reaches
+     2.91:1 on surface-4, so the ring needs its own, lighter value rather than more alpha. */
+  --fd-accent-line: #5b8def;
+  --fd-accent-ink: #cfe0ff;
+
+  /* Semantic status: machine state only, always paired with its text. */
+  --fd-ok: #35c77b;
+  --fd-warn: #e9a13b;
+  --fd-crit: #e5484d;
+  --fd-ok-soft: rgba(53, 199, 123, 0.14);
+  --fd-ok-line: rgba(53, 199, 123, 0.35);
+  --fd-warn-soft: rgba(233, 161, 59, 0.14);
+  --fd-warn-line: rgba(233, 161, 59, 0.35);
+  --fd-crit-soft: rgba(229, 72, 77, 0.14);
+  --fd-crit-soft-hover: rgba(229, 72, 77, 0.22);
+  --fd-crit-line: rgba(229, 72, 77, 0.35);
+  --fd-crit-ink: #ff9ea1;
+  --fd-crit-deep: #a32328;
+
+  /* Scrims and row states. */
+  --fd-row-hover: rgba(255, 255, 255, 0.025);
+  --fd-scrim-bg: rgba(3, 4, 6, 0.72);
+
+  /* Shadows are reserved for what floats: dialogs and toasts. */
+  --fd-shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -14px rgba(0, 0, 0, 0.9);
+  --fd-shadow-pop: 0 18px 44px -12px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --fd-focus-ring: 0 0 0 2px var(--fd-bg), 0 0 0 4px var(--fd-accent-line);
+
+  /* The checkbox tick is a mask: only its alpha is used, and the glyph is painted with the
+     on-accent token. It lives here because it is a literal, and this is the only file allowed to
+     hold one. */
+  --fd-check-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* Type: one family; personality comes from the size/weight/tracking jumps. */
+  --fd-font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --fd-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+
+  --fd-size-micro: 10px;
+  --fd-size-meta: 11px;
+  --fd-size-sm: 12px;
+  --fd-size-body: 13px;
+  --fd-size-value: 15px;
+  --fd-size-title: 17px;
+  --fd-size-display: 24px;
+
+  --fd-track-micro: 0.09em;
+  --fd-leading-tight: 1.2;
+  --fd-leading: 1.5;
+
+  /* Radii: radius encodes scale; child radius = parent radius - inset padding. */
+  --fd-r-panel: 20px;
+  --fd-r-card: 14px;
+  --fd-r-control: 10px;
+  --fd-r-inset: 8px;
+  --fd-r-seg: 7px;
+  --fd-r-tag: 6px;
+  --fd-r-pill: 999px;
+
+  /* Space: 4 px base. */
+  --fd-1: 4px;
+  --fd-2: 8px;
+  --fd-3: 12px;
+  --fd-4: 16px;
+  --fd-5: 20px;
+  --fd-6: 24px;
+  --fd-8: 32px;
+  --fd-10: 40px;
+
+  /* Metrics. */
+  --fd-bw: 1px;
+  --fd-icon: 16px;
+  --fd-ctl-h: 34px;
+  --fd-ctl-h-sm: 28px;
+  --fd-side-w: 208px;
+  --fd-topbar-h: 56px;
+  --fd-statusbar-h: 30px;
+
+  /* Motion: 110 ms for a state change, 180 ms for something that arrives. */
+  --fd-fast: 110ms cubic-bezier(0.2, 0, 0.2, 1);
+  --fd-med: 180ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+/*
+ * Light theme. The same roles, inverted: the ground is the page, the panels are white, and the
+ * status colours darken so that 11 px text on their soft backgrounds still clears AA.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --fd-bg: #eef1f0;
+  --fd-surface-1: #fbfcfc;
+  --fd-surface-2: #f3f6f5;
+  --fd-surface-3: #e4e9e8;
+  --fd-surface-4: #d2dad8;
+
+  --fd-line: rgba(19, 27, 26, 0.1);
+  --fd-line-strong: rgba(19, 27, 26, 0.18);
+  /* 4.55:1 on surface-1, 4.15:1 on surface-2 and 3.77:1 on surface-3. */
+  --fd-control-line: #6b7674;
+
+  --fd-text: #131b1a;
+  /* 7.6:1 on surface-2, 7.9:1 on surface-1. */
+  --fd-text-2: #465350;
+  /* 5.0:1 on surface-2; used for captions only. */
+  --fd-text-3: #5f6b69;
+  --fd-text-on-accent: #ffffff;
+
+  /* 5.59:1 for the white label; the hover is lighter and still clears 4.5:1. */
+  --fd-accent: #0d737d;
+  --fd-accent-hover: #117f8a;
+  --fd-accent-press: #0a636c;
+  --fd-accent-soft: rgba(13, 115, 125, 0.12);
+  /* 3.93:1 on surface-4 and 4.6:1 on surface-3. */
+  --fd-accent-line: #0d737d;
+  /* 7.1:1 on surface-1. */
+  --fd-accent-ink: #0b5f68;
+
+  --fd-ok: #1f6b3f;
+  --fd-warn: #7a5200;
+  --fd-crit: #a52f26;
+  --fd-ok-soft: rgba(31, 107, 63, 0.12);
+  --fd-ok-line: rgba(31, 107, 63, 0.35);
+  --fd-warn-soft: rgba(122, 82, 0, 0.12);
+  --fd-warn-line: rgba(122, 82, 0, 0.35);
+  --fd-crit-soft: rgba(165, 47, 38, 0.1);
+  --fd-crit-soft-hover: rgba(165, 47, 38, 0.18);
+  --fd-crit-line: rgba(165, 47, 38, 0.35);
+  --fd-crit-ink: #8f231b;
+  --fd-crit-deep: #8f231b;
+
+  --fd-row-hover: rgba(19, 27, 26, 0.035);
+  --fd-scrim-bg: rgba(19, 27, 26, 0.45);
+
+  --fd-shadow-panel: 0 1px 2px rgba(19, 27, 26, 0.07), 0 12px 32px -18px rgba(19, 27, 26, 0.18);
+  --fd-shadow-pop: 0 18px 44px -12px rgba(19, 27, 26, 0.22), 0 0 0 1px rgba(19, 27, 26, 0.08);
+  --fd-focus-ring: 0 0 0 2px var(--fd-surface-1), 0 0 0 4px var(--fd-accent-line);
+}

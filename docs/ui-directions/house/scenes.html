@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>House — Scenes</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+  <span class="brand">z2auto <small>console</small></span>
+  <span class="spacer"></span>
+  <span class="state">broker connected</span>
+  <button class="iconbtn" aria-label="Switch to the light theme" aria-pressed="false">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+    </svg>
+  </button>
+  <button class="btn"><span class="long">Reload from disk</span><span class="short">Reload</span></button>
+</header>
+
+<nav class="devicebar" aria-label="Rooms">
+  <a class="chip" href="automations.html">The house</a>
+  <a class="chip is-selected" aria-current="page" href="scenes.html">Scenes</a>
+  <a class="chip" href="events.html">Events</a>
+</nav>
+
+<main id="main">
+  <p class="intro">A scene sets a group of devices at once. Here a scene is shown as the devices it sets, not as a separate list of commands.</p>
+  <div class="screen-head">
+    <h1>Scenes</h1>
+    <span class="note">3 scenes · 8 device settings</span>
+    <span class="spacer"></span>
+    <button class="btn btn--primary">New scene</button>
+  </div>
+
+  <div class="scene-grid">
+    <article class="scene-card">
+      <header>
+        <h2>Evening</h2>
+        <span class="pill pill--crit">last run failed</span>
+      </header>
+      <div class="scene-devices" aria-label="Devices this scene sets">
+        <span class="chip"><span class="dot"></span>Hall lamp</span>
+        <span class="chip"><span class="dot"></span>Living room lamp</span>
+        <span class="chip"><span class="dot dot--idle"></span>TV plug</span>
+      </div>
+      <p class="scene-meta">Last run yesterday 18:30 · 3 actions sent. Last error yesterday 18:31: Action 1 payload off is not a valid payload for “Hall lamp”.</p>
+      <div class="card mt-3">
+        <h3>What it sets</h3>
+        <div class="entry"><span class="entry-label">Hall lamp</span><div class="entry-body">turn_on</div></div>
+        <div class="entry"><span class="entry-label">Living room lamp</span><div class="entry-body">turn_on</div></div>
+        <div class="entry"><span class="entry-label">TV plug</span><div class="entry-body">turn_off</div></div>
+      </div>
+      <div class="actions">
+        <button class="btn btn--primary">Run</button>
+        <button class="btn">Edit</button>
+        <button class="btn btn--danger">Remove</button>
+      </div>
+    </article>
+
+    <article class="scene-card">
+      <header><h2>Movie</h2><span class="pill pill--ok">ran</span></header>
+      <div class="scene-devices" aria-label="Devices this scene sets">
+        <span class="chip"><span class="dot"></span>Living room lamp</span>
+        <span class="chip"><span class="dot"></span>TV plug</span>
+      </div>
+      <p class="scene-meta">Last run Sun 15 Nov 20:10 · 2 actions sent.</p>
+      <div class="card mt-3">
+        <h3>What it sets</h3>
+        <div class="entry"><span class="entry-label">Living room lamp</span><div class="entry-body">{ "brightness": 102 }</div></div>
+        <div class="entry"><span class="entry-label">TV plug</span><div class="entry-body">turn_on</div></div>
+      </div>
+      <div class="actions"><button class="btn btn--primary">Run</button><button class="btn">Edit</button><button class="btn btn--danger">Remove</button></div>
+    </article>
+
+    <article class="scene-card">
+      <header><h2>Away</h2><span class="pill pill--ok">ran</span></header>
+      <div class="scene-devices" aria-label="Devices this scene sets">
+        <span class="chip"><span class="dot"></span>Hall lamp</span>
+        <span class="chip"><span class="dot"></span>Kitchen ceiling</span>
+        <span class="chip"><span class="dot"></span>Living room lamp</span>
+        <span class="chip"><span class="dot"></span>Porch light</span>
+      </div>
+      <p class="scene-meta">Last run Sat 14 Nov 17:02 · 4 actions sent.</p>
+      <div class="card mt-3">
+        <h3>What it sets</h3>
+        <div class="entry"><span class="entry-label">Hall lamp</span><div class="entry-body">turn_off</div></div>
+        <div class="entry"><span class="entry-label">Kitchen ceiling</span><div class="entry-body">turn_off</div></div>
+        <div class="entry"><span class="entry-label">Living room lamp</span><div class="entry-body">turn_off</div></div>
+        <div class="entry"><span class="entry-label">Porch light</span><div class="entry-body">turn_off</div></div>
+      </div>
+      <div class="actions"><button class="btn btn--primary">Run</button><button class="btn">Edit</button><button class="btn btn--danger">Remove</button></div>
+    </article>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

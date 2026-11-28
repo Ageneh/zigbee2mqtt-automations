@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>House — Events</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+  <span class="brand">z2auto <small>console</small></span>
+  <span class="spacer"></span>
+  <span class="state">broker connected</span>
+  <button class="iconbtn" aria-label="Switch to the light theme" aria-pressed="false">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+    </svg>
+  </button>
+  <button class="btn"><span class="long">Reload from disk</span><span class="short">Reload</span></button>
+</header>
+
+<nav class="devicebar" aria-label="Rooms">
+  <a class="chip" href="automations.html">The house</a>
+  <a class="chip" href="scenes.html">Scenes</a>
+  <a class="chip is-selected" aria-current="page" href="events.html">Events</a>
+</nav>
+
+<main id="main">
+  <p class="intro">Every record, with the device it acted on. The feed is the house's history, so it is read per device as well as per rule.</p>
+  <div class="screen-head">
+    <h1>Events</h1>
+    <span class="note">14 records over two days. Newest first.</span>
+    <span class="spacer"></span>
+  </div>
+
+  <div class="event-tools">
+    <select class="select" aria-label="Filter by device">
+      <option>All devices</option>
+      <option>Hall lamp</option>
+      <option>Hall motion</option>
+      <option>Bedroom blinds</option>
+    </select>
+    <select class="select" aria-label="Filter by automation">
+      <option>All automations</option>
+      <option>Hall light on motion</option>
+      <option>Evening scene</option>
+    </select>
+    <select class="select" aria-label="Filter by type">
+      <option>All events</option>
+      <option>ran</option>
+      <option>error</option>
+    </select>
+  </div>
+
+  <div class="feed" aria-label="Event feed">
+    <div class="day">Today · Tuesday 17 November</div>
+    <div class="event-row">
+      <span class="time">11:14</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Hall lamp off when nobody home<span class="chip">Hall lamp</span></span>
+      <span class="line">Hall lamp turn off</span>
+    </div>
+    <div class="event-row">
+      <span class="time">07:12</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Hall light on motion<span class="chip">Hall lamp</span></span>
+      <span class="line">Hall lamp turn on</span>
+    </div>
+    <div class="event-row">
+      <span class="time">07:12</span>
+      <span class="type"><span class="pill">triggered</span></span>
+      <span class="name">Hall light on motion<span class="chip">Hall motion</span></span>
+      <span class="line">Hall motion occupancy true</span>
+    </div>
+    <div class="event-row">
+      <span class="time">07:02</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Bathroom fan timer<span class="chip">Bathroom fan</span></span>
+      <span class="line">Bathroom fan turn off</span>
+    </div>
+    <div class="event-row">
+      <span class="time">06:45</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Morning blinds<span class="chip">Bedroom blinds</span></span>
+      <span class="line">Bedroom blinds open</span>
+    </div>
+    <div class="event-row">
+      <span class="time">02:41</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Hallway night light<span class="chip">Hall lamp</span></span>
+      <span class="line">Hall lamp turn on at 20 %</span>
+    </div>
+    <div class="event-row">
+      <span class="time">00:00</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Kitchen ceiling off at midnight<span class="chip">Kitchen ceiling</span></span>
+      <span class="line">Kitchen ceiling turn off</span>
+    </div>
+
+    <div class="day">Yesterday · Monday 16 November</div>
+    <div class="event-row">
+      <span class="time">18:31</span>
+      <span class="type"><span class="pill pill--crit">error</span></span>
+      <span class="name">Evening scene<span class="chip">Hall lamp</span></span>
+      <span class="line">Action 1 payload off is not a valid payload for “Hall lamp”</span>
+    </div>
+    <div class="event-row">
+      <span class="time">18:30</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Evening scene<span class="chip">Hall lamp</span><span class="chip">Living room lamp</span><span class="chip">TV plug</span></span>
+      <span class="line">Hall lamp turn on; Living room lamp turn on; TV plug turn off</span>
+    </div>
+    <div class="event-row">
+      <span class="time">16:22</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Porch light dusk to dawn<span class="chip">Porch light</span></span>
+      <span class="line">Porch light turn on</span>
+    </div>
+    <div class="event-row">
+      <span class="time">08:30</span>
+      <span class="type"><span class="pill pill--ok">ran</span></span>
+      <span class="name">Weekend wake-up<span class="chip">Bedroom blinds</span><span class="chip">Kitchen ceiling</span></span>
+      <span class="line">Bedroom blinds open; Kitchen ceiling turn on</span>
+    </div>
+    <div class="event-row">
+      <span class="time">07:14</span>
+      <span class="type"><span class="pill pill--warn">conditions not met</span></span>
+      <span class="name">Away mode<span class="chip">Hall motion</span></span>
+      <span class="line">Condition 1 not met: Hall motion occupancy is true</span>
+    </div>
+    <div class="event-row">
+      <span class="time">06:50</span>
+      <span class="type"><span class="pill pill--warn">missed</span></span>
+      <span class="name">Morning blinds<span class="chip">Bedroom blinds</span></span>
+      <span class="line">time 06:45:00 was due at 06:45 and was skipped as missed; the action did not run</span>
+    </div>
+    <div class="event-row">
+      <span class="time">02:41</span>
+      <span class="type"><span class="pill">not armed</span></span>
+      <span class="name">Porch light dusk to dawn<span class="chip">Porch light</span></span>
+      <span class="line">sunset is not armed today</span>
+    </div>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Idea B — House</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+<style>
+  .index-list { margin: var(--fd-4) 0 0; padding: 0; list-style: none; display: grid; gap: var(--fd-2); }
+  .index-list a { display: flex; justify-content: space-between; gap: var(--fd-3); padding: var(--fd-3) var(--fd-4); border: var(--fd-bw) solid var(--fd-line); border-radius: var(--fd-r-card); background: var(--fd-surface-1); color: var(--fd-text); text-decoration: none; }
+  .index-list a:hover { background: var(--fd-surface-2); }
+  .index-list span { color: var(--fd-text-3); font-size: var(--fd-size-sm); }
+  .premise { margin: var(--fd-4) 0; padding: var(--fd-4); border-left: 3px solid var(--fd-accent); background: var(--fd-surface-1); border-radius: var(--fd-r-card); font-size: var(--fd-size-value); max-width: 70ch; }
+  .section-title { margin: var(--fd-8) 0 var(--fd-3); font-size: var(--fd-size-title); font-weight: 650; }
+  .notes { color: var(--fd-text-2); max-width: 72ch; }
+  .notes li { margin-bottom: var(--fd-2); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+  <span class="brand">z2auto <small>ui directions</small></span>
+  <span class="spacer"></span>
+  <a class="btn" href="../README.md">All ideas</a>
+</header>
+
+<main id="main">
+  <div class="screen-head"><h1>Idea B — House</h1><span class="note">device first · rule second</span></div>
+  <p class="premise">The console is the house's devices; an automation is a rule attached to the devices it touches, so you find a rule through the device that did not work.</p>
+
+  <ul class="index-list">
+    <li><a href="automations.html"><b>Automations</b><span>device map by room + the selected device's rules</span></a></li>
+    <li><a href="automation.html"><b>Automation detail with editor</b><span>one rule open inside its device</span></a></li>
+    <li><a href="scenes.html"><b>Scenes</b><span>each scene as the devices it sets</span></a></li>
+    <li><a href="events.html"><b>Live event feed</b><span>records tagged with the device acted on</span></a></li>
+  </ul>
+
+  <div class="notes">
+    <h2 class="section-title">What this idea changes</h2>
+    <ul>
+      <li>There is no flat automations list. The list is always the set of rules attached to a chosen device, so the first question is "which device?", not "which rule?".</li>
+      <li>Rooms are the top grouping; the device panel is the second column at desktop and the second block on a phone.</li>
+      <li>Scenes are shown as device sets, because a scene is a saved list of device commands.</li>
+      <li>The material is unchanged: <code>tokens.css</code> is a verbatim copy of <code>gui/src/styles/tokens.css</code>. No colour literal appears in <code>styles.css</code>.</li>
+      <li>Same fixture content as ideas A and C: see <a href="../content.md">content.md</a>.</li>
+    </ul>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

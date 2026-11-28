@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Idea A — Register</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+<style>
+  .index-list { margin: var(--fd-4) 0 0; padding: 0; list-style: none; display: grid; gap: var(--fd-2); }
+  .index-list a { display: flex; justify-content: space-between; gap: var(--fd-3); padding: var(--fd-3) var(--fd-4); border: var(--fd-bw) solid var(--fd-line); border-radius: var(--fd-r-card); background: var(--fd-surface-1); color: var(--fd-text); text-decoration: none; }
+  .index-list a:hover { background: var(--fd-surface-2); }
+  .index-list span { color: var(--fd-text-3); font-size: var(--fd-size-sm); }
+  .premise { margin: var(--fd-4) 0; padding: var(--fd-4); border-left: 3px solid var(--fd-accent); background: var(--fd-surface-1); border-radius: var(--fd-r-card); font-size: var(--fd-size-value); max-width: 70ch; }
+  .section-title { margin: var(--fd-8) 0 var(--fd-3); font-size: var(--fd-size-title); font-weight: 650; }
+  .states { display: grid; gap: var(--fd-2); margin: var(--fd-3) 0 var(--fd-4); max-width: 72ch; }
+  .state-note { padding: var(--fd-3) var(--fd-4); border: var(--fd-bw) solid var(--fd-line); border-radius: var(--fd-r-card); background: var(--fd-surface-1); color: var(--fd-text-2); font-size: var(--fd-size-sm); }
+  .state-note b { display: block; margin-bottom: var(--fd-1); color: var(--fd-text); font-size: var(--fd-size-micro); letter-spacing: var(--fd-track-micro); text-transform: uppercase; }
+  .notes { color: var(--fd-text-2); max-width: 72ch; }
+  .notes li { margin-bottom: var(--fd-2); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+  <span class="brand">z2auto <small>ui directions</small></span>
+  <span class="spacer"></span>
+  <a class="btn" href="../README.md">All ideas</a>
+</header>
+
+<main id="main">
+  <div class="screen-head"><h1>Idea A — Register</h1><span class="note">one surface · in-place expansion</span></div>
+  <p class="premise">The console is one register of rules; opening a rule expands it where it sits, and scenes and events are the same register under another lens.</p>
+
+  <ul class="index-list">
+    <li><a href="automations.html"><b>Automations</b><span>12 rows, one register</span></a></li>
+    <li><a href="automation.html"><b>Automation detail with editor</b><span>expanded in place</span></a></li>
+    <li><a href="scenes.html"><b>Scenes</b><span>the same register, scenes lens</span></a></li>
+    <li><a href="events.html"><b>Live event feed</b><span>the same register, ordered by time</span></a></li>
+  </ul>
+
+  <h2 class="section-title">States the register must show</h2>
+  <p class="notes">The four screens are drawn loaded. These are the sentences the same register must show instead of rows, and they are the console's own copy, unchanged.</p>
+  <div class="states">
+    <div class="state-note"><b>Loading</b>Loading automations…</div>
+    <div class="state-note"><b>Offline</b>The console hasn't heard from Zigbee2MQTT yet. The list appears as soon as it publishes the automations.</div>
+    <div class="state-note"><b>Empty</b>automations.yaml has no automations yet. Press “New automation” to create one.</div>
+    <div class="state-note"><b>Stale</b>The state shown is the last known one: the console lost the live stream and has not reconnected.</div>
+  </div>
+
+  <div class="notes">
+    <h2 class="section-title">What this idea changes</h2>
+    <ul>
+      <li>There is no navigation between screens. The lens bar changes what the one register lists; nothing is pushed and nothing is popped.</li>
+      <li>A rule is never a page. Its detail and its editor open inside its own row, so the neighbouring rules stay visible and "back" is not a place to return to.</li>
+      <li>The material is unchanged: <code>tokens.css</code> is a verbatim copy of <code>gui/src/styles/tokens.css</code>. No colour literal appears in <code>styles.css</code>.</li>
+      <li>Same fixture content as ideas B and C: see <a href="../content.md">content.md</a>.</li>
+    </ul>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+</body>
+</html>

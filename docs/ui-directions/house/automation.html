@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>House — Hall light on motion</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<a class="skip" href="#panel">Skip to the rule</a>
+
+<header class="topbar">
+  <span class="brand">z2auto <small>console</small></span>
+  <span class="spacer"></span>
+  <span class="state">broker connected</span>
+  <button class="iconbtn" aria-label="Switch to the light theme" aria-pressed="false">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
+    </svg>
+  </button>
+  <button class="btn"><span class="long">Reload from disk</span><span class="short">Reload</span></button>
+</header>
+
+<nav class="devicebar" aria-label="Rooms">
+  <a class="chip" href="automations.html">The house</a>
+  <a class="chip is-selected" aria-current="page" href="#hall">Hall</a>
+  <a class="chip" href="#kitchen">Kitchen</a>
+  <a class="chip" href="#living">Living room</a>
+  <a class="chip" href="#bedroom">Bedroom</a>
+  <a class="chip" href="#bathroom">Bathroom</a>
+  <a class="chip" href="#porch">Porch</a>
+  <a class="chip" href="#guest">Guest room</a>
+  <a class="chip" href="scenes.html">Scenes</a>
+  <a class="chip" href="events.html">Events</a>
+</nav>
+
+<main>
+  <p class="intro">Automations and scenes for Zigbee2MQTT. An automation fires on a trigger; a scene sets a group of devices at once.</p>
+  <div class="screen-head">
+    <h1>Hall lamp</h1>
+    <span class="note">6 rules touch this device. One is open.</span>
+    <span class="spacer"></span>
+    <button class="btn btn--primary">New rule on this device</button>
+  </div>
+
+  <div class="house">
+    <section class="map" aria-label="Devices by room">
+      <div class="room">
+        <div class="room-head"><h2>Hall</h2><span class="count">2 devices</span></div>
+        <div class="device-grid">
+          <button class="device is-selected" aria-pressed="true">
+            <span class="device-top"><span class="dot"></span><span class="device-name">Hall lamp</span></span>
+            <span class="device-model">IKEA LED1545G12</span>
+            <span class="caps"><span class="tag">state</span><span class="tag">brightness</span></span>
+            <span class="device-rules"><b>6 rules</b> touch this device</span>
+          </button>
+          <button class="device" aria-pressed="false">
+            <span class="device-top"><span class="dot"></span><span class="device-name">Hall motion</span></span>
+            <span class="device-model">Xiaomi RTCGQ11LM</span>
+            <span class="caps"><span class="tag">occupancy</span><span class="tag">illuminance</span><span class="tag">battery</span></span>
+            <span class="device-rules"><b>5 rules</b> touch this device</span>
+          </button>
+        </div>
+      </div>
+      <div class="room">
+        <div class="room-head"><h2>Other rooms</h2><span class="count">11 devices</span></div>
+        <div class="device-grid">
+          <button class="device"><span class="device-top"><span class="device-name">Kitchen</span></span><span class="device-model">2 devices · 2 rules</span></button>
+          <button class="device"><span class="device-top"><span class="device-name">Living room</span></span><span class="device-model">3 devices · 1 rule</span></button>
+          <button class="device"><span class="device-top"><span class="device-name">Bedroom</span></span><span class="device-model">2 devices · 3 rules</span></button>
+          <button class="device"><span class="device-top"><span class="device-name">Bathroom</span></span><span class="device-model">2 devices · 1 rule</span></button>
+          <button class="device"><span class="device-top"><span class="device-name">Porch</span></span><span class="device-model">1 device · 1 rule</span></button>
+          <button class="device"><span class="device-top"><span class="device-name">Guest room</span></span><span class="device-model">1 device · 1 rule</span></button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel" aria-labelledby="panel-title">
+      <div class="panel-head">
+        <div class="row">
+          <span class="dot dot--lg"></span>
+          <h2 id="panel-title">Hall lamp</h2>
+          <span class="pill pill--ok">on · 80 %</span>
+        </div>
+        <div class="sub">IKEA LED1545G12 · 0x00158d0000000001</div>
+        <div class="caps"><span class="tag">state</span><span class="tag">brightness</span></div>
+      </div>
+      <div class="panel-body">
+        <div class="panel-label">Rules on this device · 6</div>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="true" aria-controls="r1" data-toggle>
+            <span class="rule-name">Hall light on motion</span>
+            <span class="pill pill--ok">active</span>
+            <span class="rule-meta">last 07:12</span>
+          </button>
+          <div class="rule-detail" id="r1">
+            <div class="detail-actions">
+              <button class="btn">Disable</button>
+              <button class="btn">Test</button>
+              <button class="btn">Run now</button>
+              <button class="btn btn--primary" aria-pressed="true">Editing</button>
+            </div>
+            <section class="editor" aria-labelledby="editor-title">
+              <div class="editor-head">
+                <h3 id="editor-title">Edit “Hall light on motion”</h3>
+                <span class="muted">Saves to automations.yaml</span>
+              </div>
+              <p class="error-note" role="alert">A save rewrites automations.yaml: comments in the file do not survive a console write.</p>
+
+              <label class="field"><span>Name</span><input value="Hall light on motion" /></label>
+              <div class="field-row">
+                <label class="field"><span>Active</span><select><option>Active</option><option>Inactive</option></select></label>
+                <label class="field"><span>Run once</span><select><option>Runs every time</option><option>Runs once, then stops</option></select></label>
+              </div>
+
+              <div class="editor-card">
+                <header>Trigger 1 · state change <button class="btn btn--quiet" aria-label="Remove trigger 1">Remove</button></header>
+                <div class="field-row">
+                  <label class="field"><span>Entity</span><select><option>Hall motion</option><option>Hall lamp</option></select></label>
+                  <label class="field"><span>Attribute</span><select><option>occupancy</option><option>illuminance</option></select></label>
+                </div>
+                <label class="field"><span>Equals</span><input value="true" /></label>
+              </div>
+
+              <div class="editor-card">
+                <header>Condition 1 · entity state <button class="btn btn--quiet" aria-label="Remove condition 1">Remove</button></header>
+                <div class="field-row">
+                  <label class="field"><span>Entity</span><select><option>Hall lamp</option><option>Hall motion</option></select></label>
+                  <label class="field"><span>State</span><select><option>OFF</option><option>ON</option></select></label>
+                </div>
+              </div>
+
+              <div class="editor-card">
+                <header>Action 1 · device <button class="btn btn--quiet" aria-label="Remove action 1">Remove</button></header>
+                <div class="field-row">
+                  <label class="field"><span>Entity</span><select><option>Hall lamp</option><option>Hall motion</option></select></label>
+                  <label class="field"><span>Payload</span><select><option>turn_on</option><option>turn_off</option><option>toggle</option></select></label>
+                </div>
+              </div>
+
+              <div class="detail-actions">
+                <button class="btn">Add trigger</button><button class="btn">Add condition</button><button class="btn">Add action</button>
+              </div>
+              <div class="editor-foot">
+                <button class="btn">Cancel</button>
+                <button class="btn btn--primary">Save</button>
+              </div>
+            </section>
+
+            <div class="card">
+              <h3>Definition</h3>
+              <div class="entry"><span class="entry-label">Trigger</span><div class="entry-body"><span class="mono">Hall motion</span> occupancy is true</div></div>
+              <div class="entry"><span class="entry-label">Condition</span><div class="entry-body"><span class="mono">Hall lamp</span> state is OFF</div></div>
+              <div class="entry"><span class="entry-label">Action</span><div class="entry-body"><span class="mono">Hall lamp</span> turn on</div></div>
+            </div>
+            <div class="card">
+              <h3>Next fire</h3>
+              <p class="muted">Fires on a state change. There is no scheduled instant to show.</p>
+            </div>
+            <div class="card">
+              <h3>History</h3>
+              <div class="feed-item"><span class="time">07:12</span><span class="pill pill--ok">ran</span><span>Hall lamp turn on</span></div>
+              <div class="feed-item"><span class="time">07:12</span><span class="pill">triggered</span><span>Hall motion occupancy true</span></div>
+            </div>
+
+
+          </div>
+        </article>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="false" aria-controls="r2" data-toggle>
+            <span class="rule-name">Evening scene</span><span class="pill pill--ok">active</span><span class="rule-meta">next 18:30</span>
+          </button>
+          <div class="rule-detail" id="r2" hidden>
+            <div class="detail-actions"><button class="btn">Disable</button><button class="btn">Test</button><button class="btn">Run now</button><button class="btn btn--primary">Edit</button></div>
+            <p class="muted">1 trigger (time 18:30) · 3 actions. Last error yesterday 18:31: Action 1 payload off is not a valid payload for “Hall lamp”.</p>
+          </div>
+        </article>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="false" aria-controls="r3" data-toggle>
+            <span class="rule-name">Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty</span><span class="pill">inactive</span><span class="rule-meta">disabled</span>
+          </button>
+          <div class="rule-detail" id="r3" hidden>
+            <div class="detail-actions"><button class="btn">Enable</button><button class="btn">Test</button><button class="btn">Run now</button><button class="btn btn--primary">Edit</button></div>
+            <p class="muted">1 trigger · 2 conditions · 1 action on Bedroom ceiling.</p>
+          </div>
+        </article>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="false" aria-controls="r4" data-toggle>
+            <span class="rule-name">Hallway night light</span><span class="pill pill--ok">active</span><span class="rule-meta">last 02:41</span>
+          </button>
+          <div class="rule-detail" id="r4" hidden>
+            <div class="detail-actions"><button class="btn">Disable</button><button class="btn">Test</button><button class="btn">Run now</button><button class="btn btn--primary">Edit</button></div>
+            <p class="muted">1 trigger · 1 action (Hall lamp at 20 %). Last record: today 02:41 · ran.</p>
+          </div>
+        </article>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="false" aria-controls="r6" data-toggle>
+            <span class="rule-name">Away mode</span><span class="pill">inactive</span><span class="rule-meta">last Sun 09:00</span>
+          </button>
+          <div class="rule-detail" id="r6" hidden>
+            <div class="detail-actions"><button class="btn">Enable</button><button class="btn">Test</button><button class="btn">Run now</button><button class="btn btn--primary">Edit</button></div>
+            <p class="muted">1 trigger · 1 condition · 2 actions. Last record: Sun 15 Nov 09:00 · skipped.</p>
+          </div>
+        </article>
+
+        <article class="rule">
+          <button class="rule-head" aria-expanded="false" aria-controls="r12" data-toggle>
+            <span class="rule-name">Hall lamp off when nobody home</span><span class="pill pill--ok">active</span><span class="rule-meta">last 11:14</span>
+          </button>
+          <div class="rule-detail" id="r12" hidden>
+            <div class="detail-actions"><button class="btn">Disable</button><button class="btn">Test</button><button class="btn">Run now</button><button class="btn btn--primary">Edit</button></div>
+            <p class="muted">1 trigger · 1 condition · 1 action. Last record: today 11:14 · ran.</p>
+          </div>
+        </article>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<footer class="statusbar" aria-label="Connection status">
+  <span><b>broker</b> connected</span>
+  <span class="wide"><b>base topic</b> zigbee2mqtt</span>
+  <span><b>devices</b> 13</span>
+  <span><b>automations</b> 12</span>
+  <span><b>scenes</b> 3</span>
+  <span class="wide"><b>state</b> live</span>
+</footer>
+
+<script>
+document.querySelectorAll('[data-toggle]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    const open = button.getAttribute('aria-expanded') === 'true';
+    button.setAttribute('aria-expanded', String(!open));
+    panel.hidden = open;
+  });
+});
+</script>
+</body>
+</html>
