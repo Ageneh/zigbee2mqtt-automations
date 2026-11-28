@@ -55,11 +55,13 @@ a {
 
 .fd-shell {
   display: grid;
-  grid-template-columns: var(--fd-side-w) 1fr;
-  /* `auto` for the top bar, not the topbar height: the bar wraps at narrow widths, and a fixed row
-     would clip the second line instead of growing. The bar keeps its height through min-height.
-     The third row is the status bar, which spans both columns. */
-  grid-template-rows: auto 1fr auto;
+  /* One column: the register is the page. The lens bar is the shell's only navigation, so there is
+     no sidebar to give width to. */
+  grid-template-columns: 1fr;
+  /* `auto` for the top bar and the lens bar, not fixed heights: both wrap at narrow widths, and a
+     fixed row would clip the second line instead of growing. The 1fr row is the scrollable content;
+     the last row is the status strip. */
+  grid-template-rows: auto auto 1fr auto;
   min-height: 100vh;
 }
 
@@ -153,13 +155,36 @@ a {
   color: var(--fd-crit-ink);
 }
 
+/* The lens bar: the register's one navigation, a row of lenses above the page rather than a
+   sidebar beside it. A lens changes what the same register is ordered by; it never leaves the
+   page. `fd-side` keeps its name so the narrow-screen rule and the touch-target rule still find
+   the shell's navigation. */
 .fd-side {
-  border-right: var(--fd-bw) solid var(--fd-line);
-  padding: var(--fd-4) var(--fd-3);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+  padding: var(--fd-2) var(--fd-6);
   display: flex;
-  flex-direction: column;
-  gap: var(--fd-1);
+  flex-direction: row;
+  align-items: center;
+  gap: var(--fd-3);
   background: var(--fd-surface-1);
+}
+
+.fd-lens {
+  display: inline-flex;
+  gap: var(--fd-1);
+  padding: var(--fd-1);
+  border: var(--fd-bw) solid var(--fd-line);
+  border-radius: var(--fd-r-pill);
+  background: var(--fd-surface-2);
+}
+
+/* The count beside a lens is a fact about that lens's register, in mono like every other count. */
+.fd-count {
+  margin-left: 6px;
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-size-micro);
+  font-weight: 500;
+  opacity: 0.75;
 }
 
 .fd-nav {
@@ -186,6 +211,26 @@ a {
 .fd-nav[aria-current='true'] {
   background: var(--fd-accent-soft);
   color: var(--fd-accent-ink);
+}
+
+/* A lens tab is a pill inside the lens group, and the current one is filled: the register is one
+   surface, so "which reading am I in" is a filled tab, not a sidebar highlight. Declared after the
+   base `.fd-nav` rules so the control vocabulary test still reads the base rule first. */
+.fd-lens .fd-nav {
+  height: var(--fd-ctl-h-sm);
+  padding: 0 var(--fd-4);
+  border-radius: var(--fd-r-pill);
+  font-size: var(--fd-size-sm);
+  font-weight: 600;
+}
+
+.fd-lens .fd-nav[aria-current='true'] {
+  background: var(--fd-accent);
+  color: var(--fd-text-on-accent);
+}
+
+.fd-lens .fd-nav[aria-current='true']:hover {
+  background: var(--fd-accent-hover);
 }
 
 .fd-nav:focus-visible {
@@ -829,6 +874,55 @@ a {
   overflow: auto;
 }
 
+/* --- the register ------------------------------------------------------------------------ */
+
+/* The console is one register of rules: the table is drawn as that register, a bordered sheet of
+   rows rather than a boxed panel. Depth is the sheet's own edge, and a row's hover is the light
+   lift the rest of the console uses. */
+.fd-register {
+  border: var(--fd-bw) solid var(--fd-line);
+  border-radius: var(--fd-r-panel);
+  background: var(--fd-surface-1);
+  box-shadow: var(--fd-shadow-panel);
+}
+
+.fd-register .fd-table td {
+  padding: var(--fd-3) var(--fd-4);
+}
+
+/* The name is the row's title, not a link: it reads as text until hovered, because the register is
+   a list of rules to read before it is a list of links to follow. */
+.fd-register .fd-linkish {
+  color: var(--fd-text);
+  font-size: var(--fd-size-value);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+.fd-register .fd-linkish:hover {
+  color: var(--fd-accent-ink);
+  text-decoration: none;
+}
+
+/* The open rule keeps a surface under it, so the row and its expansion read as one object. */
+.fd-register tbody tr.fd-rule-open,
+.fd-register tbody tr.fd-rule-open:hover {
+  background: var(--fd-surface-2);
+}
+
+/* The expansion: the rule's whole page, where the row sits. */
+.fd-rule-detail-row > td,
+.fd-rule-detail-cell {
+  padding: 0;
+  background: var(--fd-surface-2);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+}
+
+.fd-rule-detail-cell > .fd-stack {
+  padding: var(--fd-4) var(--fd-4) var(--fd-5);
+}
+
 /* One line of text. The dashed box drew a second empty state inside the panel that was already
    empty, and 4.41:1 for --fd-text-3 on --fd-surface-2 is below AA. */
 .fd-empty {
@@ -969,7 +1063,8 @@ a {
   .fd-btn--sm,
   .fd-select,
   .fd-input,
-  .fd-nav {
+  .fd-nav,
+  .fd-lens .fd-nav {
     height: 44px;
   }
 
@@ -1066,7 +1161,13 @@ a {
   }
 
   .fd-main {
-    padding: var(--fd-4);
+    padding: var(--fd-3);
+  }
+
+  /* The register is read standing up, so the first rule must be reachable without a scroll: the
+     stacked blocks above it take the tighter gap, and the stats strip loses its own padding. */
+  .fd-main .fd-stack {
+    gap: var(--fd-3);
   }
 
   /* At phone width the filter earns the row: it is the way to the one automation without scrolling
@@ -1115,7 +1216,7 @@ a {
   .fd-stats {
     grid-template-columns: repeat(3, 1fr);
     gap: var(--fd-2) var(--fd-3);
-    padding: var(--fd-3) var(--fd-4);
+    padding: var(--fd-2) var(--fd-3);
   }
 
   .fd-stat {
@@ -1304,6 +1405,25 @@ a {
    under a comfortable target. The hit area grows to 44 px without touching the button's own box, so
    the desktop row keeps its height and the control keeps its visual weight. */
 @media (max-width: 390px) {
+  /* The register is read on the smallest phones too: the bars and the gaps above the first rule
+     take the tightest step, so the rule starts in the top half of an 800 px screen without losing
+     a control's 44 px target. */
+  .fd-topbar {
+    padding: var(--fd-1) var(--fd-3);
+  }
+
+  .fd-side {
+    padding: var(--fd-1) var(--fd-3);
+  }
+
+  .fd-main {
+    padding: var(--fd-2);
+  }
+
+  .fd-main .fd-stack {
+    gap: var(--fd-2);
+  }
+
   /* Even compacted, the four remaining cells are 51 px wider than a 320 px phone. The scenes count
      is the one fact on this strip that says nothing about the automations above it, so it goes; the
      strip then fits at both 390 and 320 with no sideways scroll and no clipped cell. */
@@ -1330,6 +1450,6 @@ a {
     grid-template-columns: repeat(3, auto);
     justify-content: space-between;
     gap: var(--fd-1) var(--fd-2);
-    padding: var(--fd-3);
+    padding: var(--fd-1) var(--fd-3);
   }
 }

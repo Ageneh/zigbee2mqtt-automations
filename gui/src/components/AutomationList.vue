@@ -80,9 +80,10 @@ export function createListActions({ api, props, state }) {
 </script>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import AutomationDetail from './AutomationDetail.vue';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -118,9 +119,22 @@ const props = defineProps({
   // The automation whose detail was just left, so the row that opened it takes focus back. The
   // shell sets it on open and clears it here once the row has focus, so a plain mount steals nothing.
   returnFocusName: { type: String, default: undefined },
+  // The names a duplicate checks a suggested copy name against, so it offers one nothing holds.
+  names: { type: Array, default: () => [] },
+  // Everything the expanded rule needs to render its detail page: the devices an error names, the
+  // scenes a definition may run, the engine zone its next fire is written in, and the write
+  // capabilities the shell asked for. Passed straight through to `AutomationDetail`.
+  discovery: { type: Object, default: undefined },
+  sceneNames: { type: Array, default: () => [] },
+  engineZone: { type: String, default: '' },
+  stale: { type: Boolean, default: false },
+  reloadToken: { type: Number, default: 0 },
+  // A rule the register should open on arrival — the one just created — so the save lands on the
+  // row that now holds it rather than a collapsed list.
+  expand: { type: String, default: undefined },
 });
 
-const emit = defineEmits(['open', 'create', 'focus-restored']);
+const emit = defineEmits(['open', 'create', 'focus-restored', 'changed', 'created', 'duplicate', 'expanded']);
 
 // The shell supplies the state; the fallback keeps the component usable on its own and reads the
 // only two facts it has.
@@ -197,6 +211,53 @@ function restoreRowFocus() {
 
 onMounted(restoreRowFocus);
 watch(() => props.returnFocusName, restoreRowFocus);
+
+// The rule open in the register. One at a time, as the design is: opening a rule expands it where
+// it sits, and the other eleven stay on screen so a second look costs no navigation.
+const expanded = ref(undefined);
+
+/**
+ * Open one rule where it sits, or close it when it is already open.
+ *
+ * The row's name button is the toggle, so the same press that opened a rule closes it. The detail
+ * takes focus when it mounts (it is a page opening in place), and the name button takes it back on
+ * close, so the keyboard never falls to `<body>`.
+ *
+ * @param {string} name the automation to open or close
+ * @returns {void}
+ */
+function toggleExpanded(name) {
+  expanded.value = expanded.value === name ? undefined : name;
+}
+
+/**
+ * Close the open rule and put focus back on the row that held it.
+ *
+ * The detail's own "back" gesture calls this: the row link it came from is still on screen, so the
+ * person returns to the place they opened rather than to `<body>`.
+ *
+ * @returns {void}
+ */
+function collapse() {
+  const name = expanded.value;
+  expanded.value = undefined;
+  nextTick(() => {
+    const row = rowButtons.get(name);
+    if (typeof row?.focus === 'function') row.focus();
+  });
+}
+
+// A rule the shell asks to open (the one just created) is opened once and the request cleared, so a
+// later re-render does not keep forcing it open over a person who closed it.
+watch(
+  () => props.expand,
+  (name) => {
+    if (name === undefined) return;
+    expanded.value = name;
+    emit('expanded');
+  },
+  { immediate: true },
+);
 
 // The row controls' own handles, keyed by automation name so one row's request is independent of
 // another's. `active` is deliberately not among them: the pill follows the published state, and a
@@ -400,7 +461,7 @@ function nextFireTitle(automation) {
           {{ visible.length === 1 ? 'automation that matches' : 'automations that match' }} “{{ displayText(filter) }}”.
         </div>
 
-        <div class="fd-panel fd-table-scroll">
+        <div class="fd-register fd-table-scroll">
         <table class="fd-table" data-testid="automations">
           <!-- The heading above says "Automations" on screen, but a table announced on its own has
                no name without this: a screen reader reads "table, 6 columns" otherwise. -->
@@ -419,14 +480,17 @@ function nextFireTitle(automation) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="automation in visible" :key="automation.name">
+            <template v-for="(automation, index) in visible" :key="automation.name">
+            <tr :class="{ 'fd-rule-open': expanded === automation.name }">
               <td>
                 <button
                   class="fd-linkish"
                   :title="displayText(automation.name)"
                   :aria-label="displayName(automation.name)"
+                  :aria-expanded="expanded === automation.name"
+                  :aria-controls="`rule-detail-${index}`"
                   :ref="(element) => setRowButton(automation.name, element)"
-                  @click="emit('open', automation.name)"
+                  @click="toggleExpanded(automation.name)"
                 >{{ displayName(automation.name) }}</button>
                 <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
                 <!-- Below 900 px the next fire, last run and last record columns are hidden; this
@@ -508,6 +572,32 @@ function nextFireTitle(automation) {
                 </div>
               </td>
             </tr>
+            <!-- The rule opens where it sits: its whole page — definition, next fire, history,
+                 and the editor — appears in a full-width cell under its own row, and the other
+                 rules stay on screen. `AutomationDetail` is the same page the console always
+                 rendered; only where it renders changed. -->
+            <tr v-if="expanded === automation.name" :key="`${automation.name}-detail`" class="fd-rule-detail-row">
+              <td :id="`rule-detail-${index}`" colspan="6" class="fd-rule-detail-cell">
+                <AutomationDetail
+                  :name="automation.name"
+                  :names="names"
+                  :discovery="discovery"
+                  :scene-names="sceneNames"
+                  :summary="automation"
+                  :engine-zone="engineZone"
+                  :stale="stale"
+                  :has-connected="hasConnected"
+                  :can-mutate="canMutate"
+                  :refusal="refusal"
+                  :reload-token="reloadToken"
+                  @back="collapse"
+                  @changed="emit('changed')"
+                  @created="(name) => emit('created', name)"
+                  @duplicate="(seed) => emit('duplicate', seed)"
+                />
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
         </div>
