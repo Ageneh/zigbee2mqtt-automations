@@ -4,34 +4,34 @@ import { beginEditing, duplicateName } from '../editorState.js';
 import { mutationRefusal, removeRequest } from '../authorization.js';
 import { definitionStaleness } from '../format.js';
 import { resolveConflict, saveDefinition } from '../saveFlow.js';
+import {
+  NO_ACTION_MESSAGE,
+  actionTargetMessage,
+  firstActionWithoutTarget,
+  triggerCriterionMessage,
+} from '../definitionModel.js';
 
 // The two refusals the first save needs live here, next to the page rather than in the editor
 // dialog: the dialog decides whether a row is empty, and these decide whether the row the person
 // built can ever fire. Exported because a server render cannot press Save, so the tests call the
-// decision itself.
+// decision itself. The sentences themselves live in `definitionModel.js`, so the dialog and this
+// page refuse in the same words.
 
 // What the trigger card says under it, and what the page refuses with when the trigger is still
 // blank. One sentence, so the note and the refusal cannot drift apart.
 export const TRIGGER_CRITERION_NOTE = 'A trigger needs something to watch: fill Action, Attribute or State.';
 
-// The dialog's own wording for a missing action, kept identical so the person reads one sentence
-// whichever of the two places catches it.
-export const ACTION_REQUIRED_MESSAGE = 'Add at least one action.';
+// The dialog's own wording for a list with no action at all, kept identical so the person reads one
+// sentence whichever of the two places catches it.
+export const ACTION_REQUIRED_MESSAGE = NO_ACTION_MESSAGE;
 
 // The definition a new automation starts from: one empty trigger and one action seeded with the
 // payload the scene editor already uses (`SceneList.vue`). A blank payload is a value the engine
 // refuses, so an untouched first save would fail on it as well as on the trigger.
 export const BLANK_DEFINITION = { trigger: [{}], action: [{ payload: 'turn_on' }] };
 
-/**
- * The note's sentence, aimed at the trigger that is missing the criterion.
- *
- * @param {number} index the trigger's position in the definition
- * @returns {string} the refusal the editor's error slot shows
- */
-export function triggerCriterionMessage(index) {
-  return `Trigger ${index + 1} needs something to watch: fill Action, Attribute or State.`;
-}
+// Re-exported for the tests, which drive the decisions from the component module.
+export { actionTargetMessage, firstActionWithoutTarget, triggerCriterionMessage };
 
 /**
  * The first trigger the engine would refuse for having no criterion: a time trigger always has
@@ -61,7 +61,7 @@ export function firstTriggerWithoutCriterion(definition) {
  */
 export function actionTargetMissing(definition) {
   const actions = Array.isArray(definition?.action) ? definition.action : [];
-  return actions.length === 0 || actions.every((action) => action?.entity === undefined && action?.scene === undefined);
+  return actions.length === 0 || firstActionWithoutTarget(definition) !== -1;
 }
 
 /**
@@ -373,7 +373,8 @@ export function createDetailActions({ api, props, state }) {
       return;
     }
     if (actionTargetMissing(next)) {
-      setEditorError(ACTION_REQUIRED_MESSAGE);
+      const withoutTarget = firstActionWithoutTarget(next);
+      setEditorError(withoutTarget === -1 ? ACTION_REQUIRED_MESSAGE : actionTargetMessage(withoutTarget));
       return;
     }
     savingEditor.value = true;
@@ -700,6 +701,12 @@ const active = computed(() => {
   if (fromDefinition !== undefined) return fromDefinition !== false;
   return props.summary?.active !== false;
 });
+
+// Why Run now is not offered, shown on both of its buttons: an inactive automation is not
+// registered, so a run would answer "not registered" — a dead end rather than a result.
+const runBlocked = computed(() =>
+  active.value ? undefined : 'Enable this automation first: an inactive one is not registered, so there is nothing to run.',
+);
 
 const pageActions = createDetailActions({
   api,
@@ -1086,12 +1093,7 @@ onMounted(load);
           {{ active ? 'Disable' : 'Enable' }}
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
-        <button
-          class="fd-btn fd-btn--sm"
-          :disabled="busy || !active"
-          :title="active ? undefined : 'Enable this automation first: an inactive one is not registered, so there is nothing to run.'"
-          @click="run"
-        >
+        <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run">
           Run now
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEditing">Edit</button>
@@ -1224,6 +1226,7 @@ onMounted(load);
           <h3 class="fd-subtitle">Test</h3>
           <span class="fd-spacer" />
           <span class="fd-note">Evaluates the trigger and every condition. Runs nothing.</span>
+          <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
         </div>
         <!-- The engine already takes a state to test against; these rows are where the person gives
              it one. A row left empty is the house's own state, so an untouched panel sends exactly
@@ -1249,10 +1252,9 @@ onMounted(load);
             JSON, anything else as text. Leave a row empty to test the house's own state.
           </div>
         </div>
-        <div v-if="!testResult" class="fd-note">Press Test to evaluate this automation without running it.</div>
         <!-- The answer to a press of Test is a result the person is waiting for, so it is its own
              small live region: the section around it also holds the heading and the explanation. -->
-        <div v-else class="fd-stack" role="status" data-testid="test-result">
+        <div v-if="testResult" class="fd-stack" role="status" data-testid="test-result">
           <div class="fd-row fd-row-wrap">
             <span class="fd-label">Trigger match</span>
             <span class="fd-pill" :class="testResult.trigger_match ? 'fd-pill--ok' : 'fd-pill--warn'">
@@ -1279,9 +1281,10 @@ onMounted(load);
           <h3 class="fd-subtitle">Run</h3>
           <span class="fd-spacer" />
           <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
+          <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run">Run now</button>
         </div>
         <div v-if="!runResult" class="fd-note">
-          Press Run now to execute this automation immediately.
+          Runs the actions now, without waiting for the trigger.
           <template v-if="executeOnce">
             It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
           </template>

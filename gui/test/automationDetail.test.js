@@ -1280,3 +1280,56 @@ describe('AutomationDetail — the Test panel lists the state it can be given', 
   });
 });
 
+
+describe('AutomationDetail — the action lives in its own section', () => {
+  // Test and Run used to say "Press Test" / "Press Run now" while both buttons lived in the header,
+  // two screens up on a phone. Each section now carries its own press, and the header keeps its
+  // buttons working as before.
+  const DEFINITION = { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] };
+
+  /**
+   * @param {string} html rendered markup
+   * @param {string} panel a section's data-testid
+   * @returns {string} that section's markup, up to the next panel
+   */
+  function section(html, panel) {
+    const start = html.indexOf(`data-testid="${panel}"`);
+    assert.notEqual(start, -1, `${panel} is rendered`);
+    const next = html.indexOf('data-testid="', start + 1);
+    return html.slice(start, next === -1 ? html.length : next);
+  }
+
+  it('offers Test inside the Test section', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION });
+    assert.match(section(html, 'test-panel'), /<button[^>]*>Test<\/button>/);
+    assert.doesNotMatch(html, /Press Test to evaluate/);
+  });
+
+  it('offers Run now inside the Run section', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION });
+    assert.match(section(html, 'run-panel'), /<button[^>]*>Run now<\/button>/);
+    assert.doesNotMatch(html, /Press Run now to execute/);
+  });
+
+  it('keeps the header buttons as they were', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION });
+    const header = html.slice(0, html.indexOf('data-testid="test-panel"'));
+    assert.match(header, /<button[^>]*>Test<\/button>/);
+    assert.match(header, /<button[^>]*>\s*Run now\s*<\/button>/);
+  });
+});
+
+describe('AutomationDetail — an action card that exists but names nothing', () => {
+  // The card is on screen with its payload preset, so "Add at least one action" told a person to add
+  // what they were looking at. The refusal names the card and what it needs instead.
+  it('names the action card and what it needs', () => {
+    const definition = { trigger: [{ entity: 'lamp_hall' }], action: [{ payload: 'turn_on' }] };
+    assert.equal(firstSave.actionTargetMissing(definition), true);
+    const index = firstSave.firstActionWithoutTarget(definition);
+    assert.equal(index, 0);
+    assert.equal(firstSave.actionTargetMessage(index), 'Action 1 needs a device or a scene.');
+    // Only a list with no row at all keeps the add wording.
+    assert.equal(firstSave.firstActionWithoutTarget({ action: [] }), -1);
+    assert.equal(firstSave.ACTION_REQUIRED_MESSAGE, 'Add at least one action.');
+  });
+});

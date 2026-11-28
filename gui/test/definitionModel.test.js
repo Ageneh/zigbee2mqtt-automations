@@ -8,13 +8,17 @@ import {
   SUN_CALC_VALUES,
   TRIGGER_FIELDS,
   TRIGGER_KIND_FIELDS,
+  NO_ACTION_MESSAGE,
+  NO_TRIGGER_MESSAGE,
   actionKindOf,
+  actionTargetMessage,
   buildDefinition,
   canonical,
   definitionRows,
   conditionKindOf,
   definitionsEqual,
   fieldsForRow,
+  firstActionWithoutTarget,
   fromRow,
   parseScalar,
   rowKeys,
@@ -24,6 +28,7 @@ import {
   toList,
   topLevelUnknownKeys,
   toRow,
+  triggerCriterionMessage,
   triggerKindOf,
   typedScalar,
 } from '../src/definitionModel.js';
@@ -740,5 +745,30 @@ describe('an unchanged save rewrites no key either (W3 fix 2)', () => {
     assert.equal(Object.prototype.hasOwnProperty.call(saved, 'condition'), false);
     assert.equal(Object.prototype.hasOwnProperty.call(saved, 'execute_once'), false);
     assert.equal(definitionsEqual(saved, BASE), true);
+  });
+});
+
+describe('the first-save refusals name the card that is on screen', () => {
+  // A new automation opens with one empty trigger and one action carrying only a payload. Both are
+  // visible cards, so the refusal must say what to fill, not tell the person to add a row they can
+  // already see. "Add" is kept for a list that holds no row at all.
+  it('says fill for a trigger card that exists, add only when the list is empty', () => {
+    assert.equal(NO_TRIGGER_MESSAGE, 'Add at least one trigger.');
+    assert.equal(triggerCriterionMessage(0), 'Trigger 1 needs something to watch: fill Action, Attribute or State.');
+    assert.equal(triggerCriterionMessage(2), 'Trigger 3 needs something to watch: fill Action, Attribute or State.');
+    assert.match(triggerCriterionMessage(0), /^fill |: fill /, 'the verb is fill, never add');
+  });
+
+  it('says which action card has no device or scene, add only when there is no action row', () => {
+    assert.equal(NO_ACTION_MESSAGE, 'Add at least one action.');
+    assert.equal(firstActionWithoutTarget({ action: [{ payload: 'turn_on' }] }), 0);
+    assert.equal(actionTargetMessage(0), 'Action 1 needs a device or a scene.');
+    assert.equal(firstActionWithoutTarget({ action: [{ entity: 'lamp' }, { payload: 'toggle' }] }), 1);
+    assert.equal(actionTargetMessage(1), 'Action 2 needs a device or a scene.');
+    // No row at all is the only case that keeps the add wording.
+    assert.equal(firstActionWithoutTarget({ action: [] }), -1);
+    assert.equal(firstActionWithoutTarget(undefined), -1);
+    // A card that names a target is not refused.
+    assert.equal(firstActionWithoutTarget({ action: [{ entity: 'lamp' }, { scene: 'Evening' }] }), -1);
   });
 });

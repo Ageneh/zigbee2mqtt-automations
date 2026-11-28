@@ -98,11 +98,68 @@ export function entityGroups(discovery) {
   return groups;
 }
 
+// The expose properties whose value type the model can name, for the comparison labels. A property
+// not listed here says nothing: the field keeps the words it has today.
+const BOOLEAN_PROPERTIES = new Set(['contact', 'occupancy']);
+const NUMBER_PROPERTIES = new Set([
+  'battery',
+  'brightness',
+  'color_temp',
+  'current',
+  'energy',
+  'humidity',
+  'illuminance',
+  'linkquality',
+  'power',
+  'pressure',
+  'temperature',
+  'voltage',
+]);
+
+/**
+ * The properties the picked entities expose, for the datalist an Attribute field offers.
+ *
+ * The entity field holds one name or several comma-separated names. A device the model does not
+ * know contributes nothing, so the field behaves exactly as it did before: this is help, never a
+ * list the field is limited to.
+ *
+ * @param {any} discovery discovery model from the backend
+ * @param {unknown} value the entity field's text
+ * @returns {string[]} sorted, unique property names; empty when the model has none for these devices
+ */
+export function deviceProperties(discovery, value) {
+  const names = String(value ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+  if (names.length === 0) return [];
+  const found = new Set();
+  for (const device of discovery?.devices ?? []) {
+    if (!names.includes(device?.friendly_name)) continue;
+    for (const property of device?.properties ?? []) found.add(property);
+  }
+  return [...found].sort();
+}
+
+/**
+ * The value type a comparison expects for a property, in words a person reads.
+ *
+ * @param {unknown} property an expose property name
+ * @returns {string|undefined} the type, or undefined when the model does not say
+ */
+export function propertyValueType(property) {
+  const name = String(property ?? '').trim();
+  if (BOOLEAN_PROPERTIES.has(name)) return 'true or false';
+  if (NUMBER_PROPERTIES.has(name)) return 'a number';
+  return undefined;
+}
+
 /**
  * @param {any} discovery discovery model from the backend
  * @returns {Array<{label: string, items: Array<{value: string, label: string}>}>} scene option groups
  */
 export function sceneGroups(discovery) {
+
   if (!discovery) return [];
   const seen = new Set();
   const items = [];

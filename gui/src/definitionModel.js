@@ -78,6 +78,44 @@ export function sunCalcLabel(value) {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+// The refusals the editor dialog and the detail page share, so a person reads one sentence whichever
+// of the two catches the row. A card that is on screen is "filled", never "added": the add wording
+// belongs to a list that holds no row at all.
+export const NO_TRIGGER_MESSAGE = 'Add at least one trigger.';
+export const NO_ACTION_MESSAGE = 'Add at least one action.';
+
+/**
+ * The refusal for a trigger card that exists but has nothing to watch.
+ *
+ * @param {number} index the card's position in the list
+ * @returns {string} the sentence
+ */
+export function triggerCriterionMessage(index) {
+  return `Trigger ${index + 1} needs something to watch: fill Action, Attribute or State.`;
+}
+
+/**
+ * The refusal for an action card that exists but names nothing to switch.
+ *
+ * @param {number} index the card's position in the list
+ * @returns {string} the sentence
+ */
+export function actionTargetMessage(index) {
+  return `Action ${index + 1} needs a device or a scene.`;
+}
+
+/**
+ * The first action that names neither a device nor a scene. The engine refuses one, and the card is
+ * already on screen, so the guard names the card instead of telling a person to add a row.
+ *
+ * @param {Record<string, unknown>|undefined} definition the definition the editor built
+ * @returns {number} its position, or -1 when every action names a target
+ */
+export function firstActionWithoutTarget(definition) {
+  const actions = Array.isArray(definition?.action) ? definition.action : [];
+  return actions.findIndex((action) => action?.entity === undefined && action?.scene === undefined);
+}
+
 /**
  * @param {Array<{key: string}>} fields the full field list for one list (trigger/condition/action)
  * @param {string[]} keys the keys this kind carries, in the order they should render

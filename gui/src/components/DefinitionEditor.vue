@@ -1,18 +1,23 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import EntityPicker from './EntityPicker.vue';
-import { entityGroups } from '../discoveryOptions.js';
+import { deviceProperties, entityGroups, propertyValueType } from '../discoveryOptions.js';
 import {
   ACTION_KIND_FIELDS,
   CONDITION_KIND_FIELDS,
+  NO_ACTION_MESSAGE,
+  NO_TRIGGER_MESSAGE,
   SUN_CALC_VALUES,
   TRIGGER_KIND_FIELDS,
+  actionTargetMessage,
   buildDefinition,
   definitionRows,
   fieldsForRow,
+  firstActionWithoutTarget,
   rowsChanged,
   sunCalcLabel,
   topLevelUnknownKeys,
+  triggerCriterionMessage,
   unknownKeys,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
@@ -176,6 +181,51 @@ function triggerHasCriterion(row) {
   return ['action', 'attribute', 'state'].some((key) => String(row.fields?.[key] ?? '').trim() !== '');
 }
 
+// The comparisons whose value type the Discovery model can name. `Above` and `Below` are number
+// inputs already, so their type is not in question.
+const TYPED_COMPARISONS = new Set(['equal', 'not_equal']);
+
+/**
+ * The properties the card's picked device exposes, for the datalist beside its Attribute field.
+ * Empty when the Discovery model holds no entry for the entity, which leaves the field exactly as
+ * it was: the datalist is help, never a list the field is limited to.
+ *
+ * @param {{fields: Record<string, unknown>}} row the card
+ * @returns {string[]} the property names
+ */
+function propertiesFor(row) {
+  return deviceProperties(props.discovery, row?.fields?.entity);
+}
+
+/**
+ * The value type a comparison on this card expects, in words, when the Discovery model says. The
+ * property read is `attribute`, or `state` when the card names no attribute; a property the picked
+ * device does not expose says nothing.
+ *
+ * @param {{fields: Record<string, unknown>}} row the card
+ * @returns {string|undefined} e.g. `a number`, or undefined when the model does not know
+ */
+function comparisonType(row) {
+  const attribute = String(row?.fields?.attribute ?? '').trim();
+  const property = attribute !== '' ? attribute : 'state';
+  if (!propertiesFor(row).includes(property)) return undefined;
+  return propertyValueType(property);
+}
+
+/**
+ * The type words a comparison field's label carries, e.g. ` (a number)`. Empty for a field that is
+ * not a comparison, and for one the Discovery model cannot type.
+ *
+ * @param {string} key the field's key
+ * @param {{fields: Record<string, unknown>}} row the card
+ * @returns {string} the label suffix, or the empty string
+ */
+function comparisonSuffix(key, row) {
+  if (!TYPED_COMPARISONS.has(key)) return '';
+  const type = comparisonType(row);
+  return type ? ` (${type})` : '';
+}
+
 /**
  * @returns {Record<string, unknown>} the definition as edited; throws while the payload JSON does
  * not parse
@@ -324,12 +374,25 @@ function save() {
     ERROR.value = "One of the payload fields isn't valid JSON. Check the payload fields and save again.";
     return;
   }
-  if (next.trigger.length === 0 || next.trigger.every((trigger) => Object.keys(trigger).length === 0)) {
-    ERROR.value = 'Add at least one trigger.';
+  // A card on screen is filled, not added: only a list with no row at all is "add". The empty card
+  // already carries a note saying what it needs, so the refusal names that card rather than telling
+  // the person to create one they can see.
+  if (next.trigger.length === 0) {
+    ERROR.value = NO_TRIGGER_MESSAGE;
     return;
   }
-  if (next.action.length === 0 || next.action.every((action) => Object.keys(action).length === 0)) {
-    ERROR.value = 'Add at least one action.';
+  const blankTrigger = next.trigger.findIndex((trigger) => Object.keys(trigger).length === 0);
+  if (blankTrigger !== -1) {
+    ERROR.value = triggerCriterionMessage(blankTrigger);
+    return;
+  }
+  if (next.action.length === 0) {
+    ERROR.value = NO_ACTION_MESSAGE;
+    return;
+  }
+  const withoutTarget = firstActionWithoutTarget(next);
+  if (withoutTarget !== -1) {
+    ERROR.value = actionTargetMessage(withoutTarget);
     return;
   }
   submitting.value = true;
@@ -379,12 +442,14 @@ function save() {
 
       <div class="fd-section fd-stack">
         <div class="fd-label">Behaviour</div>
-        <div class="fd-row fd-row-wrap">
-          <span class="fd-note">{{ active ? 'Active' : 'Inactive' }}</span>
-          <label class="fd-note">
-            <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then stop until re-armed
-          </label>
+        <!-- The status is prose, not a bare word beside the checkbox: "Active" next to a control reads
+             as that control's label, and this checkbox never turns the automation on or off. -->
+        <div class="fd-note">
+          {{ active ? 'This automation will be active when saved.' : 'This automation is inactive; saving keeps it inactive.' }}
         </div>
+        <label class="fd-note">
+          <input v-model="executeOnce" type="checkbox" class="fd-check" /> Run once, then stop until re-armed
+        </label>
       </div>
       <!-- Keys the automation carries that no field here shows, such as a hand-written
            `description`. A save keeps them, and the dialog says so. -->
@@ -417,7 +482,7 @@ function save() {
               </select>
             </label>
             <label v-for="field in fieldsForRow(trigger, 'trigger')" :key="field.key" class="fd-field">
-              <span class="fd-label">{{ field.label }}<span class="fd-sr-only"> for trigger {{ index + 1 }}</span></span>
+              <span class="fd-label">{{ field.label }}{{ comparisonSuffix(field.key, trigger) }}<span class="fd-sr-only"> for trigger {{ index + 1 }}</span></span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="trigger.fields[field.key]"
@@ -440,9 +505,20 @@ function save() {
                 :type="field.type === 'number' ? 'number' : 'text'"
                 :step="field.step"
                 :placeholder="clockHint(field.key)"
+                :list="field.key === 'attribute' && propertiesFor(trigger).length ? `trigger-properties-${index}` : undefined"
                 :disabled="!editable(trigger, TRIGGER_KIND_FIELDS[trigger.kind], field.key)"
               />
             </label>
+            <datalist :id="`trigger-properties-${index}`">
+              <option v-for="property in propertiesFor(trigger)" :key="property" :value="property" />
+            </datalist>
+          </div>
+          <!-- The vocabulary the card asks for, from the Discovery model: a person does not know that
+               Attribute is an expose property or what an Action value looks like. The field stays free
+               text; this only names what the picked device reports. -->
+          <div v-if="propertiesFor(trigger).length" class="fd-note" data-testid="trigger-properties">
+            This device reports: {{ propertiesFor(trigger).join(', ') }}. Attribute takes one of these. Action matches the
+            device's action value (such as on or off), and State matches its state.
           </div>
           <!-- Keys the editor has no field for are kept as written, not dropped on save. The card
                says so rather than hiding the fact that the file carries more than it shows. -->
@@ -485,7 +561,7 @@ function save() {
               </select>
             </label>
             <label v-for="field in fieldsForRow(condition, 'condition')" :key="field.key" class="fd-field">
-              <span class="fd-label">{{ field.label }}<span class="fd-sr-only"> for condition {{ index + 1 }}</span></span>
+              <span class="fd-label">{{ field.label }}{{ comparisonSuffix(field.key, condition) }}<span class="fd-sr-only"> for condition {{ index + 1 }}</span></span>
               <EntityPicker
                 v-if="field.type === 'entity'"
                 v-model="condition.fields[field.key]"
@@ -499,9 +575,13 @@ function save() {
                 :type="field.type === 'number' ? 'number' : 'text'"
                 :step="field.step"
                 :placeholder="clockHint(field.key)"
+                :list="field.key === 'attribute' && propertiesFor(condition).length ? `condition-properties-${index}` : undefined"
                 :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
               />
             </label>
+            <datalist :id="`condition-properties-${index}`">
+              <option v-for="property in propertiesFor(condition)" :key="property" :value="property" />
+            </datalist>
           </div>
           <div v-if="unknownKeys(condition, 'condition').length" class="fd-note" data-testid="kept-keys">
             Kept as written: {{ unknownKeys(condition, 'condition').join(', ') }}

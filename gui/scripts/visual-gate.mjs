@@ -12,16 +12,17 @@
  *   3. The humanised last error is present somewhere on the list at 390 px.
  *   4. Opening a detail by keyboard leaves the keyboard on the detail heading, closing the editor
  *      returns it to the "Edit" button, and going back returns it to the originating row.
- *   5. The transient feedback the console really has is visible at 390 px, and the reload result
+ *   5. The Test and Run presses sit inside their own sections at 390 px, each with a painted area.
+ *   6. The transient feedback the console really has is visible at 390 px, and the reload result
  *      covers none of the list's controls: the reload reply and the editor's refusal slot.
- *   6. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
+ *   7. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
  *      the top of the list and with it scrolled to the end.
- *   7. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
+ *   8. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
  *      name is still reachable (wrapped, or carried in `title`).
- *   8. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
+ *   9. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
  *      reduce` collapses that entrance to 0.01 ms.
  *
- * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 8 drive
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 9 drive
  * the controls that produce their elements, so they always have something to measure and can always
  * fail: a gate fact that can never fail is worse than no fact at all.
  *
@@ -708,7 +709,64 @@ async function measureKeyboardFocus(page) {
 }
 
 /**
- * Fact 5: the transient feedback the console really has is visible at 390 px, and the reload result
+ * Fact 5: the Test and Run presses live inside their own sections, not only in the toolbar.
+ *
+ * At 390 px the toolbar is two screens above the panels, so a section that says "Press Test" with no
+ * button of its own sends the reader scrolling. This opens a detail, finds each section's press,
+ * and checks the button sits inside that section's box with a painted area.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureSectionActions(page) {
+  const sections = { 'test-panel': 'Test', 'run-panel': 'Run now' };
+  await page.locator('[data-testid="automations"] tbody tr .fd-linkish').first().click();
+  await page.getByRole('button', { name: '← All automations' }).waitFor({ state: 'visible', timeout: 15_000 });
+  // The panels live behind the definition read, so the back button alone is too early.
+  await page.locator('[data-testid="test-panel"]').waitFor({ state: 'visible', timeout: 15_000 });
+
+  const measured = await page.evaluate((wanted) => {
+    const result = {};
+    for (const [testId, label] of Object.entries(wanted)) {
+      const panel = document.querySelector(`[data-testid="${testId}"]`);
+      if (!panel) {
+        result[testId] = { panel: false };
+        continue;
+      }
+      const button = Array.from(panel.querySelectorAll('button')).find(
+        (candidate) => (candidate.textContent ?? '').replace(/\s+/g, ' ').trim() === label,
+      );
+      if (!button) {
+        result[testId] = { panel: true, button: false };
+        continue;
+      }
+      const panelRect = panel.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      result[testId] = {
+        panel: true,
+        button: true,
+        visible: buttonRect.width > 0 && buttonRect.height > 0,
+        inside: buttonRect.top >= panelRect.top && buttonRect.bottom <= panelRect.bottom + 1,
+      };
+    }
+    return result;
+  }, sections);
+
+  await page.getByRole('button', { name: '← All automations' }).click();
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+
+  for (const [testId, label] of Object.entries(sections)) {
+    const fact = measured[testId];
+    if (!fact.panel) return { pass: false, detail: `the ${testId} section is not rendered on a detail` };
+    if (!fact.button) return { pass: false, detail: `no “${label}” press is inside the ${testId} section` };
+    if (!fact.visible) return { pass: false, detail: `the “${label}” press in the ${testId} section has no area` };
+    if (!fact.inside) return { pass: false, detail: `the “${label}” press sits outside the ${testId} section's box` };
+  }
+  return { pass: true, detail: 'the Test and Run presses sit inside their own sections, each with a painted area' };
+}
+
+/**
+ * Fact 6: the transient feedback the console really has is visible at 390 px, and the reload result
  * covers none of the list's controls.
  *
  * Both halves are driven, not waited for: the gate presses Reload and reads the reply, then opens an
@@ -792,7 +850,7 @@ async function measureTransientFeedback(page) {
 }
 
 /**
- * Fact 5: with the twelve-row list, the status strip is inside the viewport at every width.
+ * Fact 7: with the twelve-row list, the status strip is inside the viewport at every width.
  *
  * The long list is the state in which the strip used to sit below the fold: `top:1199` against a
  * 900 px viewport at 1280, `top:2696` against 800 at 390. It is measured at the top of the list
@@ -850,7 +908,7 @@ async function measureStatusStripVisibility(page, baseUrl) {
 }
 
 /**
- * Fact 6: at 390 px, every Discovery "Used by" pill stays inside its container and a long
+ * Fact 8: at 390 px, every Discovery "Used by" pill stays inside its container and a long
  * automation name is still reachable.
  *
  * The audit's G1: the pill for a long name rendered 596 px wide inside a 390 px viewport and was
@@ -967,7 +1025,7 @@ async function readToastEntrance(page) {
 }
 
 /**
- * Fact 7: the reload toast enters on the arrival token, and reduced motion neutralises it.
+ * Fact 9: the reload toast enters on the arrival token, and reduced motion neutralises it.
  *
  * The toast used to appear instantly while every other surface changed over a motion token. This
  * measures the entrance against the token itself, then emulates `prefers-reduced-motion: reduce`
@@ -1086,6 +1144,10 @@ async function main() {
       {
         name: 'a keyboard open, editor close and back each land focus on a real element',
         result: await measureKeyboardFocus(page),
+      },
+      {
+        name: 'the Test and Run presses sit inside their own sections at 390 px',
+        result: await measureSectionActions(page),
       },
       {
         name: 'the transient feedback is visible and the reload result covers no list control',

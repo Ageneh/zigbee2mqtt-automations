@@ -296,10 +296,11 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
   it('does not write active: the detail page owns it', async () => {
     const html = await render(components.DefinitionEditor, { name: 'x', definition: { trigger: [{ entity: 'lamp' }], action: LAMP } });
     // One checkbox for the execute-once behaviour, one per card for the reveal, and none for
-    // active — the state is shown, not offered.
+    // active — the state is stated in prose, not offered as a control.
     const boxes = html.match(/class="fd-check"/g) ?? [];
     assert.equal(boxes.length, 3);
-    assert.match(html, /<span class="fd-note">Active<\/span>/);
+    assert.match(html, /This automation will be active when saved\./);
+    assert.doesNotMatch(html, /<span class="fd-note">Active<\/span>/, 'no bare status word sits beside the checkbox');
   });
 
   it('shows an existing name read-only, because a rename is not offered', async () => {
@@ -398,5 +399,102 @@ describe('DefinitionEditor — a blank trigger says what it needs (W2-01 note)',
       definition: { trigger: [{ time: '07:30' }], action: [{}] },
     });
     assert.doesNotMatch(html, /Fill Action, Attribute or State/);
+  });
+});
+
+describe('DefinitionEditor — the Behaviour block reads as prose, not as a switch', () => {
+  // The only checkbox in the block is execute_once. A bare "Active" beside it read as that
+  // checkbox's label, so a person assumed it turns the automation on or off.
+  it('states the active status in a sentence and labels the execute-once checkbox', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] },
+    });
+    assert.match(html, /This automation will be active when saved\./);
+    assert.doesNotMatch(html, /<span class="fd-note">Active<\/span>/);
+    // The checkbox's accessible name is the run-once sentence, not the status word.
+    assert.match(html, /<label class="fd-note">\s*<input[^>]*class="fd-check"[^>]*> Run once, then stop until re-armed/);
+  });
+
+  it('says an inactive automation stays inactive when saved', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { active: false, trigger: [{ entity: 'lamp' }], action: [{ entity: 'lamp', payload: 'toggle' }] },
+    });
+    assert.match(html, /This automation is inactive; saving keeps it inactive\./);
+    assert.doesNotMatch(html, /This automation will be active when saved\./);
+  });
+});
+
+describe('DefinitionEditor — the Discovery model explains the vocabulary', () => {
+  // The card asks for Kind, Attribute, Action, State, Is, Above without saying that Attribute and
+  // State are expose properties. The model already holds each device's properties, so the field
+  // offers them and the comparison names the type it expects. Help only: the field stays free text.
+  const ACTION = [{ entity: 'lamp_hall', payload: 'toggle' }];
+  const DISCOVERY = {
+    reachable: true,
+    devices: [
+      {
+        friendly_name: 'motion_hall',
+        supported: true,
+        disabled: false,
+        capabilities: { occupancy: true, temperature: true },
+        properties: ['battery', 'linkquality', 'occupancy', 'temperature'],
+      },
+      { friendly_name: 'lamp_hall', supported: true, disabled: false, capabilities: { state: true }, properties: ['brightness', 'state'] },
+    ],
+    groups: [],
+  };
+
+  it('offers the picked device’s properties on the Attribute field as a datalist', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'motion_hall', attribute: 'occupancy' }], action: ACTION },
+      discovery: DISCOVERY,
+    });
+    assert.match(html, /<datalist id="trigger-properties-0">/);
+    assert.match(html, /<option value="occupancy"><\/option>/);
+    assert.match(html, /list="trigger-properties-0"/);
+    assert.match(html, /This device reports: battery, linkquality, occupancy, temperature\./);
+  });
+
+  it('offers the same help on a condition’s Attribute field', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'motion_hall', attribute: 'occupancy' }], condition: [{ entity: 'motion_hall', attribute: 'temperature' }], action: ACTION },
+      discovery: DISCOVERY,
+    });
+    assert.match(html, /<datalist id="condition-properties-0">/);
+    assert.match(html, /<option value="temperature"><\/option>/);
+    assert.match(html, /list="condition-properties-0"/);
+  });
+
+  it('names the value type the comparison expects when the model knows it', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'motion_hall', attribute: 'occupancy', equal: true }], action: ACTION },
+      discovery: DISCOVERY,
+    });
+    assert.match(html, /Is \(true or false\)<span class="fd-sr-only">/);
+    const numeric = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'motion_hall', attribute: 'temperature', above: 21 }], action: ACTION },
+      discovery: DISCOVERY,
+    });
+    assert.match(numeric, /Is \(a number\)<span class="fd-sr-only">/);
+  });
+
+  it('leaves the field exactly as it was when the model has no entry for the device', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'mystery', attribute: 'occupancy', equal: true }], action: ACTION },
+      discovery: { reachable: true, devices: [], groups: [] },
+    });
+    assert.doesNotMatch(html, /<option value="occupancy"/);
+    assert.doesNotMatch(html, /list="trigger-properties-0"/);
+    assert.doesNotMatch(html, /This device reports:/);
+    assert.doesNotMatch(html, /\(true or false\)/);
+    // The typed value is still there: help is additive, never a narrowing.
+    assert.match(html, /value="occupancy"/);
   });
 });

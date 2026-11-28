@@ -222,13 +222,13 @@ describe('objection 11: Run now does not promise nothing is spent', () => {
     });
     assert.match(
       text(html),
-      /Press Run now to execute this automation immediately\. It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved\./,
+      /Runs the actions now, without waiting for the trigger\. It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved\./,
     );
   });
 
   it('keeps the plain sentence for an automation that is not execute_once', async () => {
     const html = await render(components.AutomationDetail, { name: 'once', summary: ACTIVE, definition: { trigger: [{ time: '07:00:00' }], action: [LAMP] }, now: NOW });
-    assert.match(text(html), /Press Run now to execute this automation immediately\./);
+    assert.match(text(html), /Runs the actions now, without waiting for the trigger\./);
     assert.doesNotMatch(text(html), /execute_once|spends it/);
   });
 });
