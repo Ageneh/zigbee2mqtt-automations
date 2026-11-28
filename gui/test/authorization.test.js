@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.js';
 import { loadConfig } from '../server/config.js';
+import { REMOVE_REFUSAL } from '../src/authorization.js';
 
 // Every route that changes something must refuse a caller that is not a Home Assistant
 // administrator, and must refuse it before the bridge hears about it. The server under test sees
@@ -111,8 +112,10 @@ describe('a direct call without ingress markers', () => {
       const response = await call(route, {});
       assert.equal(response.status, 403, `${route.method} ${route.path} must refuse a direct call`);
       const { error } = await response.json();
-      assert.match(error, /Authorization: Bearer <token>/);
-      assert.match(error, /Z2M_GUI_TOKEN/);
+      assert.match(error, /Home Assistant sidebar as an administrator/, 'the sentence says where to go');
+      // The body is rendered by the console too, so it must not send a person after a header or a
+      // setting they cannot reach from the page.
+      assert.doesNotMatch(error, /Authorization|Bearer|Z2M_GUI_TOKEN/, 'no header, no token, no env var');
     }
     assert.deepEqual(calls, []);
   });
@@ -199,6 +202,32 @@ describe('the capabilities route answers what this caller may change', () => {
   it('answers no for a direct call that carries no ingress markers', async () => {
     const answer = await (await fetch(`${origin}/api/capabilities`)).json();
     assert.equal(answer.canMutate, false);
+  });
+});
+
+describe('one refusal, one sentence, in the reader’s words', () => {
+  // Three paths say no: the sentence the console shows beside a control (from /api/capabilities),
+  // the body of a refused request (403), and the console's own fallback for a server that answered
+  // without one. A person must not meet three different refusals, so all three are one string.
+  const refusalOf = async () => (await (await fetch(`${origin}/api/capabilities`, { headers: NON_ADMIN })).json()).refusal;
+
+  it('the console’s fallback is the server’s sentence, verbatim', async () => {
+    assert.equal(REMOVE_REFUSAL, await refusalOf(), 'the page copy and the server copy must not drift apart');
+  });
+
+  it('the refused control and the refused request carry the same sentence', async () => {
+    const answer = await refusalOf();
+    const { error } = await (await call(MUTATING_ROUTES[0], NON_ADMIN)).json();
+    assert.equal(error, answer, 'the 403 body and the capabilities answer are one sentence');
+  });
+
+  it('is one sentence, naming no HTTP header, no environment variable and no token', async () => {
+    const sentences = [await refusalOf(), REMOVE_REFUSAL];
+    for (const sentence of sentences) {
+      assert.ok(!sentence.includes('. '), 'one sentence, not two');
+      assert.equal((sentence.match(/\./g) ?? []).length, 1, 'exactly one full stop');
+      assert.doesNotMatch(sentence, /Authorization|Bearer|Z2M_GUI_TOKEN/i, 'no header, no token, no env var');
+    }
   });
 });
 

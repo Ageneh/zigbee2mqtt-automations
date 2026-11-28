@@ -7,7 +7,7 @@ import { decideRemove, removeRequest, REMOVE_REFUSAL } from '../src/authorizatio
 // button reads that answer before it opens its confirmation: offering the dialog first and refusing
 // after the confirmation spends the person's trust in the dialog.
 
-const SERVER_SENTENCE = 'You cannot change anything from this console. Open it from the Home Assistant sidebar as an administrator, and try again.';
+const SERVER_SENTENCE = 'You cannot change anything from this console — open it from the Home Assistant sidebar as an administrator.';
 
 describe('a caller who may not remove is refused before any confirmation', () => {
   it('decides to refuse, and says so in the server’s own words', () => {

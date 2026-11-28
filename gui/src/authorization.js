@@ -10,8 +10,15 @@
 // request would send are written in one place. `REMOVE_REFUSAL` is only the fallback for a server
 // that answered without one, which an older build does.
 
-/** What a control says when the server answered without a refusal sentence of its own. */
-export const REMOVE_REFUSAL = 'You cannot change anything from this console.';
+/**
+ * What a control says when the server answered without a refusal sentence of its own.
+ *
+ * It is the server's own sentence, verbatim, so a person who meets the fallback and a person who
+ * meets the server's refusal read the same words. `authorization.test.js` asserts the two never
+ * drift apart.
+ */
+export const REMOVE_REFUSAL =
+  'You cannot change anything from this console — open it from the Home Assistant sidebar as an administrator.';
 
 /**
  * The sentence a control that changes something shows instead of acting, for this caller.

@@ -25,18 +25,15 @@ const MAX_BODY_BYTES = 1024 * 1024;
 // Headers a reverse proxy adds to a request it forwards.
 const PROXY_MARKERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded'];
 
-// What a refused mutation says. It names both ways in, so the person reading it knows what to do
-// without opening the source: an administrator signs in through Home Assistant, anything else
-// presents the configured token.
+// The one refusal sentence: what the console shows beside a control it will not offer, and what a
+// refused request carries in its body. The console renders a refused request's body too, so both
+// must read as one sentence for the person who pressed, in words they can act on. It names no HTTP
+// header, no environment variable and no token, because none of those is something a person can
+// reach from the page. A caller who reaches the API directly reads the same sentence. The two ways
+// in — Home Assistant ingress as an administrator, and the bearer token in Z2M_GUI_TOKEN (see
+// `mayMutate` below) — are developer facts and stay out of the sentence.
 const MUTATION_REFUSAL =
-  'This request is not allowed to change anything. Open the console from the Home Assistant sidebar as an administrator, ' +
-  'or send "Authorization: Bearer <token>" with the token set in Z2M_GUI_TOKEN.';
-
-// What the console shows beside a control it will not offer. The same verdict as a refused
-// mutation, in words for a person looking at the page: the bearer token is not something they can
-// add from there, so naming it would only send them after a setting they cannot reach.
-const MUTATION_REFUSAL_NOTICE =
-  'You cannot change anything from this console. Open it from the Home Assistant sidebar as an administrator, and try again.';
+  'You cannot change anything from this console — open it from the Home Assistant sidebar as an administrator.';
 
 // The longest single path segment the console answers. A name it serves is a person's own, so the
 // limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
@@ -227,7 +224,7 @@ export function createApp({ config, bridge, distDir }) {
         // after they confirmed a dialog. It is a read route: a caller who may not mutate must be
         // able to ask.
         const canMutate = mayMutate(request);
-        sendJson(response, 200, canMutate ? { canMutate: true } : { canMutate: false, refusal: MUTATION_REFUSAL_NOTICE });
+        sendJson(response, 200, canMutate ? { canMutate: true } : { canMutate: false, refusal: MUTATION_REFUSAL });
         return;
       }
       if (segments[0] === 'history' && method === 'GET') {
