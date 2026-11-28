@@ -46,6 +46,11 @@ export const CONDITION_FIELDS = [
 export const ACTION_FIELDS = [
   { key: 'entity', label: 'Entity', type: 'entity' },
   { key: 'scene', label: 'Scene', type: 'scene' },
+  // A webhook action names the URL it calls and how long it waits. The URL is the credential, so
+  // only this field ever holds it whole; every other surface shows its host and a cut path.
+  { key: 'webhook', label: 'Webhook URL', type: 'text' },
+  { key: 'method', label: 'Method', type: 'text' },
+  { key: 'timeout', label: 'Wait for an answer (seconds)', type: 'number' },
   { key: 'turn_off_after', label: 'Turn off after (seconds)', type: 'number' },
 ];
 
@@ -105,15 +110,37 @@ export function actionTargetMessage(index) {
 }
 
 /**
- * The first action that names neither a device nor a scene. The engine refuses one, and the card is
- * already on screen, so the guard names the card instead of telling a person to add a row.
+ * The first action that names neither a device, a scene nor a webhook. The engine refuses one, and
+ * the card is already on screen, so the guard names the card instead of telling a person to add a
+ * row.
  *
  * @param {Record<string, unknown>|undefined} definition the definition the editor built
  * @returns {number} its position, or -1 when every action names a target
  */
 export function firstActionWithoutTarget(definition) {
   const actions = Array.isArray(definition?.action) ? definition.action : [];
-  return actions.findIndex((action) => action?.entity === undefined && action?.scene === undefined);
+  return actions.findIndex((action) => {
+    const webhook = action?.webhook;
+    const namesWebhook = webhook !== undefined && webhook !== null && String(webhook).trim() !== '';
+    return action?.entity === undefined && action?.scene === undefined && !namesWebhook;
+  });
+}
+
+/**
+ * The refusal for a webhook card that has no URL, or one the engine will not call.
+ *
+ * The URL is the whole action: a card without one can never fire, and the engine's own refusal names
+ * a schema path rather than the card the person is looking at. The sentence is shared so the dialog
+ * and the detail page refuse in the same words.
+ *
+ * @param {number} index the card's position in the list
+ * @param {'missing'|'scheme'} problem which part of the URL is wrong
+ * @returns {string} the sentence
+ */
+export function webhookUrlMessage(index, problem = 'missing') {
+  return problem === 'scheme'
+    ? `Action ${index + 1}: the webhook URL must start with http:// or https://.`
+    : `Action ${index + 1} needs the Home Assistant webhook URL.`;
 }
 
 /**
@@ -140,6 +167,7 @@ export const CONDITION_KIND_FIELDS = {
 export const ACTION_KIND_FIELDS = {
   entity: fieldsFor(ACTION_FIELDS, ['entity', 'turn_off_after']),
   scene: fieldsFor(ACTION_FIELDS, ['scene']),
+  webhook: fieldsFor(ACTION_FIELDS, ['webhook', 'method', 'timeout']),
 };
 
 /**
@@ -167,9 +195,13 @@ export function conditionKindOf(row) {
 
 /**
  * @param {Record<string, unknown>|undefined} row an action row's fields
- * @returns {'entity'|'scene'} the kind the engine would report for it
+ * @returns {'entity'|'scene'|'webhook'} the kind the engine would report for it
  */
 export function actionKindOf(row) {
+  // The webhook URL is checked first: an entry that names both is one the engine refuses, and a card
+  // that showed it as a device action would hide the URL the person has to fix.
+  const webhook = row?.webhook;
+  if (webhook !== undefined && webhook !== null && String(webhook).trim() !== '') return 'webhook';
   const scene = row?.scene;
   return scene !== undefined && scene !== null && String(scene).trim() !== '' ? 'scene' : 'entity';
 }
@@ -237,7 +269,7 @@ export function rowKeys(row, scope) {
   return [...new Set([...fields.map((field) => field.key), ...carried])];
 }
 
-export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'latitude', 'longitude', 'elevation']);
+export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'timeout', 'latitude', 'longitude', 'elevation']);
 
 // A comparison value is matched by identity against what the device publishes (`src/automations.ts`
 // compares with `===`), and zigbee2mqtt publishes a numeric attribute as a JSON number. So a value

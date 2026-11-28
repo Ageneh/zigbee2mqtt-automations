@@ -440,6 +440,50 @@ describe('DefinitionEditor — the Behaviour block reads as prose, not as a swit
   });
 });
 
+describe('DefinitionEditor — a Home Assistant webhook action', () => {
+  const WEBHOOK = {
+    trigger: [{ time: '20:00:00' }],
+    action: [
+      {
+        webhook: 'http://homeassistant.local:8123/api/webhook/6f1c9a2b4d8e',
+        method: 'POST',
+        payload: { mode: 'guest' },
+        timeout: 10,
+      },
+    ],
+  };
+
+  it('offers the webhook kind and shows the URL the person typed', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: WEBHOOK });
+    assert.match(html, /<option value="webhook">Home Assistant webhook<\/option>/);
+    assert.match(html, /<span class="fd-label">Webhook URL/);
+    assert.match(html, /value="http:\/\/homeassistant\.local:8123\/api\/webhook\/6f1c9a2b4d8e"/);
+  });
+
+  it('says Home Assistant owns what the webhook switches on, and that the URL is a secret', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: WEBHOOK });
+    const note = html.slice(html.indexOf('data-testid="webhook-note"'));
+    assert.match(note, /Home Assistant runs whatever that webhook switches on/);
+    assert.match(note, /cannot see whether it did/);
+    assert.match(note, /shown in full only here/);
+  });
+
+  it('offers no inverse payload and no device payload presets on a webhook card', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: WEBHOOK });
+    const card = html.slice(html.indexOf('Action 1'), html.indexOf('</section>', html.indexOf('Action 1')));
+    assert.doesNotMatch(card, /Payload when turning off/);
+    assert.doesNotMatch(card, /<option value="turn_on">/);
+    assert.match(card, /Message sent with the request \(JSON, optional\)/);
+  });
+
+  it('keeps every webhook control labelled', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: WEBHOOK });
+    const { labels, controls } = labelCoverage(html);
+    assert.ok(controls > 0);
+    assert.ok(labels >= controls, `${labels} labels for ${controls} controls`);
+  });
+});
+
 describe('DefinitionEditor — the Discovery model explains the vocabulary', () => {
   // The card asks for Kind, Attribute, Action, State, Is, Above without saying that Attribute and
   // State are expose properties. The model already holds each device's properties, so the field
