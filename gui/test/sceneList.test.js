@@ -52,8 +52,11 @@ function render(component, props) {
 function runRow(html) {
   const start = html.indexOf('data-testid="scene-run"');
   if (start === -1) return '';
-  const end = html.indexOf('</section>', start);
-  return html.slice(start, end === -1 ? undefined : end);
+  const open = html.lastIndexOf('<', start);
+  // The run row holds spans only, so its first closing div is its own; the card's evidence lines
+  // below it are a different element and must not be read as part of the announcement.
+  const end = html.indexOf('</div>', start);
+  return html.slice(open, end === -1 ? undefined : end);
 }
 
 describe('SceneList', () => {
@@ -474,6 +477,82 @@ describe('SceneList — accessible names never carry a bidi override (F-4)', () 
     const source = await (await import('node:fs/promises')).readFile(new URL('../src/components/SceneList.vue', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /aria-label="`(Run|Edit|Remove) \$\{name\}`"/);
     for (const verb of ['Run', 'Edit', 'Remove']) assert.match(source, new RegExp(`sceneButtonLabel\\('${verb}', name\\)`));
+  });
+});
+
+describe('SceneList — a Run is answered where the person pressed (T1)', () => {
+  const RUN = { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] } };
+
+  it('renders the run answer directly under the card controls, above the evidence lines', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], entriesState: 'loaded', runResult: RUN });
+    const runAt = html.indexOf('data-testid="scene-run"');
+    assert.notEqual(runAt, -1, 'the answer is rendered');
+    assert.ok(runAt < html.indexOf('data-testid="scene-last-run"'), 'the answer sits above the last-run line');
+    assert.ok(runAt < html.indexOf('This scene has no entries.'), 'the answer sits above the entries block');
+  });
+
+  it('shows a refusal on the card, as an alert, instead of only in the page banner', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      runFailure: { name: 'evening', kind: 'refusal', message: 'Nothing ran. You cannot change anything from this console.' },
+    });
+    const at = html.indexOf('data-testid="scene-run-failure"');
+    assert.notEqual(at, -1, 'the refusal is rendered on the card');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="alert"/);
+    assert.match(html, /Nothing ran\. You cannot change anything from this console\./);
+    assert.doesNotMatch(html, /data-testid="scene-run"/, 'a refused run never claims an outcome');
+  });
+
+  it('shows a failed run on the card, as an alert', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      runFailure: { name: 'evening', kind: 'failure', message: 'The run did not go through: the extension did not answer.' },
+    });
+    const at = html.indexOf('data-testid="scene-run-failure"');
+    assert.notEqual(at, -1);
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="alert"/);
+    assert.match(html, /The run did not go through: the extension did not answer\./);
+  });
+
+  it('shows the refusal on the scene it belongs to only', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening', 'morning'],
+      entriesState: 'loaded',
+      runFailure: { name: 'morning', kind: 'refusal', message: 'Nothing ran.' },
+    });
+    const cards = html.split('data-testid="scene-card"').slice(1);
+    assert.equal(cards.length, 2);
+    assert.doesNotMatch(cards[0], /scene-run-failure/);
+    assert.match(cards[1], /scene-run-failure/);
+  });
+});
+
+// T5: the boundary is deliberate, and the silence about it was the defect. One sentence, on the
+// surface, above the cards, on every state of the page.
+describe('the scenes page says where devices are switched (T5)', () => {
+  const SENTENCE = 'Devices are switched in Home Assistant, not in this console; this page only sets up scenes.';
+
+  it('carries the sentence in every list state, not behind a disclosure', async () => {
+    for (const props of [
+      { scenes: [], listState: 'offline' },
+      { scenes: [], listState: 'waiting' },
+      { scenes: [], listState: 'empty' },
+      { scenes: ['evening'], listState: 'ready' },
+    ]) {
+      const html = await render(components.SceneList, props);
+      assert.match(html, /data-testid="console-boundary"/);
+      assert.match(html, new RegExp(SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.doesNotMatch(html, /<details/);
+    }
+  });
+
+  it('places it above the scene cards', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'ready' });
+    assert.ok(html.indexOf('console-boundary') < html.indexOf('data-testid="scene-card"'));
   });
 });
 
