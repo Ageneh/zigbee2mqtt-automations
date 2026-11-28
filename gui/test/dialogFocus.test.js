@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { enterDialog, escapeIntent, setBackgroundInert, takeFocus, trapTab } from '../src/dialogFocus.js';
+import { nextTick, ref } from 'vue';
+import { enterDialog, escapeIntent, keepFocusAcrossBusy, setBackgroundInert, takeFocus, trapTab } from '../src/dialogFocus.js';
 
 // A dialog is modal only if focus moves into it. A `keydown` handler bound on the dialog never sees
 // Escape while focus still sits on the button that opened it, so these are the assertions the
@@ -260,6 +261,69 @@ describe('enterDialog', () => {
     handle.restore();
     assert.equal(opener.inert, false);
     assert.equal(doc.activeElement, opener, 'focus must come back to the opener, not to <body>');
+  });
+});
+
+describe('keepFocusAcrossBusy', () => {
+  /**
+   * A document whose focus is where the test puts it, and a body to fall back to.
+   *
+   * @returns {object} the fake document
+   */
+  function fakeDoc() {
+    const doc = { body: { name: 'body' } };
+    doc.activeElement = doc.body;
+    return doc;
+  }
+
+  it('puts focus back on the control that disabled itself', async () => {
+    const doc = fakeDoc();
+    const disable = control('disable', doc);
+    doc.activeElement = disable;
+    const busy = ref(false);
+    keepFocusAcrossBusy(busy, doc);
+
+    busy.value = true;
+    await nextTick();
+    // A disabled element cannot hold focus: the browser drops it on the body.
+    doc.activeElement = doc.body;
+    busy.value = false;
+    await nextTick();
+    await nextTick();
+
+    assert.equal(doc.activeElement, disable, 'the keyboard was left at the top of the page');
+  });
+
+  it('leaves the keyboard alone when the person moved on while the request ran', async () => {
+    const doc = fakeDoc();
+    const disable = control('disable', doc);
+    const elsewhere = control('elsewhere', doc);
+    doc.activeElement = disable;
+    const busy = ref(false);
+    keepFocusAcrossBusy(busy, doc);
+
+    busy.value = true;
+    await nextTick();
+    elsewhere.focus();
+    busy.value = false;
+    await nextTick();
+    await nextTick();
+
+    assert.equal(doc.activeElement, elsewhere, 'focus was pulled back off the control the person chose');
+  });
+
+  it('restores nothing when it never saw the control that started the request', async () => {
+    const doc = fakeDoc();
+    const button = control('button', doc);
+    const busy = ref(true);
+    keepFocusAcrossBusy(busy, doc);
+
+    busy.value = false;
+    await nextTick();
+    await nextTick();
+
+    assert.equal(doc.activeElement, doc.body, 'a control was focused without ever having been held');
+    assert.notEqual(doc.activeElement, button);
   });
 });
 

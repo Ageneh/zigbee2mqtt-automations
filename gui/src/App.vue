@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { activeChangeSentences, activeStates, announce, announcement, sceneRunKey, sceneRunSentence } from './announce.js';
 import { api, subscribe } from './api.js';
+import { keepFocusAcrossBusy } from './dialogFocus.js';
 import { engineZone, isStaleListState } from './format.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
@@ -261,6 +263,41 @@ function refreshClockWhenVisible() {
 
 watch(view, clearTransientOnViewChange);
 
+// Reload disables its own button while the request runs, which drops the keyboard to `<body>`; the
+// watcher in `dialogFocus.js` puts it back when the button is enabled again.
+keepFocusAcrossBusy(busy);
+
+// What the extension published last time, so a change nobody made on this screen — a schedule
+// firing, another browser toggling, the extension republishing after a reload — can be told from
+// the first state the console reads. Bookkeeping, not rendering, so both are plain Maps.
+const seenActive = new Map();
+let seenRuns = new Map();
+
+// One publish carries both kinds of change, so both are read from one watch and said in one
+// sentence: two `announce` calls in one task would leave only the second spoken.
+watch(state, (next) => {
+  const list = next?.automations ?? [];
+  const summaries = (next?.scenes ?? []).map((scene) => (typeof scene === 'string' ? { name: scene } : scene));
+  const sentences = activeChangeSentences(seenActive, list);
+
+  const runs = new Map();
+  for (const summary of summaries) {
+    const key = sceneRunKey(summary);
+    const before = seenRuns.get(summary?.name);
+    // A scene seen for the first time carries the run the house already had; only a key that moved
+    // is a run that just finished.
+    if (before !== undefined && key !== '' && key !== before) sentences.push(sceneRunSentence(summary, now.value));
+    runs.set(summary?.name, key);
+  }
+  seenRuns = runs;
+
+  seenActive.clear();
+  for (const [name, active] of activeStates(list)) seenActive.set(name, active);
+
+  const spoken = sentences.filter(Boolean);
+  if (spoken.length > 0) announce(spoken.join(' '));
+});
+
 onMounted(() => {
   theme.value = readStoredTheme(storageOrUndefined());
   applyTheme(document.documentElement, theme.value);
@@ -293,6 +330,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="fd-shell">
+    <!-- The shell's own live region: a state change that arrives from the extension is spoken here,
+         because the row that changed is not where the keyboard necessarily is. Polite, so it waits
+         for whatever the person is reading instead of interrupting it. -->
+    <span class="fd-sr-only" role="status" data-testid="shell-announcement">{{ announcement }}</span>
     <header class="fd-topbar">
       <div class="fd-brand">
         <img class="fd-brand-logo" :src="logoSrc" alt="z2auto" />

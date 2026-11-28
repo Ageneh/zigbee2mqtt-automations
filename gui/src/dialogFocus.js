@@ -2,6 +2,8 @@
 // marked `aria-modal` while focus stays on the button that opened it gets no Escape key: the event
 // never travels through the dialog. Focus has to be moved in on open and put back on close.
 
+import { nextTick, watch } from 'vue';
+
 const FOCUSABLE = 'button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /**
@@ -156,4 +158,38 @@ export function enterDialog(dialog, doc = globalThis.document, previous) {
  */
 export function escapeIntent(dirty) {
   return dirty ? 'confirm' : 'close';
+}
+
+/**
+ * Keep the keyboard where the person put it while a control disables itself.
+ *
+ * A `disabled` element cannot hold focus, so the browser drops focus to `<body>`: for a keyboard
+ * user the page silently rewinds, and the next Tab starts at the top. This watches a component's
+ * own busy flag, remembers the control that had focus on the way in and puts focus back on it once
+ * the flag clears — after the render that re-enables it, because focusing a still-disabled control
+ * is a no-op and the keyboard would land nowhere.
+ *
+ * @param {object} busy a Vue ref holding the in-flight flag
+ * @param {object} [doc] the document; injected in tests
+ * @returns {() => void} the watcher's stop handle
+ */
+export function keepFocusAcrossBusy(busy, doc = globalThis.document) {
+  let held;
+  return watch(busy, async (value, previous) => {
+    if (value && !previous) {
+      held = doc?.activeElement;
+      return;
+    }
+    if (!value && previous) {
+      const target = held;
+      held = undefined;
+      // Someone who moved on while the request ran keeps their new place; only a keyboard the
+      // disable dropped on `<body>` is put back.
+      const current = doc?.activeElement;
+      if (!target || (current && current !== doc?.body)) return;
+      await nextTick();
+      if (target.isConnected === false) return;
+      target.focus?.();
+    }
+  });
 }
