@@ -1,0 +1,1205 @@
+/*
+ * The console's stylesheet: every rule reads a token, and no rule holds a colour of its own.
+ *
+ * The tokens live in `./styles/tokens.css`, which is the one file allowed to name a colour. This
+ * file may only reference them through `var()`, so switching theme changes the tokens and leaves
+ * every rule here untouched.
+ *
+ * The shape is the Flight Deck console's: a top bar carrying the product and its connection, a left
+ * navigation with the four screens, a status bar naming the broker state, and boxed panels on a
+ * surface ramp. Depth is a step in the ramp; shadows are reserved for what floats.
+ */
+
+@import './styles/tokens.css';
+
+body {
+  margin: 0;
+  background: var(--fd-bg);
+  color: var(--fd-text);
+  font-family: var(--fd-font);
+  font-size: var(--fd-size-body);
+  line-height: var(--fd-leading);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:where(.fd-value, .fd-display, table, .fd-num) {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--fd-accent-ink);
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* --- shell ------------------------------------------------------------------------------- */
+
+.fd-shell {
+  display: grid;
+  grid-template-columns: var(--fd-side-w) 1fr;
+  /* `auto` for the top bar, not the topbar height: the bar wraps at narrow widths, and a fixed row
+     would clip the second line instead of growing. The bar keeps its height through min-height.
+     The third row is the status bar, which spans both columns. */
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+}
+
+.fd-topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  /* The bar's min-content (logo + status pill + controls) used to set the page's floor at 375 px.
+     Wrapping lets the controls take a second line so the document fits 320 px. */
+  flex-wrap: wrap;
+  gap: var(--fd-4);
+  row-gap: var(--fd-2);
+  min-height: var(--fd-topbar-h);
+  padding: var(--fd-2) var(--fd-6);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-1);
+}
+
+.fd-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--fd-3);
+  font-size: var(--fd-size-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* The lockup is 494x160; 22px tall keeps the topbar height and the wordmark legible. */
+.fd-brand-logo {
+  display: block;
+  height: 22px;
+  width: auto;
+}
+
+.fd-brand span {
+  color: var(--fd-text-3);
+  font-weight: 400;
+}
+
+/* The reload sentence, beside the button it explains. A caption rather than a panel, so it is
+   dropped before anything else in the bar when the row runs out of room: the tooltip keeps the
+   wording reachable at every width. */
+.fd-topbar-help {
+  max-width: 46ch;
+  line-height: var(--fd-leading-tight);
+}
+
+.fd-topbar-spacer {
+  flex: 1;
+}
+
+/* The connection state is a machine state, so it carries a dot as well as its words. */
+.fd-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-2);
+  height: 24px;
+  padding: 0 var(--fd-3);
+  border-radius: var(--fd-r-pill);
+  border: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-2);
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-meta);
+  white-space: nowrap;
+}
+
+.fd-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.fd-state--ok {
+  background: var(--fd-ok-soft);
+  border-color: var(--fd-ok-line);
+  color: var(--fd-ok);
+}
+
+.fd-state--warn {
+  background: var(--fd-warn-soft);
+  border-color: var(--fd-warn-line);
+  color: var(--fd-warn);
+}
+
+.fd-state--crit {
+  background: var(--fd-crit-soft);
+  border-color: var(--fd-crit-line);
+  color: var(--fd-crit-ink);
+}
+
+.fd-side {
+  border-right: var(--fd-bw) solid var(--fd-line);
+  padding: var(--fd-4) var(--fd-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-1);
+  background: var(--fd-surface-1);
+}
+
+.fd-nav {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: var(--fd-3);
+  height: var(--fd-ctl-h);
+  text-align: left;
+  padding: 0 var(--fd-3);
+  border-radius: var(--fd-r-control);
+  color: var(--fd-text-2);
+  cursor: pointer;
+  transition: background var(--fd-fast), color var(--fd-fast);
+}
+
+.fd-nav:hover {
+  background: var(--fd-row-hover);
+  color: var(--fd-text);
+}
+
+.fd-nav[aria-current='true'] {
+  background: var(--fd-accent-soft);
+  color: var(--fd-accent-ink);
+}
+
+.fd-nav:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+.fd-nav__icon {
+  width: var(--fd-icon);
+  height: var(--fd-icon);
+  flex: none;
+  stroke-width: 1.75;
+}
+
+/* A grid item's automatic minimum size is its min-content, which is what let a wide table push the
+   whole document past the viewport. Zero lets the cell shrink and the table scroll inside its
+   panel, as .fd-table-scroll already intends. */
+.fd-main {
+  padding: var(--fd-6);
+  overflow: auto;
+  min-width: 0;
+}
+
+/* The status bar names what the console is attached to, in mono cells separated by hairlines. It is
+   the one strip that is always visible, so it is where the broker facts live rather than in the
+   top bar, which has only room for the state itself. */
+.fd-statusbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  /* One strip, never two lines: a wrapped bar grew taller than its row and clipped at phone width.
+     What does not fit scrolls sideways instead. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0;
+  min-height: var(--fd-statusbar-h);
+  border-top: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-1);
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-size-micro);
+  color: var(--fd-text-3);
+}
+
+.fd-statusbar__cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-2);
+  padding: 0 var(--fd-3);
+  border-right: var(--fd-bw) solid var(--fd-line);
+  white-space: nowrap;
+}
+
+.fd-statusbar__cell:last-child {
+  border-right: 0;
+}
+
+.fd-statusbar__label {
+  text-transform: uppercase;
+  letter-spacing: var(--fd-track-micro);
+  color: var(--fd-text-3);
+}
+
+.fd-statusbar__value {
+  color: var(--fd-text-2);
+}
+
+.fd-statusbar__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+.fd-statusbar__dot--ok {
+  color: var(--fd-ok);
+}
+
+.fd-statusbar__dot--warn {
+  color: var(--fd-warn);
+}
+
+.fd-statusbar__dot--crit {
+  color: var(--fd-crit);
+}
+
+/* --- primitives -------------------------------------------------------------------------- */
+
+.fd-panel {
+  background: var(--fd-surface-1);
+  border: var(--fd-bw) solid var(--fd-line);
+  border-radius: var(--fd-r-panel);
+  box-shadow: var(--fd-shadow-panel);
+  padding: var(--fd-5);
+}
+
+/* A panel that is not like the others: the pairing controls act on the radio network, not on
+   automations, so the border marks it apart. The line token, not the solid status colour: at
+   panel width the full-strength warn reads as an error state, which pairing is not. The token has
+   no fallback on purpose — a literal here would be a second colour source that silently drifts
+   from the palette. */
+.fd-panel--warn {
+  border: var(--fd-bw) solid var(--fd-warn-line);
+}
+
+.fd-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--fd-4);
+  margin-bottom: var(--fd-4);
+}
+
+.fd-panel__title {
+  font-size: var(--fd-size-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.fd-panel__sub {
+  font-size: var(--fd-size-sm);
+  color: var(--fd-text-2);
+  margin-top: 3px;
+}
+
+.fd-card {
+  background: var(--fd-surface-2);
+  border: var(--fd-bw) solid var(--fd-line);
+  border-radius: var(--fd-r-card);
+  padding: var(--fd-4);
+}
+
+.fd-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-4);
+}
+
+/* A stack whose children are one control apart, for a picker and its notice. */
+.fd-stack--tight {
+  gap: var(--fd-1);
+}
+
+/* A block that takes the row's spare width, for a field or a toast body. */
+.fd-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A preformatted block that scrolls rather than widening its panel. */
+.fd-json {
+  overflow: auto;
+  margin: 0;
+}
+
+.fd-row {
+  display: flex;
+  align-items: center;
+  gap: var(--fd-3);
+}
+
+.fd-row-wrap {
+  flex-wrap: wrap;
+}
+
+.fd-spacer {
+  flex: 1;
+}
+
+.fd-title {
+  font-size: var(--fd-size-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: var(--fd-leading-tight);
+  margin: 0;
+}
+
+/* The shell's orientation line: what the console is, and what an automation is against a scene. It
+   is copy, not a panel, so it carries no surface of its own and sits directly above the screen's
+   own heading. */
+.fd-intro {
+  margin: 0 0 var(--fd-3);
+  font-size: var(--fd-size-sm);
+  color: var(--fd-text-2);
+}
+
+.fd-subtitle {
+  font-size: var(--fd-size-title);
+  font-weight: 600;
+  margin: 0;
+}
+
+/* 11 px on --fd-text-2: the 10 px --fd-text-3 label measured 4.41:1 on --fd-surface-2, below AA. */
+.fd-label {
+  font-size: var(--fd-size-meta);
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-2);
+}
+
+.fd-muted {
+  color: var(--fd-text-2);
+}
+
+.fd-mono {
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-size-sm);
+}
+
+/* A label over a value, for a number that changes: the pair keeps its width so a moving figure does
+   not shift the row it sits in. */
+.fd-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-1);
+  min-width: 0;
+}
+
+.fd-stat__label {
+  font-size: var(--fd-size-micro);
+  font-weight: 600;
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-3);
+}
+
+.fd-stat__value {
+  font-size: var(--fd-size-value);
+  font-weight: 650;
+  line-height: var(--fd-leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--fd-4) var(--fd-5);
+}
+
+/* Visible to a screen reader, invisible on screen: the table's caption names the list without
+   adding a line above a heading that already says the same word. Same technique the card layout
+   uses for its hidden header row. */
+.fd-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.fd-btn {
+  height: var(--fd-ctl-h);
+  padding: 0 var(--fd-4);
+  border-radius: var(--fd-r-control);
+  border: var(--fd-bw) solid var(--fd-control-line);
+  background: var(--fd-surface-3);
+  color: var(--fd-text);
+  cursor: pointer;
+  transition: background var(--fd-fast), border-color var(--fd-fast);
+  white-space: nowrap;
+}
+
+.fd-btn:hover {
+  background: var(--fd-surface-4);
+}
+
+.fd-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+.fd-btn--primary {
+  background: var(--fd-accent);
+  border-color: transparent;
+  color: var(--fd-text-on-accent);
+  font-weight: 500;
+}
+
+.fd-btn--primary:hover {
+  background: var(--fd-accent-hover);
+}
+
+.fd-btn--danger {
+  background: var(--fd-crit-soft);
+  border-color: var(--fd-crit-line);
+  color: var(--fd-crit-ink);
+}
+
+.fd-btn--danger:hover {
+  background: var(--fd-crit-soft-hover);
+}
+
+.fd-btn--sm {
+  height: var(--fd-ctl-h-sm);
+  padding: 0 var(--fd-3);
+  font-size: var(--fd-size-sm);
+}
+
+/* A text button for actions that sit inside a card: the in-card Remove must not read as another
+   card-sized control competing with the card's own content. */
+.fd-btn--quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--fd-text-2);
+}
+
+.fd-btn--quiet:hover {
+  background: var(--fd-row-hover);
+  color: var(--fd-text);
+}
+
+.fd-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The theme switch is a control of the shell, not of a screen, so it is a round icon button that
+   does not compete with the primary action beside it. */
+.fd-iconbtn {
+  display: grid;
+  place-items: center;
+  width: var(--fd-ctl-h);
+  height: var(--fd-ctl-h);
+  padding: 0;
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-pill);
+  background: var(--fd-surface-3);
+  color: var(--fd-text-2);
+  cursor: pointer;
+  transition: background var(--fd-fast), color var(--fd-fast);
+}
+
+.fd-iconbtn:hover {
+  background: var(--fd-surface-4);
+  color: var(--fd-text);
+}
+
+.fd-iconbtn:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* A tag is a word in a sentence, not a control: a bordered box reads as an input or a button and
+   invites a click that does nothing. */
+.fd-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-1);
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-meta);
+  white-space: nowrap;
+}
+
+.fd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-1);
+  height: 22px;
+  padding: 0 var(--fd-3);
+  border-radius: var(--fd-r-pill);
+  font-size: var(--fd-size-meta);
+  border: var(--fd-bw) solid var(--fd-line);
+  background: var(--fd-surface-2);
+  color: var(--fd-text-2);
+  white-space: nowrap;
+}
+
+.fd-pill--ok {
+  background: var(--fd-ok-soft);
+  border-color: var(--fd-ok-line);
+  color: var(--fd-ok);
+}
+
+.fd-pill--warn {
+  background: var(--fd-warn-soft);
+  border-color: var(--fd-warn-line);
+  color: var(--fd-warn);
+}
+
+.fd-pill--crit {
+  background: var(--fd-crit-soft);
+  border-color: var(--fd-crit-line);
+  color: var(--fd-crit-ink);
+}
+
+.fd-input,
+.fd-select {
+  height: var(--fd-ctl-h);
+  padding: 0 var(--fd-3);
+  border-radius: var(--fd-r-control);
+  border: var(--fd-bw) solid var(--fd-control-line);
+  background: var(--fd-surface-2);
+  color: var(--fd-text);
+  min-width: 0;
+}
+
+.fd-input:focus,
+.fd-select:focus {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+.fd-input--mono {
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-size-sm);
+}
+
+/* The automations list's filter sits in the heading row: it takes a comfortable width when there is
+   room and the whole row when there is not, which is the phone-width lookup it exists for. */
+.fd-list-filter {
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+/* A search input's native cancel glyph is a second, unlabelled way to clear the field, drawn beside
+   the console's own Clear button in Chrome and absent in Firefox. The console's button is the
+   affordance every browser gets. */
+.fd-list-filter::-webkit-search-cancel-button,
+.fd-list-filter::-webkit-search-decoration {
+  appearance: none;
+}
+
+.fd-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-1);
+  min-width: 120px;
+}
+
+/* The native box is 13 px and its checked colour is the OS's, not the accent, so it reads as a
+   different product in a form that is otherwise all tokens. */
+.fd-check {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: var(--fd-bw) solid var(--fd-control-line);
+  border-radius: var(--fd-r-seg);
+  background: var(--fd-surface-3);
+  cursor: pointer;
+  transition: background var(--fd-fast), border-color var(--fd-fast);
+}
+
+/* The mask is a token: only its alpha is used, and the glyph is painted with the on-accent token
+   below. That keeps the tick on the palette without a second colour literal. */
+.fd-check::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background-color: var(--fd-text-on-accent);
+  -webkit-mask-image: var(--fd-check-mask);
+  mask-image: var(--fd-check-mask);
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  transform: scale(0);
+  transition: transform var(--fd-fast);
+}
+
+.fd-check:checked {
+  background: var(--fd-accent);
+  border-color: var(--fd-accent);
+}
+
+.fd-check:checked::after {
+  transform: scale(1);
+}
+
+.fd-check:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* One labelled row of a definition: label column fixed so three triggers line up, value at body
+   size so it reads as prose rather than as a form field. */
+.fd-row--entry {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: var(--fd-3);
+  align-items: baseline;
+  padding: var(--fd-2) 0;
+}
+
+.fd-entry-label {
+  font-size: var(--fd-size-meta);
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-2);
+}
+
+.fd-row--entry > :not(.fd-entry-label) {
+  font-size: var(--fd-size-body);
+  min-width: 0;
+}
+
+/* A block of a detail page. The rule, not a heading box, is what separates it. */
+.fd-section {
+  padding-top: var(--fd-4);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+/* The table loses two columns before it loses its readability: the sub-line carries what the
+   hidden column said, at the width where the column no longer fits. The line is a row of spans,
+   so the gap is what keeps a value off the next label; without it the spans run together as
+   "Next firein 5 h". */
+.fd-row-sub {
+  display: none;
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-sm);
+}
+
+/* A separator between two runs of text in one line. Its own margins hold it off the text on
+   either side, so the glyph can never touch a word the way a bare space would. It carries the
+   sub-line's colour rather than the dimmer --fd-text-3, which measures below AA on the surfaces
+   and would leave the two runs looking glued again. */
+.fd-feed-sep {
+  display: inline-block;
+  margin: 0 var(--fd-2);
+  color: var(--fd-text-2);
+}
+
+/* --- tables ------------------------------------------------------------------------------ */
+
+.fd-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+/* 10 px --fd-text-3 measured 3.81:1 on --fd-surface-3 and 4.41:1 on --fd-surface-2, both below
+   AA; the label treatment at 11 px --fd-text-2 measures 7.05:1 on --fd-surface-1. */
+.fd-table th {
+  text-align: left;
+  font-size: var(--fd-size-meta);
+  letter-spacing: var(--fd-track-micro);
+  text-transform: uppercase;
+  color: var(--fd-text-2);
+  font-weight: 500;
+  padding: var(--fd-2) var(--fd-3);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+}
+
+.fd-table td {
+  padding: var(--fd-3);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+  vertical-align: top;
+}
+
+.fd-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.fd-table tbody tr {
+  transition: background var(--fd-fast);
+}
+
+.fd-table tbody tr:hover {
+  background: var(--fd-row-hover);
+}
+
+/* The Active column's toggle: the pill states the fact and the button beside it offers the opposite
+   action, so the two share a line and the button keeps a gap of its own rather than relying on the
+   cell's padding. */
+.fd-row-toggle {
+  margin-left: var(--fd-2);
+}
+
+/* A refusal or a failed request for one row sits under that row's control, where the person
+   pressed, and stays inside the cell instead of widening the table. */
+.fd-row-toggle-error {
+  margin-top: var(--fd-2);
+}
+
+/* The row is opened by the name button, so the whole row need not be a click target: a table row
+   is not focusable and gives a keyboard user nothing. */
+.fd-linkish {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--fd-accent-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--fd-r-seg);
+  /* A 20 px name was the only way into a row. 24 px is the smallest target 2.5.8 accepts without
+     leaning on its spacing exception; the row's 63 px pitch means the extra 4 px costs nothing. */
+  min-height: 24px;
+}
+
+.fd-linkish:hover {
+  text-decoration: underline;
+}
+
+.fd-linkish:focus-visible {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* Narrow widths keep the single line: the column is hidden below 900 px and the row's sub-line
+   carries the text instead. */
+.fd-truncate {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fd-size-sm);
+}
+
+/* At 900 px and up the last-error column is on screen, so the 220 px cap is what made a long error
+   unreadable — it clipped to a tooltip. Lifting the cap alone would be worse: `nowrap` would size
+   the cell to one unbreakable line and the table would outgrow its panel. So the cap becomes a
+   wrapping measure instead: the text breaks, `anywhere` lets a 320-character error with no spaces
+   break too, and 40ch keeps the column from dominating the row. */
+@media (min-width: 900px) {
+  .fd-truncate {
+    max-width: 40ch;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A wide table scrolls inside its panel instead of pushing the page sideways. */
+.fd-table-scroll {
+  padding: 0;
+  overflow: auto;
+}
+
+/* One line of text. The dashed box drew a second empty state inside the panel that was already
+   empty, and 4.41:1 for --fd-text-3 on --fd-surface-2 is below AA. */
+.fd-empty {
+  padding: var(--fd-8) 0 0;
+  text-align: center;
+  color: var(--fd-text-2);
+  border: 0;
+}
+
+/* --- feed -------------------------------------------------------------------------------- */
+
+.fd-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-2);
+  max-height: 62vh;
+  overflow: auto;
+}
+
+.fd-feed-item {
+  display: grid;
+  grid-template-columns: 76px 120px 1fr;
+  gap: var(--fd-3);
+  align-items: baseline;
+  padding: var(--fd-2) var(--fd-3);
+  border-radius: var(--fd-r-inset);
+  background: var(--fd-surface-2);
+  border: var(--fd-bw) solid var(--fd-line);
+  font-size: var(--fd-size-sm);
+}
+
+/* --- dialog ------------------------------------------------------------------------------ */
+
+.fd-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--fd-scrim-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--fd-6);
+  z-index: 20;
+}
+
+.fd-dialog {
+  width: min(720px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+  background: var(--fd-surface-1);
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-panel);
+  box-shadow: var(--fd-shadow-pop);
+  padding: var(--fd-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fd-4);
+}
+
+/* The dialog body scrolls; the actions must not scroll with it. The negative margins and padding
+   pull the bar out to the dialog's own edges so no scrolling content shows beside or below it, and
+   the padding is repeated in the ≤720 px query where the dialog narrows. */
+.fd-dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--fd-5));
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--fd-3);
+  margin: 0 calc(-1 * var(--fd-5)) calc(-1 * var(--fd-5));
+  padding: var(--fd-3) var(--fd-5) var(--fd-5);
+  background: var(--fd-surface-1);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+/* A result that should not push the page down and should not follow the reader between views. */
+.fd-toast {
+  position: fixed;
+  right: var(--fd-6);
+  bottom: calc(var(--fd-6) + var(--fd-statusbar-h));
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fd-3);
+  max-width: 420px;
+  padding: var(--fd-4);
+  background: var(--fd-surface-2);
+  border: var(--fd-bw) solid var(--fd-line-strong);
+  border-radius: var(--fd-r-card);
+  box-shadow: var(--fd-shadow-pop);
+}
+
+.fd-error {
+  color: var(--fd-crit-ink);
+  background: var(--fd-crit-soft);
+  border: var(--fd-bw) solid var(--fd-crit-line);
+  border-radius: var(--fd-r-inset);
+  padding: var(--fd-3);
+  font-size: var(--fd-size-sm);
+}
+
+.fd-note {
+  color: var(--fd-text-2);
+  font-size: var(--fd-size-sm);
+}
+
+/* A request failure sits above the screen's own content, so it owes the gap below it to the screen
+   rather than to an inline style on the element. */
+.fd-error--spaced {
+  margin-bottom: var(--fd-4);
+}
+
+/* --- narrow screens ---------------------------------------------------------------------- */
+
+/* Between 720 and 900 px the table still fits, but two of its six columns do not earn their
+   width: the next fire time and the last error are both detail the row's sub-line can carry. */
+@media (max-width: 900px) {
+  .fd-table th:nth-child(4),
+  .fd-table td:nth-child(4),
+  .fd-table th:nth-child(6),
+  .fd-table td:nth-child(6) {
+    display: none;
+  }
+
+  .fd-row-sub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--fd-2);
+  }
+}
+
+/* The reload sentence needs about 280 px beside the button, and below this the top bar wraps to a
+   second row rather than dropping it. The tooltip keeps the wording at every width, so the line
+   goes first. */
+@media (max-width: 1023px) {
+  .fd-topbar-help {
+    display: none;
+  }
+}
+
+/* Below 720 px the sidebar costs more than it gives: it becomes a horizontal bar under the
+   topbar, and the feed's fixed columns collapse to one. */
+@media (max-width: 720px) {
+  .fd-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr auto;
+  }
+
+  .fd-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: var(--fd-bw) solid var(--fd-line);
+    padding: var(--fd-2) var(--fd-3);
+  }
+
+  .fd-main {
+    padding: var(--fd-4);
+  }
+
+  /* At phone width the filter earns the row: it is the way to the one automation without scrolling
+     a card list, so it does not share the line with the heading and the button. */
+  .fd-list-filter {
+    flex: 1 1 100%;
+  }
+
+  .fd-topbar {
+    padding: var(--fd-2) var(--fd-4);
+    gap: var(--fd-3);
+  }
+
+  .fd-brand span {
+    display: none;
+  }
+
+  /* Neither orientation sentence earns its height here: the first list row already sits past the
+     middle of a 390x844 screen, and the navigation and the screen's own heading say enough about
+     what the console is. The button's tooltip still carries the reload wording. */
+  .fd-intro,
+  .fd-topbar-help {
+    display: none;
+  }
+
+  /* The status bar keeps the broker state and drops the long-form cells rather than wrapping the
+     strip into three lines above the content. */
+  .fd-statusbar__cell--wide {
+    display: none;
+  }
+
+  .fd-feed-item {
+    grid-template-columns: 1fr;
+    gap: var(--fd-1);
+  }
+
+  .fd-feed-item > .fd-pill,
+  .fd-feed-item > .fd-tag {
+    justify-self: start;
+  }
+
+  /* A six-column table at 720 px wraps every cell onto three lines. Below this the row becomes a
+     card: the name is its title and the remaining cells are one value each, right-aligned. No
+     `data-label` attribute is required, so a component adopts the class without knowing the
+     columns. The header is hidden visually but stays in the accessibility tree. */
+  .fd-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .fd-table,
+  .fd-table tbody,
+  .fd-table tr,
+  .fd-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .fd-table tr {
+    margin-bottom: var(--fd-2);
+    padding: var(--fd-3);
+    border: var(--fd-bw) solid var(--fd-line);
+    border-radius: var(--fd-r-card);
+    background: var(--fd-surface-2);
+  }
+
+  .fd-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--fd-3);
+    padding: var(--fd-1) 0;
+    border-bottom: 0;
+    text-align: right;
+  }
+
+  .fd-table td:first-child {
+    display: block;
+    padding-bottom: var(--fd-2);
+    font-size: var(--fd-size-value);
+    text-align: left;
+  }
+
+  .fd-table th:nth-child(5),
+  .fd-table td:nth-child(5) {
+    display: none;
+  }
+
+  .fd-dialog {
+    padding: var(--fd-4);
+  }
+
+  .fd-dialog-actions {
+    bottom: calc(-1 * var(--fd-4));
+    margin: 0 calc(-1 * var(--fd-4)) calc(-1 * var(--fd-4));
+    padding: var(--fd-3) var(--fd-4) var(--fd-4);
+  }
+
+  .fd-toast {
+    left: var(--fd-4);
+    right: var(--fd-4);
+    bottom: calc(var(--fd-4) + var(--fd-statusbar-h));
+    max-width: none;
+  }
+
+  .fd-field {
+    min-width: 100%;
+  }
+}
+
+/* fm/z2auto-motion-g1-pill — the two phone-reading fixes from the motion audit's gap list, kept in
+   one marked block so the sibling slices' branches merge cleanly.
+
+   G1: a Discovery "Used by" pill for a long automation name ran 596 px wide inside a 390 px
+   viewport and was silently clipped. It truncates on one line rather than wrapping: a 107-character
+   name wrapped inside a pill-shaped box becomes a multi-line lozenge that swamps the phone row,
+   while a single ellipsised line keeps the row scannable. The full name stays reachable — the DOM
+   text and the accessible name are unchanged, and `title` carries it for hover. */
+.fd-pill--truncate {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+  vertical-align: middle;
+}
+
+/* G6: `.fd-check` was 16×16 with a 7 px radius, so it read as a radio button. 4 px is a square
+   enough corner to read as a checkbox and still keeps the 10 px tick centred. */
+.fd-check {
+  border-radius: 4px;
+}
+
+/* ─── motion-g4-polish ──────────────────────────────────────────────────────────────────────────
+ * The reload toast used to appear instantly while every other surface changed over the motion
+ * token. It now enters on the arrival token (--fd-med, 180 ms), which is what that token is for:
+ * the toast is something that arrives, not a state change. A keyframe rather than a transition,
+ * because an inserted element has no previous style to transition from. The reduced-motion block
+ * below neutralises it like everything else, and `visual-gate.mjs` fact 7 measures both.
+ */
+.fd-toast {
+  animation: fd-toast-in var(--fd-med) both;
+}
+
+@keyframes fd-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--fd-1));
+  }
+}
+/* ─── end motion-g4-polish ───────────────────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* --- G2: the status strip is always on screen -------------------------------------------- */
+
+/* The shell is exactly one viewport tall and the main column scrolls inside it, so the status
+   bar's grid row is always on screen. With `min-height` the document grew with the list and the
+   bar sat at the document bottom, below the fold: 12 rows put it at top:1199 against a 900 px
+   viewport, top:2696 against 800 at 390, top:2845 at 320.
+
+   `position: sticky` cannot do this job: the bar is a grid item in a row sized to its own content,
+   so its grid area gives it no room to travel and it never leaves its place. */
+.fd-shell {
+  height: 100vh;
+}
+
+.fd-main {
+  /* The 1fr row may not grow past the shell's height, or the bar is pushed off screen again.
+     `overflow: auto` already makes the cell a scroll container, which zeroes its automatic minimum
+     size; this states the intent rather than relying on that. */
+  min-height: 0;
+}
+
+/* ==== Focus slice (G3, G5) — one block, so the parallel branches merge cleanly ==== */
+
+/* The detail heading takes focus when a page opens, because the row link that had it is gone from
+   the DOM. A heading is not a tab stop and is only ever focused by the console itself, so the ring
+   is drawn on :focus rather than :focus-visible: a programmatic focus does not reliably match
+   :focus-visible, and a keyboard user would otherwise land with no visible position at all. */
+.fd-title:focus {
+  outline: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* At phone width the per-row toggle is the control a thumb reaches for, and its 28 px height is
+   under a comfortable target. The hit area grows to 44 px without touching the button's own box, so
+   the desktop row keeps its height and the control keeps its visual weight. */
+@media (max-width: 390px) {
+  .fd-row-toggle {
+    position: relative;
+  }
+
+  .fd-row-toggle::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}

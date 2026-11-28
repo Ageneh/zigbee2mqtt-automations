@@ -1,6 +1,17 @@
-# <img src="matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp; zigbee2mqtt-automations
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/m1-hex-bulb/export/logo-z2auto-dark@2x.png">
+    <img src="branding/m1-hex-bulb/export/logo-z2auto@2x.png" alt="z2auto" width="347">
+  </picture>
+</p>
+
+# z2auto
 
 Automations and scenes extension for zigbee2mqtt (www.zigbee2mqtt.io)
+
+z2auto is a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations), distributed under the Apache-2.0 license. All credit for the original extension goes to its author.
+
+The Home Assistant add-on for the web console is public: add `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git` as a custom repository in the Home Assistant add-on store and install it from there. [ADDON.md](ADDON.md) records the exact steps, the options table and what `/data` holds.
 
 # Features
 
@@ -12,7 +23,7 @@ Automations and scenes extension for zigbee2mqtt (www.zigbee2mqtt.io)
 - Provides comprehensive logging within the zigbee2mqtt logging system for triggers, conditions and actions;
 - Performs thorough validation of the automation configuration file for errors (errors are logged at loading time and the erroneous automation is discarded);
 - Error messages and execution notifications can be displayed as pop-up messages in frontend.
-- User can filter automation events in the frontend by entering [Automations] in the 'Filter by text' field.
+- User can filter automation events in the frontend by entering [z2auto] in the 'Filter by text' field.
 - An automations can be manually triggered by publishing a message to mqtt.
 
 ## Scenes
@@ -47,26 +58,25 @@ A scene consists of one or more actions (scenes can be nested).
 
 ### Method 1
 
-Download the file dist\automation.js and place it in the zigbee2mqtt\data\external_extensions directory (create the directory if it doesn't exist).
-Stop zigbee2mqtt, ensure it has completely stoppped, and then start it again. This method ensures all extensions are loaded.
+Download `dist/automations.js` from this repository (open the file and save it raw) and place it in the `data/external_extensions` directory of your zigbee2mqtt installation (create the directory if it does not exist). Stop zigbee2mqtt, make sure it has completely stopped, then start it again. On restart the log shows `[z2auto] Loading automations.js` followed by `[z2auto] Automations.js loaded`. If zigbee2mqtt runs as a Home Assistant add-on you have no shell in its container: use Method 2, or place the file through the add-on's file editor.
 
 ### Method 2
 
-In frontend go to Extensions add an extension. Name it automation.js and confirm. In the editor delete the default extension content and copy paste the entire content of automation.js. Save it.
+In the frontend open **Settings → Extensions**, add an extension named `automations.js`, paste the entire content of `dist/automations.js` into the editor and save it.
 
 # How to set the automations
 
-Create an automations.yaml file in the zigbee2mqtt\data directory (alongside configuration.yaml) and write your first automation (copy from the examples).
+Create an automations.yaml file in the zigbee2mqtt/data directory (alongside configuration.yaml) and write your first automation (copy from the examples).
 Don't modify configuration.yaml.
 
 # How to set the scenes
 
-Create a scenes.yaml file in the zigbee2mqtt\data directory (alongside configuration.yaml) and write your first scene (copy from the examples).
+Create a scenes.yaml file in the zigbee2mqtt/data directory (alongside configuration.yaml) and write your first scene (copy from the examples).
 Don't modify configuration.yaml.
 
 # How to reload the automations when the file automations.yaml has been modified
 
-In the frontend go to Extensions. Select automation.js and save. The extension is reloaded and the automations.yaml ans scenes.yaml are reloaded too.
+In the frontend go to Extensions. Select automations.js and save. The extension is reloaded and the automations.yaml and scenes.yaml are reloaded too.
 
 # How to execute an automations publishing a command to mqtt
 
@@ -74,14 +84,52 @@ Publish topic: **"zigbee2mqtt-automations/Name"** and a raw message: **"execute"
 
 # How to execute a scene publishing a command to mqtt
 
-Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** where "Name" is the name of your scene in scenes.yaml..
+Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** where "Name" is the name of your scene in scenes.yaml.
+
+## MQTT topic names are historical and do not change
+
+The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee2mqtt-scenes`, even though the product is now called z2auto. They are the wire contract that existing automations, scripts and dashboards publish to, so renaming them would silently break every existing setup. Treat them as fixed.
+
+# Web console
+
+A separate web console lives in `gui/`. It is a small Node service plus a Vue frontend; it never runs inside zigbee2mqtt and talks to the extension over MQTT. See [gui/README.md](gui/README.md) to run it and to configure it.
+
+The extension exposes the console's topic contract under your `base_topic`:
+
+| Topic                                    | Retained | Payload                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<base_topic>/automations/state`         | yes      | every automation with its active flag, trigger kind, next fire (with `no_next_fire_reason` naming every sun event that does not happen today), or instead the reason the extension refused it at load (`load_error`), the hash of the definition that fire came from, pending `for` timer, last run and last record (an error, or a trigger the clock carried past, with its class), plus each scene with its name, last run and last record |
+| `<base_topic>/automations/event`         | no       | one record per trigger, failed condition, run (with `skipped` naming every action it did not send), error and `not_armed` (one per sun event that does not happen today)                                                                                                                                                                                                                                                                     |
+| `<base_topic>/automations/request/<op>`  | no       | a request body; every request carries a `transaction`                                                                                                                                                                                                                                                                                                                                                                                        |
+| `<base_topic>/automations/response/<op>` | no       | `{status: "ok" \| "error", data, error?, transaction?}`                                                                                                                                                                                                                                                                                                                                                                                      |
+
+Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `test`, `run`, `history`, `scenes`, `scene_save`, `scene_remove`, `scene_run`, `reload`. `save`, `remove`, `scene_save` and `scene_remove` persist to `automations.yaml` and `scenes.yaml` and apply in-process, so no zigbee2mqtt restart is needed. `reload` re-reads both files without reconstructing the extension.
+
+## Screenshots
+
+Captures of the console running against a local broker carrying one fixture network: twelve automations and three scenes published by the extension, and eight devices and one group reported by zigbee2mqtt on its bridge topics.
+
+![The automations list: twelve automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
+_The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
+
+![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
+_One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
+
+![The scenes page listing three scenes and the entries each one holds](docs/screenshots/03-scenes.png)
+_Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
+
+![The discovery page: eight paired devices, each with the automations that use it, above the pairing panel and the group list](docs/screenshots/04-discovery-nothing-paired.png)
+_Discovery. Each device reports the automations that reference it, so a light's users are visible before anything is changed; the pairing panel sits above the device, group and scene lists._
+
+![The automations list at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
+_The same list at 390 px. The next fire, last run and last record move into the row itself instead of being dropped, which is the width someone holds while standing in front of the light that did not come on._
 
 # Config file automations.yaml:
 
 ```
 <Your name for automation>:
   active?:                ## Values: true or false Default: true (true: the automation is active)
-  execute_once?:          ## Values: true or false Default: false (true: the automatione is executed only once)
+  execute_once?:          ## Values: true or false Default: false (true: the automation is executed only once, and a restart does not run it again, see below)
   trigger:
     ---------------------- time trigger ------------------------------
     time:                 ## Values: time string hh:mm:ss or any suncalc sunrise, sunset ...
@@ -104,6 +152,7 @@ Publish topic: **"zigbee2mqtt-scenes/Name"** and raw message: **"execute"** wher
     state?:               ## Values: ON OFF
     attribute?:           ## Name of the attribute (example: state, brightness, illuminance_lux, occupancy)
     equal?:               ## Value of the attribute to evaluate with =
+    not_equal?:           ## Value of the attribute to evaluate with !=
     above?:               ## Numeric value of attribute to evaluate with >
     below?:               ## Numeric value of attribute to evaluate with <
     ---------------------- time condition ------------------------------
@@ -131,6 +180,24 @@ Turn off at 23:
     time: 23:00:00
 ```
 
+A clock time is a time on the wall clock of the machine zigbee2mqtt runs on, and two days a year the clock changes:
+
+- The day the clock skips an hour (in Europe 02:00 jumps to 03:00), a trigger written `02:30:00` does not exist. It runs once at `03:00:00`, when the skipped hour ends, and not at 03:30. The console says so for that day, in the list and on the detail page.
+- The day an hour repeats (in Europe 03:00 falls back to 02:00), a trigger written `02:30:00` runs once, on the first 02:30, and not again on the second.
+
+### The automation is run once, and a restart does not run it again
+
+```yaml
+Welcome light:
+  execute_once: true
+  trigger:
+    time: 18:00:00
+```
+
+A one-shot that ran is remembered in `automations-once.yaml`, next to `automations.yaml` in the zigbee2mqtt data directory (`/data` in the add-on image). A restart of zigbee2mqtt or a `reload` keeps it spent. Saving the automation from the console, removing it, or changing its definition in `automations.yaml` makes it a new one-shot that runs once more. A multi-trigger automation remembers each trigger on its own.
+
+The spent state is the only thing that survives a restart. The console's last-run history does not: the last run time, its outcome and the last error or note are kept in memory, so after zigbee2mqtt restarts the list shows them empty until the automation runs again.
+
 ### The automation is run at sunset time at the coordinates and elevation specified
 
 ```yaml
@@ -141,6 +208,8 @@ Sunset:
     longitude: 2.294481
     elevation: 330
 ```
+
+A sun trigger is refused when it is saved if the sun event happens on no day of the year at those coordinates, for example a sunrise at the North Pole: it could never run. A sun event that is missing today but comes back later in the year is accepted. A night in a Berlin June returns in the winter, and a sunrise in a Tromsø December returns in January. Until then nothing is armed for it and the log says so. An automation already on disk with such a trigger still loads and never runs, as before.
 
 ### The automation is run when contact change to false (the contact is opened) for the device Contact sensor
 
@@ -162,6 +231,8 @@ condition:
   before: 22:30:00
   weekday: ["mon", "tue", "fri"]
 ```
+
+The start of a `between` span is included and the end is not, so `08:00:00-20:00:00` and `20:00:00-08:00:00` below split the day: 20:00:00 belongs to the second one only, and 08:00:00 to the first one only. `after` and `before` still include their own time.
 
 ### The automation is run only between 08:00 and 20:00
 
@@ -427,7 +498,7 @@ If you like the extension and want to sponsor it:
 
 # Bug report and feature request
 
-https://github.com/Luligu/zigbee2mqtt-automations/issues
+Open an issue in this repository's issue tracker. Bugs that also affect the original extension belong upstream at https://github.com/Luligu/zigbee2mqtt-automations/issues.
 
 # Credits
 

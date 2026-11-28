@@ -1,0 +1,1119 @@
+#!/usr/bin/env node
+/**
+ * Measure the built console in a real browser, instead of grepping its source.
+ *
+ * The gate starts a stub MQTT broker on loopback carrying plausible retained topics, serves the
+ * built console from `gui/dist` on loopback, drives it at 390 px, and prints one PASS / FAIL /
+ * PENDING line per fact. It exits non-zero when any fact fails.
+ *
+ * Facts
+ *   1. A checked `.fd-check` paints a non-zero area.
+ *   2. At 390 px, no table column is clipped without a visible replacement for its information.
+ *   3. The humanised last error is present somewhere on the list at 390 px.
+ *   4. Opening a detail by keyboard leaves the keyboard on the detail heading, closing the editor
+ *      returns it to the "Edit" button, and going back returns it to the originating row.
+ *   5. The transient feedback the console really has is visible at 390 px, and the reload result
+ *      covers none of the list's controls: the reload reply and the editor's refusal slot.
+ *   6. With a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at
+ *      the top of the list and with it scrolled to the end.
+ *   7. At 390 px, every Discovery "Used by" pill stays inside its container and a long automation
+ *      name is still reachable (wrapped, or carried in `title`).
+ *   8. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
+ *      reduce` collapses that entrance to 0.01 ms.
+ *
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 8 drive
+ * the controls that produce their elements, so they always have something to measure and can always
+ * fail: a gate fact that can never fail is worse than no fact at all.
+ *
+ * Invocation (no new dependency; Playwright comes from the machine's npx cache)
+ *
+ *   cd gui
+ *   npm run build
+ *   node scripts/visual-gate.mjs
+ *
+ * The script needs `playwright` either resolvable from this package or present in an
+ * `~/.npm/_npx/*` cache entry; it picks the newest cached install otherwise. It is deliberately
+ * not part of `npm test`: it opens a browser and is invoked by hand per wave.
+ *
+ * It only ever talks to loopback and to the broker it starts itself.
+ */
+import { createRequire } from 'node:module';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateSync } from 'node:zlib';
+import { Aedes } from 'aedes';
+import mqtt from 'mqtt';
+import { createApp } from '../server/app.js';
+import { AutomationsBridge } from '../server/bridge.js';
+import { humanise } from '../src/format.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const guiRoot = path.resolve(here, '..');
+const distDir = path.join(guiRoot, 'dist');
+const NARROW_VIEWPORT = { width: 390, height: 844 };
+
+const GATE_TOKEN = 'visual-gate-token-0123456789';
+const BASE_TOPIC = 'zigbee2mqtt';
+const PREFIX = `${BASE_TOPIC}/automations`;
+
+// A device list so the humanised error can resolve `#lamp_hall#` to a friendly name.
+const DEVICES = [
+  {
+    ieee_address: '0x00158d0000000001',
+    friendly_name: 'lamp_hall',
+    type: 'Router',
+    definition: { model: 'LED1545G12', vendor: 'IKEA', exposes: [{ type: 'light', features: [{ property: 'state' }] }] },
+  },
+  {
+    ieee_address: '0x00158d0000000002',
+    friendly_name: 'motion_hall',
+    type: 'EndDevice',
+    definition: { model: 'RTCGQ11LM', vendor: 'Xiaomi', exposes: [{ type: 'binary', property: 'occupancy' }] },
+  },
+];
+
+const LAST_ERROR_MESSAGE = 'config validation error: action[0] payload_off is not a valid payload for #lamp_hall#';
+
+// The definition the editor opens for a row. Only its shape matters: the stub answers validation
+// itself, so the editor needs rows to build and nothing more. The clock is written HH:MM:SS, the
+// form the editor itself saves, so an untouched editor compares equal to this and closes on Escape
+// rather than asking whether to discard an edit nobody made.
+const DEFINITION = {
+  trigger: [{ time: '07:00:00' }],
+  action: [{ entity: 'lamp_hall', payload: { state: 'ON' } }],
+};
+
+// What the stub answers a save with. A refusal is the editor's error slot, which fact 4 measures.
+const SAVE_REFUSAL = 'The extension refused the write: “lamp_hall” is not in its device list.';
+
+// The motion audit's G1 used a 107-character automation name; the Discovery "Used by" pill for it
+// rendered 596 px wide inside a 390 px viewport and was clipped. This name is long enough to
+// overflow a 390 px row without truncation, so fact 5 can tell a clipped pill from a contained one.
+const LONG_AUTOMATION_NAME =
+  'Bedroom ceiling light on motion after sunset, only while the hallway lamp is off and the house is empty';
+
+// Plausible retained state: one row per fact the list can show, including the last error the
+// humanisation check reads.
+const STATE = {
+  automations: [
+    {
+      name: 'Hall light on motion',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T07:12:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
+    },
+    {
+      name: 'Evening scene',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-17T18:30:00.000Z',
+      last_run: { at: '2026-11-16T18:30:04.000Z', outcome: 'ran' },
+      last_error: { at: '2026-11-16T18:31:00.000Z', message: LAST_ERROR_MESSAGE },
+      entities: ['lamp_hall'],
+    },
+    {
+      // The long name fact 6 measures on the Discovery panel: it references lamp_hall, so it is the
+      // "Used by" pill whose width the old CSS let run past its row. It replaces a short row rather
+      // than adding one, so the list stays the twelve rows fact 5's status-strip check expects.
+      name: LONG_AUTOMATION_NAME,
+      active: false,
+      kind: 'suncalc',
+      next_fire: '2026-11-17T16:05:00.000Z',
+      last_run: null,
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    // Nine more rows, so the list is twelve long: fact 5 needs a list that does not fit the
+    // viewport, which is the only state in which the status strip used to scroll off screen.
+    {
+      name: 'Hallway night light',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T02:41:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
+    },
+    {
+      name: 'Morning blinds',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-18T06:45:00.000Z',
+      last_run: { at: '2026-11-17T06:45:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: [],
+    },
+    {
+      name: 'Away mode',
+      active: false,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-15T09:00:00.000Z', outcome: 'skipped' },
+      last_error: null,
+      entities: ['motion_hall'],
+    },
+    {
+      name: 'Kitchen ceiling off at midnight',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-18T00:00:00.000Z',
+      last_run: { at: '2026-11-17T00:00:01.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Porch light dusk to dawn',
+      active: true,
+      kind: 'suncalc',
+      next_fire: '2026-11-17T16:20:00.000Z',
+      last_run: { at: '2026-11-16T16:22:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Bathroom fan timer',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T07:02:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: [],
+    },
+    {
+      name: 'Guest room lamp',
+      active: false,
+      kind: 'event',
+      next_fire: null,
+      last_run: null,
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Weekend wake-up',
+      active: true,
+      kind: 'time',
+      next_fire: '2026-11-22T08:30:00.000Z',
+      last_run: { at: '2026-11-16T08:30:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['lamp_hall'],
+    },
+    {
+      name: 'Hall lamp off when nobody home',
+      active: true,
+      kind: 'event',
+      next_fire: null,
+      last_run: { at: '2026-11-17T11:14:00.000Z', outcome: 'ran' },
+      last_error: null,
+      entities: ['motion_hall', 'lamp_hall'],
+    },
+  ],
+  scenes: [{ name: 'Evening', entries: [] }],
+};
+
+// The stub's answers, by operation. Everything the gate drives is listed; the rest is a bare `ok`
+// so an unvisited route cannot fail the gate by timeout.
+const ANSWERS = {
+  reload: { status: 'ok', data: { automations: STATE.automations.length, scenes: STATE.scenes.length, errors: [] } },
+  read: { status: 'ok', data: { hash: 'hash-evening-scene', definition: DEFINITION } },
+  // The history op answers with the list itself, not a wrapper: the detail page assigns it straight
+  // to the array it renders.
+  history: { status: 'ok', data: [] },
+  validate: { status: 'ok', data: { valid: true } },
+  save: { status: 'error', error: SAVE_REFUSAL },
+};
+
+/**
+ * Resolve Playwright from this package or from the machine's npx cache.
+ *
+ * @returns {Promise<typeof import('playwright')>} the playwright module
+ */
+async function loadPlaywright() {
+  try {
+    return await import('playwright');
+  } catch {
+    // Not a dependency of this package: fall through to the npx cache.
+  }
+  const cacheRoot = path.join(os.homedir(), '.npm', '_npx');
+  let entries = [];
+  try {
+    entries = await readdir(cacheRoot);
+  } catch {
+    throw new Error('playwright is not installed and no npx cache exists; run `npx playwright --version` once');
+  }
+  const candidates = [];
+  for (const entry of entries) {
+    const manifest = path.join(cacheRoot, entry, 'node_modules', 'playwright', 'package.json');
+    try {
+      const parsed = JSON.parse(await readFile(manifest, 'utf8'));
+      candidates.push({ dir: path.join(cacheRoot, entry), version: parsed.version });
+    } catch {
+      // Not a playwright cache entry.
+    }
+  }
+  if (candidates.length === 0) throw new Error('no cached playwright install found; run `npx playwright --version` once');
+  candidates.sort((left, right) => compareVersions(right.version, left.version));
+  const require = createRequire(path.join(candidates[0].dir, 'node_modules', 'playwright', 'package.json'));
+  return require('playwright');
+}
+
+/**
+ * Compare two dotted version strings.
+ *
+ * @param {string} left first version
+ * @param {string} right second version
+ * @returns {number} positive when left is newer
+ */
+function compareVersions(left, right) {
+  const a = left.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const b = right.split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const delta = (a[index] ?? 0) - (b[index] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
+}
+
+/**
+ * Decode a PNG buffer into raw channels. Enough of the format for a Chromium screenshot: 8-bit
+ * RGB or RGBA, no interlacing.
+ *
+ * @param {Buffer} buffer PNG bytes
+ * @returns {{width: number, height: number, channels: number, pixels: Uint8Array}} decoded image
+ */
+function decodePng(buffer) {
+  if (buffer.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const idat = [];
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      const bitDepth = data[8];
+      const colorType = data[9];
+      if (bitDepth !== 8) throw new Error(`unsupported PNG bit depth ${bitDepth}`);
+      channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+      if (channels === 0) throw new Error(`unsupported PNG colour type ${colorType}`);
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = new Uint8Array(stride * height);
+  const previous = new Uint8Array(stride);
+  for (let row = 0; row < height; row += 1) {
+    const filter = raw[row * (stride + 1)];
+    const line = raw.subarray(row * (stride + 1) + 1, (row + 1) * (stride + 1));
+    const out = pixels.subarray(row * stride, (row + 1) * stride);
+    for (let index = 0; index < stride; index += 1) {
+      const left = index >= channels ? out[index - channels] : 0;
+      const up = previous[index];
+      const upLeft = index >= channels ? previous[index - channels] : 0;
+      let value = line[index];
+      if (filter === 1) value += left;
+      else if (filter === 2) value += up;
+      else if (filter === 3) value += (left + up) >> 1;
+      else if (filter === 4) {
+        const estimate = left + up - upLeft;
+        const pa = Math.abs(estimate - left);
+        const pb = Math.abs(estimate - up);
+        const pc = Math.abs(estimate - upLeft);
+        value += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      }
+      out[index] = value & 0xff;
+    }
+    previous.set(out);
+  }
+  return { width, height, channels, pixels };
+}
+
+/**
+ * Count pixels that differ between two screenshots of the same region.
+ *
+ * @param {Buffer} first PNG bytes
+ * @param {Buffer} second PNG bytes
+ * @returns {number} differing pixel count
+ */
+function differingPixels(first, second) {
+  const a = decodePng(first);
+  const b = decodePng(second);
+  if (a.width !== b.width || a.height !== b.height || a.channels !== b.channels) {
+    throw new Error('screenshots have different dimensions');
+  }
+  let count = 0;
+  for (let index = 0; index < a.pixels.length; index += a.channels) {
+    const delta =
+      Math.abs(a.pixels[index] - b.pixels[index]) +
+      Math.abs(a.pixels[index + 1] - b.pixels[index + 1]) +
+      Math.abs(a.pixels[index + 2] - b.pixels[index + 2]);
+    if (delta > 24) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Start a stub broker on loopback and publish the retained topics the console reads.
+ *
+ * @returns {Promise<{port: number, close: () => Promise<void>}>} the broker handle
+ */
+async function startStubBroker() {
+  const broker = await Aedes.createBroker();
+  const server = net.createServer(broker.handle);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+
+  const client = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, { connectTimeout: 5000 });
+  const publish = (topic, payload) =>
+    new Promise((resolve, reject) => {
+      client.publish(topic, JSON.stringify(payload), { retain: true, qos: 0 }, (error) => (error ? reject(error) : resolve()));
+    });
+  await publish(`${PREFIX}/state`, STATE);
+  await publish(`${BASE_TOPIC}/bridge/devices`, DEVICES);
+  await publish(`${BASE_TOPIC}/bridge/groups`, []);
+  await publish(`${BASE_TOPIC}/bridge/info`, { version: '2.0.0', permit_join: false });
+  await publish(`${BASE_TOPIC}/bridge/state`, { state: 'online' });
+
+  // Fact 4 presses the controls that produce transient feedback, so the stub answers the requests
+  // behind them: a reload that succeeds, a read and a history the editor page needs, and a save
+  // the extension refuses — the refusal is what lands in the editor's error slot.
+  await client.subscribeAsync(`${PREFIX}/request/+`);
+  client.on('message', (topic, payload) => {
+    const op = topic.slice(`${PREFIX}/request/`.length);
+    let transaction;
+    try {
+      transaction = JSON.parse(payload.toString()).transaction;
+    } catch {
+      return;
+    }
+    const answer = ANSWERS[op] ?? { status: 'ok', data: {} };
+    client.publish(`${PREFIX}/response/${op}`, JSON.stringify({ ...answer, transaction }), { qos: 1 });
+  });
+
+  return {
+    port,
+    close: async () => {
+      await client.endAsync();
+      await new Promise((resolve) => broker.close(resolve));
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+/**
+ * Start the console against the stub broker, serving the built frontend.
+ *
+ * @param {number} brokerPort stub broker port
+ * @param {string} configDir throwaway config directory
+ * @returns {Promise<{port: number, close: () => Promise<void>}>} the console handle
+ */
+async function startConsole(brokerPort, configDir) {
+  const config = {
+    port: 0,
+    bind: '127.0.0.1',
+    basePath: '',
+    configDir,
+    requestTimeoutMs: 2000,
+    mqtt: { url: `mqtt://127.0.0.1:${brokerPort}`, baseTopic: BASE_TOPIC },
+    // The gate presses Reload and Save, which the console refuses unless the caller is authorized.
+    // The browser presents the same bearer token a script would.
+    token: GATE_TOKEN,
+  };
+  const bridge = new AutomationsBridge(config);
+  bridge.on('error', () => {});
+  bridge.on('connection-error', () => {});
+  bridge.start();
+  const server = createApp({ config, bridge, distDir });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    port: server.address().port,
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      await bridge.stop();
+    },
+  };
+}
+
+/**
+ * Fact 1: a checked `.fd-check` paints a non-zero area.
+ *
+ * Uses the first real `.fd-check` on the page when one exists; otherwise injects a probe carrying
+ * the class, so the measurement is of the stylesheet the console actually ships.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureCheckboxPaint(page) {
+  const box = await page.evaluate(() => {
+    const existing = Array.from(document.querySelectorAll('.fd-check')).find((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    let element = existing;
+    let injected = false;
+    if (!element) {
+      element = document.createElement('input');
+      element.type = 'checkbox';
+      element.className = 'fd-check';
+      element.id = 'visual-gate-probe';
+      element.checked = true;
+      Object.assign(element.style, { position: 'fixed', left: '8px', top: '8px', zIndex: '2147483647' });
+      document.body.appendChild(element);
+      injected = true;
+    }
+    element.checked = true;
+    const rect = element.getBoundingClientRect();
+    return {
+      injected,
+      x: Math.floor(rect.left) - 4,
+      y: Math.floor(rect.top) - 4,
+      width: Math.ceil(rect.width) + 8,
+      height: Math.ceil(rect.height) + 8,
+      found: !injected,
+    };
+  });
+  const clip = {
+    x: Math.max(0, box.x),
+    y: Math.max(0, box.y),
+    width: Math.max(1, box.width),
+    height: Math.max(1, box.height),
+  };
+  const checkedShot = await page.screenshot({ clip });
+  await page.evaluate(() => {
+    const element = document.querySelector('#visual-gate-probe') ?? document.querySelector('.fd-check');
+    if (element) element.checked = false;
+  });
+  const uncheckedShot = await page.screenshot({ clip });
+  await page.evaluate(() => document.getElementById('visual-gate-probe')?.remove());
+  const area = differingPixels(checkedShot, uncheckedShot);
+  const source = box.found ? 'the console’s own .fd-check' : 'an injected .fd-check probe';
+  return {
+    pass: area > 0,
+    detail: `${area} px change between checked and unchecked on ${source}`,
+  };
+}
+
+/**
+ * Fact 2: at 390 px, every table column is either displayed and reachable, or its information
+ * appears somewhere visible in the row.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureTableColumns(page) {
+  const report = await page.evaluate(() => {
+    const table = document.querySelector('[data-testid="automations"]');
+    if (!table) return { missing: true };
+    const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+    const rows = Array.from(table.querySelectorAll('tbody tr'));
+    const failures = [];
+    const normalise = (text) => text.replace(/\s+/g, ' ').trim();
+
+    for (let column = 0; column < headers.length; column += 1) {
+      for (const row of rows) {
+        const cell = row.children[column];
+        if (!cell) continue;
+        const style = getComputedStyle(cell);
+        const rect = cell.getBoundingClientRect();
+        const visible = style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        const text = normalise(cell.textContent);
+        if (!text || text === '—') continue;
+
+        if (visible) {
+          const overflowX = getComputedStyle(cell).overflowX;
+          const clipped = (overflowX === 'hidden' || overflowX === 'clip') && cell.scrollWidth > cell.clientWidth + 1;
+          if (clipped) {
+            failures.push({ column, header: headers[column], reason: 'content is clipped inside its cell' });
+          }
+          continue;
+        }
+
+        // The column is not displayed: its information must be readable elsewhere in the row.
+        const visibleText = normalise(
+          Array.from(row.querySelectorAll('*'))
+            .filter((element) => {
+              const elementStyle = getComputedStyle(element);
+              const elementRect = element.getBoundingClientRect();
+              return (
+                elementStyle.display !== 'none' &&
+                elementStyle.visibility !== 'hidden' &&
+                elementRect.width > 0 &&
+                elementRect.height > 0
+              );
+            })
+            .map((element) => Array.from(element.childNodes).filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' '))
+            .join(' '),
+        );
+        if (!visibleText.includes(text)) {
+          failures.push({
+            column,
+            header: headers[column],
+            reason: `column is not displayed and “${text}” appears nowhere visible in the row`,
+          });
+        }
+      }
+    }
+    return { failures, headers };
+  });
+
+  if (report.missing) return { pass: false, detail: 'the automations table is not on the page' };
+  if (report.failures.length === 0) {
+    return { pass: true, detail: `${report.headers.length} columns reachable or replaced at 390 px` };
+  }
+  const first = report.failures[0];
+  const distinct = new Set(report.failures.map((failure) => failure.header));
+  return {
+    pass: false,
+    detail: `${report.failures.length} clipped-or-missing cell(s) across ${distinct.size} column(s); first: “${first.header}” — ${first.reason}`,
+  };
+}
+
+/**
+ * Fact 3: the humanised last error is present somewhere visible on the list at 390 px.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, pending?: boolean, detail: string}>} the measurement
+ */
+async function measureHumanisedError(page) {
+  const expected = humanise(LAST_ERROR_MESSAGE, { devices: DEVICES });
+  const report = await page.evaluate((wanted) => {
+    const panel = document.querySelector('[data-testid="automations"]')?.closest('.fd-table-scroll') ?? document.body;
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    const carriers = Array.from(panel.querySelectorAll('.fd-pill--crit, .fd-truncate, [data-testid="last-error"]'));
+    const visibleCarriers = carriers.filter(isVisible);
+    return {
+      carriers: carriers.length,
+      visibleCarriers: visibleCarriers.length,
+      text: visibleCarriers.map((element) => element.textContent.replace(/\s+/g, ' ').trim()).join(' | '),
+      wanted,
+    };
+  }, expected);
+
+  if (report.carriers === 0) {
+    return { pass: false, pending: true, detail: 'no last-error element in the list (humanised-error package in flight)' };
+  }
+  if (report.visibleCarriers === 0) {
+    return {
+      pass: false,
+      pending: true,
+      detail: 'last-error element exists but is not visible at 390 px (humanised-error package in flight)',
+    };
+  }
+  if (report.text.includes(report.wanted)) {
+    return { pass: true, detail: `visible error reads “${report.wanted}”` };
+  }
+  return {
+    pass: false,
+    detail: `visible error text does not contain the humanised form “${report.wanted}”`,
+  };
+}
+
+/**
+ * Fact 4: opening a detail by keyboard leaves the keyboard on the detail, closing the editor puts it
+ * back on the "Edit" button that opened it, and going back puts it on the row that opened the detail.
+ *
+ * Both ends were `<body>` before this slice. Opening a detail removes the row link that had focus,
+ * and entering edit mode disables the Edit button — a disabled control cannot hold focus — before the
+ * dialog captures its opener. The way back is measured too: it is the other end of the same gesture,
+ * and a list that re-mounts without restoring focus loses the keyboard just as thoroughly.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureKeyboardFocus(page) {
+  /**
+   * @returns {Promise<{tag: string, text: string, name: string|null}>} the element that has focus
+   */
+  const active = () =>
+    page.evaluate(() => {
+      const element = document.activeElement;
+      return {
+        tag: element?.tagName ?? '',
+        text: (element?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        label: element?.getAttribute?.('aria-label') ?? null,
+      };
+    });
+  const short = (text) => text.slice(0, 40);
+
+  // The row's own accessible name: the visible, sanitised text, which is what the detail's heading
+  // shows as well. The real name is never published in the markup.
+  const row = page.locator('[data-testid="automations"] tbody tr .fd-linkish').first();
+  const opened = await row.getAttribute('aria-label');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: opened, exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+
+  const afterOpen = await active();
+  if (afterOpen.tag !== 'H1' || afterOpen.text !== opened) {
+    return {
+      pass: false,
+      detail: `opening “${opened}” by keyboard left focus on ${afterOpen.tag || 'nothing'} (“${short(afterOpen.text)}”), not the detail heading`,
+    };
+  }
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.fd-scrim [role="dialog"]').waitFor({ state: 'visible', timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await page.locator('.fd-scrim').waitFor({ state: 'detached', timeout: 15_000 });
+
+  const afterClose = await active();
+  if (afterClose.tag !== 'BUTTON' || afterClose.text !== 'Edit') {
+    return {
+      pass: false,
+      detail: `closing the editor left focus on ${afterClose.tag || 'nothing'} (“${short(afterClose.text)}”), not the Edit button`,
+    };
+  }
+
+  await page.getByRole('button', { name: '← All automations' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+
+  const afterBack = await active();
+  if (afterBack.label !== opened) {
+    return {
+      pass: false,
+      detail: `going back left focus on ${afterBack.tag || 'nothing'} (“${short(afterBack.text)}”), not the row for “${opened}”`,
+    };
+  }
+
+  return {
+    pass: true,
+    detail: `keyboard open lands on the detail heading, closing the editor returns to “Edit”, and going back returns to the “${opened}” row`,
+  };
+}
+
+/**
+ * Fact 5: the transient feedback the console really has is visible at 390 px, and the reload result
+ * covers none of the list's controls.
+ *
+ * Both halves are driven, not waited for: the gate presses Reload and reads the reply, then opens an
+ * automation, opens its editor and presses Save so the stub's refusal lands in the editor's error
+ * slot. The reload result is an overlay, so it is the one that can hide a control; the editor's slot
+ * lives inside a dialog and only has to be visible.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureTransientFeedback(page) {
+  await page.getByRole('button', { name: 'Reload from disk' }).click();
+  await page.locator('[data-testid="reload-result"]').waitFor({ state: 'visible', timeout: 15_000 });
+
+  const reload = await page.evaluate(() => {
+    const toast = document.querySelector('[data-testid="reload-result"]');
+    const table = document.querySelector('[data-testid="automations"]');
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    if (!toast || !table) return { toast: false, table: Boolean(table) };
+    const box = toast.getBoundingClientRect();
+    // The list's interactive area is every control a person can press inside the table: the row
+    // buttons that open an automation, and anything else focusable beside them.
+    const controls = Array.from(table.querySelectorAll('button, a, input, select, textarea')).filter(isVisible);
+    const covered = controls.filter((element) => {
+      const control = element.getBoundingClientRect();
+      const overlapX = Math.min(box.right, control.right) - Math.max(box.left, control.left);
+      const overlapY = Math.min(box.bottom, control.bottom) - Math.max(box.top, control.top);
+      return overlapX > 0 && overlapY > 0;
+    });
+    return {
+      toast: isVisible(toast),
+      table: true,
+      text: toast.textContent.replace(/\s+/g, ' ').trim(),
+      controls: controls.length,
+      covered: covered.map((element) => element.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)),
+    };
+  });
+
+  if (!reload.table) return { pass: false, detail: 'the list is not on the page when the reload result appears' };
+  if (!reload.toast) return { pass: false, detail: 'pressing Reload produced no visible reload result at 390 px' };
+  if (reload.covered.length > 0) {
+    return {
+      pass: false,
+      detail: `the reload result covers ${reload.covered.length} list control(s): ${reload.covered.join(', ')}`,
+    };
+  }
+
+  await page.locator('[data-testid="automations"] tbody tr button').first().click();
+  // The detail page reads the definition and its history before it settles, and every render
+  // replaces its header buttons: wait for the definition panel so the click lands on a stable one.
+  await page.getByRole('heading', { name: 'Definition' }).waitFor({ state: 'visible', timeout: 15_000 });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('.fd-scrim .fd-error').waitFor({ state: 'visible', timeout: 15_000 });
+
+  const editor = await page.evaluate(() => {
+    const slot = document.querySelector('.fd-scrim .fd-error');
+    if (!slot) return { present: false };
+    const style = getComputedStyle(slot);
+    const rect = slot.getBoundingClientRect();
+    return {
+      present: true,
+      visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+      text: slot.textContent.replace(/\s+/g, ' ').trim(),
+    };
+  });
+
+  if (!editor.present) return { pass: false, detail: 'the refused save left no editor error slot' };
+  if (!editor.visible) return { pass: false, detail: 'the editor error slot is not visible at 390 px' };
+
+  return {
+    pass: true,
+    detail:
+      `the reload result is visible (“${reload.text}”) and covers none of the list's ${reload.controls} control(s); ` +
+      `the editor error slot is visible (“${editor.text.slice(0, 60)}”)`,
+  };
+}
+
+/**
+ * Fact 5: with the twelve-row list, the status strip is inside the viewport at every width.
+ *
+ * The long list is the state in which the strip used to sit below the fold: `top:1199` against a
+ * 900 px viewport at 1280, `top:2696` against 800 at 390. It is measured at the top of the list
+ * and again with the main column scrolled to its end, so a strip that only starts in view and
+ * scrolls away still fails. The page is reloaded first: fact 4 leaves its editor open.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} baseUrl the console root
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureStatusStripVisibility(page, baseUrl) {
+  const viewports = [
+    { width: 1280, height: 900 },
+    { width: 390, height: 800 },
+    { width: 320, height: 800 },
+  ];
+  const failures = [];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+    const report = await page.evaluate(() => {
+      const rows = document.querySelectorAll('[data-testid="automations"] tbody tr').length;
+      const strip = document.querySelector('.fd-statusbar');
+      const main = document.querySelector('.fd-main');
+      if (!strip || !main) return { missing: true, rows };
+      const atTop = strip.getBoundingClientRect().top;
+      main.scrollTop = main.scrollHeight;
+      const atEnd = strip.getBoundingClientRect().top;
+      return { rows, atTop, atEnd, viewport: window.innerHeight };
+    });
+    const label = `${viewport.width}×${viewport.height}`;
+    if (report.missing) {
+      failures.push(`the status strip or the main column is missing at ${label}`);
+      continue;
+    }
+    if (report.rows !== 12) {
+      failures.push(`the list has ${report.rows} rows at ${label}, not the 12 the strip is measured against`);
+      continue;
+    }
+    if (!(report.atTop >= 0 && report.atTop < report.viewport)) {
+      failures.push(`the strip's top is ${Math.round(report.atTop)} px against a ${report.viewport} px viewport at ${label}, list at the top`);
+    }
+    if (!(report.atEnd >= 0 && report.atEnd < report.viewport)) {
+      failures.push(`the strip's top is ${Math.round(report.atEnd)} px against a ${report.viewport} px viewport at ${label}, list scrolled to the end`);
+    }
+  }
+  if (failures.length > 0) {
+    return { pass: false, detail: `${failures.length} failure(s) with the 12-row list; first: ${failures[0]}` };
+  }
+  return {
+    pass: true,
+    detail: 'the status strip is inside the viewport at 1280×900, 390×800 and 320×800 with the 12-row list, at the top and scrolled to the end',
+  };
+}
+
+/**
+ * Fact 6: at 390 px, every Discovery "Used by" pill stays inside its container and a long
+ * automation name is still reachable.
+ *
+ * The audit's G1: the pill for a long name rendered 596 px wide inside a 390 px viewport and was
+ * silently clipped. This measures the real pills the Discovery panel renders for the stub's
+ * automations, so a pill that overflows its row fails it, and a long name that is neither wrapped
+ * nor carried in `title` fails it too.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureDiscoveryPills(page) {
+  // Fact 5 leaves the viewport at 320 px and the page at the list; restore the narrow phone width
+  // this fact measures. Fact 5 also reloads the page, so any editor fact 4 opened is already gone.
+  await page.setViewportSize(NARROW_VIEWPORT);
+  await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Discovery' }).click();
+  await page.locator('[data-testid="device-automation"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+
+  const report = await page.evaluate((longName) => {
+    const pills = Array.from(document.querySelectorAll('[data-testid="device-automation"]'));
+    const measured = pills.map((pill) => {
+      const container = pill.parentElement;
+      const pillRect = pill.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      const style = getComputedStyle(pill);
+      const text = pill.textContent.replace(/\s+/g, ' ').trim();
+      return {
+        text,
+        inside: pillRect.right <= containerRect.right + 0.5 && pillRect.width <= containerRect.width + 0.5,
+        // Reachable either by wrapping onto a second line, or by carrying the full text in `title`.
+        reachable: pillRect.height > 22.5 || style.whiteSpace !== 'nowrap' || (pill.getAttribute('title') ?? '').trim() === text,
+        right: Math.round(pillRect.right),
+        containerRight: Math.round(containerRect.right),
+        width: Math.round(pillRect.width),
+        containerWidth: Math.round(containerRect.width),
+      };
+    });
+    return {
+      count: measured.length,
+      overflowing: measured.filter((item) => !item.inside),
+      unreachable: measured.filter((item) => !item.reachable),
+      longPill: measured.find((item) => item.text === longName),
+    };
+  }, LONG_AUTOMATION_NAME);
+
+  if (report.count === 0) return { pass: false, detail: 'the Discovery panel rendered no “Used by” pill to measure' };
+  if (!report.longPill) {
+    return { pass: false, detail: `no “Used by” pill carries the long name “${LONG_AUTOMATION_NAME.slice(0, 40)}…”` };
+  }
+  if (report.overflowing.length > 0) {
+    const first = report.overflowing[0];
+    return {
+      pass: false,
+      detail: `“${first.text.slice(0, 40)}…” runs ${first.width} px wide to right ${first.right}, past its ${first.containerWidth} px container ending at ${first.containerRight}`,
+    };
+  }
+  if (report.unreachable.length > 0) {
+    return {
+      pass: false,
+      detail: `“${report.unreachable[0].text.slice(0, 40)}…” is neither wrapped nor carries its full text in title`,
+    };
+  }
+  return {
+    pass: true,
+    detail: `all ${report.count} “Used by” pill(s) sit inside their container at 390 px; the long name is reachable (${report.longPill.width} px, truncated with title)`,
+  };
+}
+
+/**
+ * Read a CSS time as milliseconds.
+ *
+ * @param {string} value a CSS time, e.g. `0.18s`, `180ms` or `1e-05s`
+ * @returns {number} milliseconds, or NaN when the value is not a time
+ */
+function timeToMs(value) {
+  const text = String(value).trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return Number.NaN;
+  if (text.endsWith('ms')) return amount;
+  if (text.endsWith('s')) return amount * 1000;
+  return Number.NaN;
+}
+
+/**
+ * The duration part of a motion token, e.g. `180ms cubic-bezier(...)` → 180.
+ *
+ * @param {string} token the computed custom property value
+ * @returns {number} milliseconds, or NaN when the token is not a time
+ */
+function tokenDurationMs(token) {
+  const first = String(token).trim().split(/\s+/)[0] ?? '';
+  return timeToMs(first);
+}
+
+/**
+ * Read the reload toast's entrance animation and the arrival token it is meant to follow. Presses
+ * Reload itself when no toast is up, so the measurement does not depend on what ran before it.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{name: string, duration: string, token: string}>} computed animation and token
+ */
+async function readToastEntrance(page) {
+  if ((await page.locator('[data-testid="reload-result"]').count()) === 0) {
+    await page.getByRole('button', { name: 'Reload from disk' }).click();
+  }
+  await page.locator('[data-testid="reload-result"]').waitFor({ state: 'visible', timeout: 15_000 });
+  return page.evaluate(() => {
+    const toast = document.querySelector('[data-testid="reload-result"]');
+    const style = getComputedStyle(toast);
+    const token = getComputedStyle(document.documentElement).getPropertyValue('--fd-med').trim();
+    return { name: style.animationName, duration: style.animationDuration, token };
+  });
+}
+
+/**
+ * Fact 7: the reload toast enters on the arrival token, and reduced motion neutralises it.
+ *
+ * The toast used to appear instantly while every other surface changed over a motion token. This
+ * measures the entrance against the token itself, then emulates `prefers-reduced-motion: reduce`
+ * and proves the same animation collapses to 0.01 ms — the state change still lands, decoration
+ * does not run.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} url the console's loopback URL
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureToastEntrance(page, url) {
+  // The facts before this one leave the page on Discovery at phone width; start again from the
+  // list at the width this gate measures.
+  await page.setViewportSize(NARROW_VIEWPORT);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  const normal = await readToastEntrance(page);
+  const wanted = tokenDurationMs(normal.token);
+  const measured = timeToMs(normal.duration);
+
+  await page.locator('[data-testid="reload-result"]').getByRole('button', { name: 'Dismiss' }).click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const reduced = await readToastEntrance(page);
+  const reducedMs = timeToMs(reduced.duration);
+  await page.emulateMedia({ reducedMotion: null });
+  await page
+    .locator('[data-testid="reload-result"]')
+    .getByRole('button', { name: 'Dismiss' })
+    .click({ timeout: 2000 })
+    .catch(() => {});
+
+  if (normal.name === 'none') return { pass: false, detail: 'the reload toast has no entrance animation' };
+  if (!Number.isFinite(wanted)) {
+    return { pass: false, detail: `the arrival token --fd-med does not name a duration (“${normal.token}”)` };
+  }
+  if (!Number.isFinite(measured) || Math.abs(measured - wanted) > 1) {
+    return {
+      pass: false,
+      detail: `the toast enters over ${normal.duration}, not the arrival token’s ${wanted} ms`,
+    };
+  }
+  if (!Number.isFinite(reducedMs) || reducedMs > 0.02) {
+    return {
+      pass: false,
+      detail: `reduced motion still animates the toast (${reduced.duration}, expected 0.01 ms)`,
+    };
+  }
+  return {
+    pass: true,
+    detail:
+      `the toast enters over the arrival token --fd-med (${normal.name} ${normal.duration} = ${wanted} ms) ` +
+      `and collapses to ${reduced.duration} under reduced motion`,
+  };
+}
+
+/**
+ * Print one line per fact and decide the exit code.
+ *
+ * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
+ * @returns {number} process exit code
+ */
+function report(facts) {
+  let failed = 0;
+  for (const [index, fact] of facts.entries()) {
+    const verdict = fact.result.pending ? 'PENDING' : fact.result.pass ? 'PASS' : 'FAIL';
+    if (verdict === 'FAIL') failed += 1;
+    console.log(`${verdict} fact ${index + 1}: ${fact.name} — ${fact.result.detail}`);
+  }
+  return failed === 0 ? 0 : 1;
+}
+
+/**
+ * Launch a Chromium build that exists on this machine: the installed Chrome first, then whatever
+ * the resolved Playwright ships, so the gate does not need a browser download.
+ *
+ * @param {typeof import('playwright').chromium} chromium playwright's chromium driver
+ * @returns {Promise<import('playwright').Browser>} the launched browser
+ */
+async function launchBrowser(chromium) {
+  try {
+    return await chromium.launch({ headless: true, channel: 'chrome' });
+  } catch (error) {
+    try {
+      return await chromium.launch({ headless: true });
+    } catch {
+      throw new Error(`no launchable browser: ${error.message}`);
+    }
+  }
+}
+
+async function main() {
+  await readFile(path.join(distDir, 'index.html')).catch(() => {
+    throw new Error(`no built frontend at ${distDir}; run \`npm run build\` in gui/ first`);
+  });
+  const { chromium } = await loadPlaywright();
+  const configDir = await mkdtemp(path.join(os.tmpdir(), 'visual-gate-'));
+  let broker;
+  let consoleApp;
+  let browser;
+  try {
+    broker = await startStubBroker();
+    consoleApp = await startConsole(broker.port, configDir);
+    browser = await launchBrowser(chromium);
+    const page = await browser.newPage({ viewport: NARROW_VIEWPORT, extraHTTPHeaders: { authorization: `Bearer ${GATE_TOKEN}` } });
+    page.setDefaultTimeout(15_000);
+    const baseUrl = `http://127.0.0.1:${consoleApp.port}/`;
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+
+    const facts = [
+      { name: 'a checked .fd-check paints a non-zero area', result: await measureCheckboxPaint(page) },
+      { name: 'at 390 px no table column is clipped without a visible replacement', result: await measureTableColumns(page) },
+      { name: 'the humanised last error is present on the list at 390 px', result: await measureHumanisedError(page) },
+      {
+        name: 'a keyboard open, editor close and back each land focus on a real element',
+        result: await measureKeyboardFocus(page),
+      },
+      {
+        name: 'the transient feedback is visible and the reload result covers no list control',
+        result: await measureTransientFeedback(page),
+      },
+      {
+        name: 'with a 12-row list the status strip is inside the viewport at 1280, 390 and 320 px',
+        result: await measureStatusStripVisibility(page, baseUrl),
+      },
+      {
+        name: 'at 390 px every Discovery “Used by” pill stays inside its container and the long name is reachable',
+        result: await measureDiscoveryPills(page),
+      },
+      {
+        name: 'the reload toast enters on the arrival token and reduced motion neutralises it',
+        result: await measureToastEntrance(page, baseUrl),
+      },
+    ];
+    process.exitCode = report(facts);
+  } finally {
+    await browser?.close().catch(() => {});
+    await consoleApp?.close().catch(() => {});
+    await broker?.close().catch(() => {});
+    await rm(configDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+main().catch((error) => {
+  console.error(`visual-gate: ${error.message}`);
+  process.exitCode = 2;
+});

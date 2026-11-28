@@ -13,7 +13,7 @@ const pluginPrettierRecommended = require('eslint-plugin-prettier/recommended');
 module.exports = [
   {
     name: 'Global Ignores',
-    ignores: ['dist', 'node_modules', 'coverage', 'build', 'eslint.config.js'],
+    ignores: ['dist', 'node_modules', 'coverage', 'build', 'eslint.config.js', 'gui'],
   },
   js.configs.recommended,
   ...tseslint.configs.strict,
@@ -57,6 +57,20 @@ module.exports = [
     name: 'JavaScript Source Files',
     files: ['**/*.js'],
     ...tseslint.configs.disableTypeChecked,
+  },
+  {
+    name: 'Engine Test Files',
+    // The engine tests load the built CommonJS extension and stub z2m's util modules, so they are
+    // scripts and use require() on purpose.
+    files: ['test/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      ecmaVersion: 'latest',
+    },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+      'n/no-unsupported-features/node-builtins': 'off', // node:test is the runner on Node >= 22
+    },
   },
   {
     name: 'TypeScript Source Files',

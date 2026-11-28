@@ -1,0 +1,478 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { createServer } from 'vite';
+import { createSSRApp, h } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+
+// The console's screens are rendered through Vite's own pipeline and Vue's server renderer, so
+// these are the real components with their real templates — no jsdom, no second copy of the
+// markup. What a server render cannot show is a click; the behaviour behind the clicks lives in
+// definitionModel.js and is tested there.
+let server;
+let components;
+
+before(async () => {
+  // api.js resolves its request base from the document at module load; a server render needs the
+  // same anchor. Nothing fetches, because onMounted does not run during a server render.
+  globalThis.document = { baseURI: 'http://localhost/' };
+  server = await createServer({
+    root: new URL('..', import.meta.url).pathname,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+  });
+  components = {
+    SceneList: (await server.ssrLoadModule('/src/components/SceneList.vue')).default,
+    describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
+    sceneEntryPayload: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneEntryPayload,
+    sceneButtonLabel: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneButtonLabel,
+  };
+});
+
+after(async () => {
+  await server?.close();
+});
+
+/**
+ * @param {import('vue').Component} component component to render
+ * @param {Record<string, unknown>} props its props
+ * @returns {Promise<string>} the rendered markup
+ */
+function render(component, props) {
+  return renderToString(createSSRApp({ render: () => h(component, props) }));
+}
+
+/**
+ * The markup of a scene's Run row, so an assertion is scoped to what is announced rather than the
+ * whole page.
+ *
+ * @param {string} html rendered page markup
+ * @returns {string} the row's markup, or an empty string when no row was rendered
+ */
+function runRow(html) {
+  const start = html.indexOf('data-testid="scene-run"');
+  if (start === -1) return '';
+  const end = html.indexOf('</section>', start);
+  return html.slice(start, end === -1 ? undefined : end);
+}
+
+describe('SceneList', () => {
+  it('never shows a loading line above scenes the shell already supplies (M1)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'loading' });
+    assert.doesNotMatch(html, /Loading scenes/);
+    assert.match(html, /evening/);
+  });
+
+  it('holds a scene card in a loading shape until its entries arrive (M2)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'ready' });
+    assert.match(html, /Loading entries/);
+    assert.doesNotMatch(html, />Run</);
+    assert.doesNotMatch(html, />Edit</);
+    assert.doesNotMatch(html, />Remove</);
+  });
+
+  it('reads a scene entry in words, never as JSON', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp', payload: { brightness: 180 } });
+    assert.equal(described.identifier, 'living_floor_lamp');
+    assert.equal(described.parts.map((part) => `${part.key} ${part.value}`.trim()).join(' · '), 'brightness 180');
+  });
+
+  it('names a preset payload instead of dropping it', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp', payload: 'turn_on' });
+    assert.equal(described.parts[0].value, 'turn on');
+  });
+
+  // W15: a preset payload is itself a sentence about the action, and the preset prefix said it a
+  // second time — `kitchen_strip · turn off · action turn off`. The action form stays, because it
+  // is what tells a command entry apart from one that sends a state.
+  it('says a preset payload once, never `turn off · action turn off`', () => {
+    const described = components.describeEntry({ entity: 'kitchen_strip', payload: 'turn_off' });
+    const entryLine = [described.identifier, ...described.parts.map((part) => `${part.key} ${part.value}`.trim())].join(' · ');
+    assert.equal(entryLine, 'kitchen_strip · action turn off');
+    assert.doesNotMatch(entryLine, /turn off · action turn off/);
+  });
+
+  it('still reads a state payload exactly as before (positive control)', () => {
+    const described = components.describeEntry({ entity: 'kitchen_strip', payload: { state: 'ON', brightness: 140 } });
+    const entryLine = [described.identifier, ...described.parts.map((part) => `${part.key} ${part.value}`.trim())].join(' · ');
+    assert.equal(entryLine, 'kitchen_strip · state ON · brightness 140');
+  });
+
+  it('describes a scene entry with no payload as the entity alone', () => {
+    const described = components.describeEntry({ entity: 'living_floor_lamp' });
+    assert.equal(described.identifier, 'living_floor_lamp');
+    assert.equal(described.parts.length, 0);
+  });
+
+  // W13: an entry that names neither an entity nor a scene used to render `no detail`. It is
+  // described as what it is, in the same words the extension's own reason uses.
+  it('describes an entry that names neither an entity nor a scene', () => {
+    const described = components.describeEntry({ entries: [{ entity: 'lamp', payload: 'turn_on' }] });
+    assert.equal(described.identifier, '');
+    assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+  });
+
+  // W13: a blank `entity:` or `scene:` key is null, and a blank list item is no entry at all. Each
+  // names nothing and must read that way instead of as a payload with no name.
+  it('describes a blank entity, a blank scene and a blank entry as naming nothing', () => {
+    for (const entry of [{ entity: null }, { scene: null }, null]) {
+      const described = components.describeEntry(entry);
+      assert.equal(described.identifier, '');
+      assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+    }
+  });
+
+  it('says the extension has not published anything yet (list-state waiting)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'waiting' });
+    assert.match(html, /The automations extension has not published on zigbee2mqtt\/automations yet\./);
+    assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('shows a stale copy as last known, and still shows it (list-state stale)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'stale' });
+    assert.match(html, /The console has not heard from zigbee2mqtt\/automations since its connection dropped\. Last known\./);
+    assert.match(html, /evening/);
+  });
+
+  it('says it is loading only while there is nothing to show (list-state loading)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'loading' });
+    assert.match(html, /Loading scenes/);
+    assert.doesNotMatch(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('says the console is not connected (list-state offline)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'offline' });
+    assert.match(html, /not connected to the broker/);
+  });
+
+  it('says scenes.yaml has no scene yet (list-state empty)', async () => {
+    const html = await render(components.SceneList, { scenes: [], listState: 'empty' });
+    assert.match(html, /No scene in scenes\.yaml yet/);
+  });
+
+  it('renders the scenes without a page-level message (list-state ready)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], listState: 'ready' });
+    assert.doesNotMatch(html, /data-testid="scene-list-state"/);
+    assert.match(html, /evening/);
+  });
+
+  it('names both dialogs it can open (FIX-30)', async () => {
+    const html = await render(components.SceneList, { scenes: [] });
+    assert.match(html, />New scene</);
+  });
+
+  // WP-10 section 4.2: the scene editor asked a person to type a payload as free text while the
+  // automation editor offered a select. One product, one control.
+  it('offers the payload as a select of the three presets and an object (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, /<select[^>]*class="fd-select"/);
+    for (const preset of ['turn_on', 'turn_off', 'toggle', 'object']) {
+      assert.match(html, new RegExp(`<option value="${preset}"`));
+    }
+    assert.doesNotMatch(html, /<textarea/);
+  });
+
+  it('shows a JSON textarea only for the object payload (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: {
+        name: 'evening',
+        original: 'evening',
+        rows: [{ entity: 'lamp_hall', payload: { preset: 'object', json: '{\n  "brightness": 180\n}' } }],
+      },
+    });
+    assert.match(html, /<textarea[^>]*fd-input--mono/);
+    assert.match(html, /brightness/);
+  });
+
+  it('says why a scene cannot be renamed instead of only disabling the field (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, /<input[^>]*disabled/);
+    assert.match(html, /renaming means creating a new scene and repointing every/);
+  });
+
+  it('leaves the name editable, with no rename note, on a new scene (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: [],
+      draft: { name: '', original: '', rows: [{ entity: '', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.doesNotMatch(html, /renaming means creating a new scene/);
+    assert.doesNotMatch(html, /<input[^>]*disabled/);
+  });
+
+  // W10b: a removed scene does not make the automations that run it fail. The action is skipped,
+  // an error is recorded, and the rest of each automation still runs — so the dialog says that.
+  it('says a removed scene skips one action and leaves the rest of the automation running (W10b)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /This removes the scene from scenes\.yaml\. Automations that run it will skip that action and record an error; the rest of each automation still runs\./);
+    assert.doesNotMatch(html, /Automations that run it will then fail\./);
+  });
+
+  it('still names the file the removal writes, and offers both buttons (positive control)', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /Remove “evening”\?/);
+    assert.match(html, /scenes\.yaml/);
+    assert.match(html, />Cancel<\/button>/);
+    assert.match(html, />Remove<\/button>/);
+  });
+
+  it('saves a preset as its name and an object as the JSON the box holds (WP-10)', () => {
+    assert.equal(components.sceneEntryPayload({ preset: 'toggle', json: '' }), 'toggle');
+    assert.deepEqual(components.sceneEntryPayload({ preset: 'object', json: '{"brightness": 180}' }), { brightness: 180 });
+    assert.throws(() => components.sceneEntryPayload({ preset: 'object', json: '{' }), SyntaxError);
+  });
+
+  it('labels the editor button Save, the same verb as the automation editor (WP-10)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, />Save</);
+    assert.doesNotMatch(html, /Validate and save/);
+  });
+});
+
+describe('SceneList — the Run answer is spoken (W2-08)', () => {
+  // The Run answer is what the person pressed the button for, so the row is its own live region;
+  // the card around it also holds the name and the entry list, which must not be read out again.
+  it('announces the scene Run result', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] } },
+    });
+    const at = html.indexOf('data-testid="scene-run"');
+    assert.notEqual(at, -1, 'the run row is rendered');
+    const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
+    assert.match(tag, /role="status"/);
+    assert.match(html, /ran[\s\S]*?1 action sent/);
+  });
+
+  it('says nothing ran when the conditions did not pass', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: false, actions: [] } },
+    });
+    assert.match(html, /nothing ran[\s\S]*?0 actions sent/);
+  });
+
+  // W12: a scene whose every entry was skipped sent nothing and used to say only that. The reason
+  // the extension records for the scene is announced with the outcome, from the summary it
+  // republished after the run.
+  it('announces the reason a scene run sent nothing', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: false, actions: [] }, before: { last_run: { at: '2026-11-18T09:59:00.000Z' } } },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+          last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /nothing ran/);
+    assert.match(row, /Action 1 “desk” not found, so this action was skipped/);
+  });
+
+  // W13: the run carries every entry it skipped, so a scene with two removed devices names both
+  // rather than the last one the single record kept.
+  it('announces every skipped entry, not only the last', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: {
+        name: 'evening',
+        result: {
+          ran: false,
+          actions: [],
+          skipped: [
+            { index: 0, message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+            { index: 1, message: 'action[1] #desk# not found, so this action was skipped' },
+          ],
+        },
+      },
+    });
+    const row = runRow(html);
+    assert.match(row, /Action 1 “lamp hall” not found, so this action was skipped/);
+    assert.match(row, /Action 2 “desk” not found, so this action was skipped/);
+  });
+
+  // The positive control: a scene run that executes announces only its outcome, even with an older
+  // record still published. The engine never clears a record, so the one on screen belongs to a run
+  // this one has since followed and must not be read out as its reason.
+  it('announces only the outcome of a scene run that executed', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: {
+        name: 'evening',
+        result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+        before: { last_run: { at: '2026-11-18T09:00:00.000Z' }, last_error: { at: '2026-11-18T09:00:00.000Z' } },
+      },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'ran' },
+          last_error: { at: '2026-11-18T09:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /ran/);
+    assert.match(row, /1 action sent/);
+    assert.doesNotMatch(row, /not found/);
+  });
+
+  // The state frame arrives after the run's own answer, so a summary that has not moved on since
+  // the press is the pre-run one and its record belongs to the earlier run.
+  it('does not announce a reason from the summary the page held before the press', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: {
+        name: 'evening',
+        result: { ran: false, actions: [] },
+        before: { last_run: { at: '2026-11-18T10:00:00.000Z' }, last_error: { at: '2026-11-18T10:00:00.000Z' } },
+      },
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'nothing_to_do' },
+          last_error: { at: '2026-11-18T10:00:00.000Z', kind: 'error', message: 'action[0] #desk# not found, so this action was skipped' },
+        },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /nothing ran/);
+    assert.doesNotMatch(row, /not found, so this action was skipped/);
+  });
+
+  // The same rule when the page holds a record but no run: a fire that threw before the engine
+  // recorded one leaves `last_error` alone, and that record is not this press's reason.
+  it('does not announce a record the page held when no run was ever recorded', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      runResult: { name: 'evening', result: { ran: true, actions: [{ entity: 'lamp_hall', payload: 'toggle' }] }, before: { last_error: { at: '2026-11-18T09:00:00.000Z' } } },
+      sceneSummaries: [
+        { name: 'evening', last_error: { at: '2026-11-18T09:00:00.000Z', kind: 'error', message: 'TypeError: cannot read properties of undefined' } },
+      ],
+    });
+    const row = runRow(html);
+    assert.match(row, /ran/);
+    assert.doesNotMatch(row, /cannot read properties/);
+  });
+});
+
+describe('SceneList — a control says which card it belongs to (W2-05)', () => {
+  const TWO_ENTRIES = {
+    name: 'evening',
+    original: 'evening',
+    rows: [
+      { entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } },
+      { entity: 'lamp_kitchen', payload: { preset: 'object', json: '{"brightness":40}' } },
+    ],
+  };
+
+  it('names each editor control after its entry', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], draft: TWO_ENTRIES });
+    assert.match(html, /<span class="fd-label">entity<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /<span class="fd-label">payload<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /<span class="fd-label">payload JSON<span[^>]*> for entry 2<\/span>/);
+    assert.match(html, /aria-label="Remove entry 2"/);
+  });
+
+  it('is a modal dialog whose title it is labelled by', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /aria-modal="true"/);
+    assert.match(html, /aria-labelledby="fd-scene-remove-title"/);
+  });
+});
+
+describe('SceneList — a caller who cannot remove is never shown the confirmation', () => {
+  it('withholds the dialog from a caller the server will refuse', async () => {
+    // The console asked the server what this caller may do and was told no. Offering the destructive
+    // confirm anyway would end in the refusal after the person had already said yes to it.
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening', canMutate: false });
+    assert.doesNotMatch(html, /role="dialog"/);
+    assert.doesNotMatch(html, /This removes the scene from scenes\.yaml/);
+  });
+
+  it('puts the refusal on the scene’s own card, where the person pressed', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      canMutate: false,
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+    assert.match(html, /You cannot change anything from this console\./);
+    assert.doesNotMatch(html, /role="dialog"/);
+  });
+
+  it('keeps the refusal when the capabilities answer is lost, not only when it says no', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      refusedRemoval: { name: 'evening' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+  });
+
+  it('keeps the dialog shut while a refusal stands, even when the capabilities answer was lost', async () => {
+    // The banner says the change is refused. A dialog opening beside it would be the same bug seen
+    // twice: a read that failed during a restart is not an answer that allows the removal.
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      confirmName: 'evening',
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.match(html, /data-testid="remove-refusal"/);
+    assert.doesNotMatch(html, /role="dialog"/);
+    assert.doesNotMatch(html, /This removes the scene from scenes\.yaml/);
+  });
+
+  it('takes the refusal away once capabilities answer that this caller may change', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      entriesState: 'loaded',
+      canMutate: true,
+      refusedRemoval: { name: 'evening', message: 'You cannot change anything from this console.' },
+    });
+    assert.doesNotMatch(html, /data-testid="remove-refusal"/);
+  });
+
+  it('shows it unchanged to a caller who may remove', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening', canMutate: true });
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /This removes the scene from scenes\.yaml/);
+  });
+
+  it('shows it while the console has no answer yet, rather than taking the control away', async () => {
+    const html = await render(components.SceneList, { scenes: ['evening'], confirmName: 'evening' });
+    assert.match(html, /role="dialog"/);
+  });
+});
+
+describe('SceneList — accessible names never carry a bidi override (F-4)', () => {
+  const HOSTILE = 'safe \u202Eevil.exe\u202C tail';
+
+  it('passes the scene name through displayText for Run, Edit and Remove alike', () => {
+    for (const verb of ['Run', 'Edit', 'Remove']) {
+      const label = components.sceneButtonLabel(verb, HOSTILE);
+      assert.doesNotMatch(label, /[\u202A-\u202E\u2066-\u2069]/, `${verb} label carries a bidi control`);
+      assert.match(label, new RegExp(`^${verb} safe .*evil\\.exe.* tail$`));
+    }
+  });
+
+  it('binds all three buttons through the helper, not a raw template string', async () => {
+    const source = await (await import('node:fs/promises')).readFile(new URL('../src/components/SceneList.vue', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /aria-label="`(Run|Edit|Remove) \$\{name\}`"/);
+    for (const verb of ['Run', 'Edit', 'Remove']) assert.match(source, new RegExp(`sceneButtonLabel\\('${verb}', name\\)`));
+  });
+});

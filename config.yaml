@@ -1,0 +1,38 @@
+name: z2auto console
+# The add-on follows the project version in package.json instead of carrying its own line, so the
+# Supervisor shows the same version the extension does. A test in gui/test/addon.test.js holds the
+# two equal.
+version: '3.0.1'
+slug: z2auto_console
+description: >-
+  Web console for the z2auto automations and scenes extension. Apache-2.0; a fork of
+  Luligu/zigbee2mqtt-automations, all credit for the original extension to its author.
+url: https://github.com/Luligu/zigbee2mqtt-automations
+arch:
+  - amd64
+  - aarch64
+init: false
+# The Supervisor polls this URL and the add-on has to answer it with 2xx. The field takes a URL, not
+# a method and a path: `[HOST]` and `[PORT]` are placeholders the Supervisor fills in, and a value it
+# cannot parse makes the Supervisor skip the add-on, which then never appears in the store.
+# It points at the liveness route, which stays 200 while the process serves even if the broker is
+# down. Readiness, which does answer 503 behind a dead broker, is /api/ready and is deliberately not
+# the watchdog: a restart cannot bring the broker or the extension back.
+watchdog: http://[HOST]:[PORT:8099]/api/health
+ingress: true
+ingress_port: 8099
+panel_title: z2auto
+panel_icon: mdi:home-automation
+# Only Home Assistant administrators see the panel. The API enforces the same rule on its own, so a
+# hidden panel is not the only guard: see "Who can change things" in ADDON.md.
+panel_admin: true
+options:
+  mqtt_url: mqtt://core-mosquitto:1883
+  mqtt_base_topic: zigbee2mqtt
+  mqtt_username: ''
+  mqtt_password: ''
+schema:
+  mqtt_url: str
+  mqtt_base_topic: str
+  mqtt_username: str?
+  mqtt_password: password?

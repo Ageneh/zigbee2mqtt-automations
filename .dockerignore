@@ -1,0 +1,13 @@
+# The image installs its own dependencies; a host node_modules would be copied over them by
+# COPY gui/ ./. The frontend is built inside the image, so a host gui/dist is irrelevant too.
+**/node_modules
+gui/dist
+.git
+.devcontainer
+.github
+.vscode
+.claude
+data
+# Scratch directories hold one-off probes and captured logs; none of it belongs in the image.
+.scratch
+debug

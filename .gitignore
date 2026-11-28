@@ -1,2 +1,13 @@
 # Ignore compiled code
 node_modules/
+# Branding explorations (finals live in branding/)
+branding-options/
+
+# The console is built, not committed
+gui/dist/
+
+# Runtime state of the console, written to the mounted /data directory
+/data/
+
+# Cache of the local image optimizer, keyed by absolute paths
+.image-optim-cache

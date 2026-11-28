@@ -12,5 +12,9 @@ temp/
 # Ignore specific files
 **/*.html
 
+# The console is excluded from the root ESLint config and the root formatter fails on
+# untouched console files; adopting Prettier there is a separate reformat commit.
+gui/
+
 # Package specific directories and files that should be ignored
 TODO.md
