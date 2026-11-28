@@ -190,6 +190,39 @@ export function describeTrigger(trigger, { devices = [] } = {}) {
 }
 
 /**
+ * The condition a person picks to say "after sunset": its label, the help sentence beside it, the
+ * sun events the editor offers, and the two field labels it shows.
+ *
+ * The engine's keys are fixed (`sun`, `offset`, `after`); these are the words the console puts on
+ * them. The help states the day boundary rather than hiding it: a sun condition carries no date, so
+ * "after" holds from the event until midnight and "before" holds from midnight until the event.
+ */
+export const SUN_CONDITION_LABEL = 'Sun';
+export const SUN_CONDITION_HELP =
+  'Sunset and sunrise happen once a day, and a day runs from midnight to midnight. “After” holds from the sun event until midnight, and “before” holds from midnight until the sun event. A negative offset moves the moment earlier.';
+export const SUN_CONDITION_EVENTS = [
+  { value: 'sunrise', label: 'Sunrise' },
+  { value: 'sunset', label: 'Sunset' },
+];
+export const SUN_CONDITION_OFFSET_LABEL = 'Minutes before or after';
+export const SUN_CONDITION_AFTER_LABEL = 'After or before it';
+
+/**
+ * The moment a sun condition points at, in words.
+ *
+ * @param {unknown} sun the sun event the condition names
+ * @param {unknown} offset signed minutes; negative is before the event
+ * @returns {string} `sunset`, `30 minutes before sunset`
+ */
+function sunMomentText(sun, offset) {
+  const event = sunEventText(sun);
+  const minutes = Math.trunc(Number(offset));
+  if (!Number.isFinite(minutes) || minutes === 0) return event;
+  const count = Math.abs(minutes);
+  return `${count} minute${count === 1 ? '' : 's'} ${minutes < 0 ? 'before' : 'after'} ${event}`;
+}
+
+/**
  * Describe an automation's condition.
  *
  * @param {Record<string, any>|undefined} condition condition as the definition has it
@@ -198,6 +231,12 @@ export function describeTrigger(trigger, { devices = [] } = {}) {
  */
 export function describeCondition(condition, { devices = [] } = {}) {
   if (!condition || typeof condition !== 'object') return { identifier: '', parts: [] };
+  // A sun condition is described first: it also carries `after`, but as a true/false flag, and the
+  // time branch below would read that flag as a clock time.
+  if (condition.sun !== undefined && condition.sun !== null && String(condition.sun).trim() !== '') {
+    const moment = sunMomentText(condition.sun, condition.offset);
+    return { identifier: '', parts: [{ key: '', value: `${condition.after === false ? 'until' : 'from'} ${moment}` }] };
+  }
   const parts = [];
   if (condition.attribute !== undefined) parts.push({ key: 'attribute', value: valueText(condition.attribute) });
   if (condition.state !== undefined) parts.push({ key: 'is', value: `“${valueText(condition.state)}”` });

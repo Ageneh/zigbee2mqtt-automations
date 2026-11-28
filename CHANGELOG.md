@@ -52,6 +52,20 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   year with the same sun library the engine arms with, and refused only when no day has it. An event
   that is missing today and returns later (a `night` in a Berlin June, a `sunrise` in a Tromsø
   December) is accepted and stays unarmed until then. Definitions already on disk still load.
+- [console]: **The console can say "after sunset", and in the householder's words.** The engine's sun
+  condition shape (`sun: sunset|sunrise`, a signed `offset` in minutes, `after` true or false) now has
+  its label, its help sentence and its two events in `gui/src/describe.js`, and a condition described
+  by that module reads "from 30 minutes before sunset" or "until sunset". The help states the day
+  boundary instead of hiding it: a sun condition carries no date, so "after" holds from the event
+  until midnight and "before" holds from midnight until the event. The README documents the shape.
+- [console]: **No line the console's describing module writes carries an engine word.** A test fails
+  when a line from `gui/src/describe.js` contains `execute_once`, `payload`, `trigger_match`,
+  `scene_save`, `canMutate`, `hash`, `definition`, `payload_off` or `automations.yaml`. The READMEs
+  speak in the reader's words where they explain behaviour, and keep the literal YAML keys, filenames
+  and operation names where those are the interface.
+- [docs]: **Both READMEs say where switching lives.** They state that switching a light, a plug or a
+  cover happens in Home Assistant, and that the console manages automations and scenes, without
+  promising device control it does not have.
 
 ### Fixed
 

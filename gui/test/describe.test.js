@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  EVENT_TYPES,
+  SUN_CONDITION_EVENTS,
+  SUN_CONDITION_HELP,
+  SUN_CONDITION_LABEL,
   describeAction,
   describeCondition,
   describeEvent,
@@ -167,6 +171,63 @@ describe('describeCondition', () => {
   it('says nothing for a missing condition', () => {
     assert.deepEqual(describeCondition(undefined), { identifier: '', parts: [] });
   });
+
+  // A sun condition carries no date, so the sentence says from when it holds: from the sun event
+  // until midnight, or from midnight until the sun event.
+  it('describes a sun condition', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunset' }), { identifier: '', parts: [{ key: '', value: 'from sunset' }] });
+  });
+
+  it('reads a sun condition with an offset', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunset', offset: -30 }).parts, [
+      { key: '', value: 'from 30 minutes before sunset' },
+    ]);
+    assert.deepEqual(describeCondition({ sun: 'sunrise', offset: 15 }).parts, [
+      { key: '', value: 'from 15 minutes after sunrise' },
+    ]);
+  });
+
+  it('says a before sun condition ends at the sun event', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunrise', after: false }).parts, [{ key: '', value: 'until sunrise' }]);
+    assert.deepEqual(describeCondition({ sun: 'sunset', offset: -30, after: false }).parts, [
+      { key: '', value: 'until 30 minutes before sunset' },
+    ]);
+  });
+
+  it('says one minute in the singular', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunset', offset: -1 }).parts, [
+      { key: '', value: 'from 1 minute before sunset' },
+    ]);
+  });
+
+  it('reads an offset the file wrote as text', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunset', offset: '-30' }).parts, [
+      { key: '', value: 'from 30 minutes before sunset' },
+    ]);
+  });
+
+  // The sun condition's `after` is a true/false flag, not a clock time, and the time branch must not
+  // pick it up.
+  it('does not read the sun condition flag as a clock time', () => {
+    assert.deepEqual(describeCondition({ sun: 'sunset', after: false }).parts, [{ key: '', value: 'until sunset' }]);
+    assert.deepEqual(describeCondition({ after: '18:00' }).parts, [{ key: 'after', value: '18:00' }]);
+  });
+});
+
+describe('sun condition vocabulary', () => {
+  it('labels the condition in the reader words', () => {
+    assert.equal(SUN_CONDITION_LABEL, 'Sun');
+  });
+
+  it('offers the two sun events the engine accepts', () => {
+    assert.deepEqual(SUN_CONDITION_EVENTS.map((event) => event.value), ['sunrise', 'sunset']);
+  });
+
+  // The help states the day boundary instead of hiding it: a sun condition has no date.
+  it('states the day boundary and the offset in its help', () => {
+    assert.match(SUN_CONDITION_HELP, /midnight/);
+    assert.match(SUN_CONDITION_HELP, /negative offset/);
+  });
 });
 
 describe('describeAction', () => {
@@ -320,6 +381,41 @@ describe('sunEventUnavailable', () => {
     assert.equal(sunEventUnavailable({ time: '07:30' }), undefined);
     assert.equal(sunEventUnavailable({ entity: 'Lamp', action: 'on' }), undefined);
     assert.equal(sunEventUnavailable(undefined), undefined);
+  });
+});
+
+describe('the words a screen shows', () => {
+  // T7: none of the engine's own words reaches a line this module writes. The list is the ticket's
+  // own, and every function that produces screen text is covered. The guard is over this module's
+  // vocabulary, not over arbitrary event data: a fixture that already carries engine prose would
+  // still carry it, and the fallback in `humanise` is where that text is rewritten.
+  const ENGINE_WORDS = /execute_once|payload|trigger_match|scene_save|canMutate|hash|definition|automations\.yaml/i;
+  const text = (described) =>
+    `${described.identifier} ${described.parts.map((part) => `${part.key} ${part.value}`.trim()).join(' ')}`;
+
+  const lines = [
+    text(describeTrigger({ entity: 'Lamp', action: 'on', for: 30 }, { devices })),
+    text(describeTrigger({ time: '07:30:00', late_ms: 45_000 })),
+    text(describeTrigger({ time: 'sunset', latitude: 52.52, longitude: 13.405 })),
+    text(describeCondition({ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' }, { devices })),
+    text(describeCondition({ after: '18:00', weekday: ['mon'] })),
+    text(describeCondition({ sun: 'sunset', offset: -30 })),
+    text(describeAction({ entity: 'Lamp', payload: { brightness: 180 }, payload_off: { state: 'OFF' }, turn_off_after: 30 })),
+    text(describeAction({ scene: 'Movie' })),
+    describeEvent({ type: 'ran', actions: [{ entity: 'Lamp', payload: 'turn_on' }] }),
+    describeEvent(
+      { type: 'conditions_failed', conditions: [{ index: 0, result: false, detail: "{ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' }" }] },
+      { devices },
+    ),
+    describeEvent({ type: 'missed', trigger: { kind: 'time', time: '07:30:00', due_at: '2026-11-17T06:30:00.000Z' } }),
+    describeEvent({ type: 'not_armed', reason: 'The sunrise does not occur today.' }),
+    describeEvent({ type: 'triggered', trigger: { entity: 'Lamp', action: 'on' } }, { devices }),
+    sunEventUnavailable({ time: 'night', latitude: 52.52, longitude: 13.405 }),
+    ...EVENT_TYPES.map((type) => eventTypeLabel(type)),
+  ];
+
+  it('never prints an engine term', () => {
+    for (const line of lines) assert.doesNotMatch(String(line), ENGINE_WORDS, `screen text: ${String(line)}`);
   });
 });
 

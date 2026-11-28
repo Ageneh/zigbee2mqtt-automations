@@ -3,6 +3,9 @@
 The web console of z2auto, the automations and scenes extension for zigbee2mqtt. It is a separate
 service: it never runs inside zigbee2mqtt, so a bug in the console cannot take z2m down.
 
+It manages automations and scenes, and nothing else. Switching a light, a plug or a cover happens in
+Home Assistant, and the console has no control that switches one.
+
 The branding comes from `branding/m1-hex-bulb/export/` at the repository root and is copied into
 `gui/public/branding/`, because the built app cannot reach outside its own root. Every reference to
 it is relative, so the console keeps its logo, wordmark and favicon when served under a prefix.
@@ -131,17 +134,17 @@ that packaging it needed no rewrite:
   own waiting, stale and offline sentences stay above it untouched. Each row's Active cell carries
   Enable or Disable, so one automation is switched without opening its page; a caller who may not
   change anything reads the refusal there and nothing is sent.
-- **Automation detail** — the definition, the last record the engine published (a failure in the
-  engine's own text, a late or missed trigger in the console's), a test panel (trigger match and
-  every condition, running nothing, against the house's state or a value you supply for any entity
-  the definition reads), a run panel, the history for that automation, and enable, disable, edit and
-  remove. A run that sent nothing says why: the run panel announces the outcome and then every
-  action the engine skipped, in definition order and including the skips it carried up from a
-  scene.
-  Editing is structured and goes through `validate` then `save`; **Edit** re-reads the definition
+- **Automation detail** — the automation itself, the last record the engine published (a failure in
+  the engine's own text, a late or missed trigger in the console's), a test panel (whether the
+  trigger matches and every condition holds, running nothing, against the house's state or a value
+  you supply for any entity the automation reads), a run panel, the history for that automation, and
+  enable, disable, edit and remove. A run that sent nothing says why: the run panel announces the
+  outcome and then every action the engine skipped, in order and including the skips it carried up
+  from a scene.
+  Editing is structured and goes through `validate` then `save`; **Edit** re-reads the automation
   before the editor opens, and a failed read keeps it shut. The trigger, conditions and actions are
-  withheld, and the card says so, when the definition this page read is not the version the extension
-  holds. Removal checks what the caller may change before it opens its confirmation.
+  withheld, and the card says so, when the automation this page read is not the version the
+  extension holds. Removal checks what the caller may change before it opens its confirmation.
 - **Scenes** — list, run, create, edit, remove. A scene's run names every entry it skipped, in the
   same words as the automation page.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, the
