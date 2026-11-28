@@ -985,6 +985,32 @@ a {
     display: none;
   }
 
+  /* The four cells that remain are still 40 px wider than a 390 px phone, which cut the last one to
+     "SCEN" with nothing saying the strip scrolled. Tighter cell padding and no tracking on the
+     labels bring the strip inside the viewport; the words themselves are untouched. */
+  .fd-statusbar__cell {
+    padding: 0 var(--fd-2);
+  }
+
+  .fd-statusbar__label {
+    letter-spacing: 0;
+  }
+
+  /* Three figures stacked over their labels need 132 px of a phone's height, which is what pushed
+     the first automation row past the half-way mark. On one line they cost 44 px: the label sits
+     beside its value, and the strip keeps its place above the rows. */
+  .fd-stats {
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--fd-2) var(--fd-3);
+    padding: var(--fd-3) var(--fd-4);
+  }
+
+  .fd-stat {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--fd-2);
+  }
+
   .fd-feed-item {
     grid-template-columns: 1fr;
     gap: var(--fd-1);
@@ -1058,11 +1084,19 @@ a {
     padding: var(--fd-3) var(--fd-4) var(--fd-4);
   }
 
+  /* A floating result lands on whatever row happens to sit under it, and at phone width that is a
+     row's Enable button. As a banner at the top of the list it takes its own space, so the rows
+     move down while it is shown rather than being covered.
+     shortcut: sticky banner, content passes under it while the list scrolls, upgrade to a reserved
+     band if the result must never overlap a row at any scroll position. */
   .fd-toast {
+    position: sticky;
+    top: 0;
     left: var(--fd-4);
     right: var(--fd-4);
-    bottom: calc(var(--fd-4) + var(--fd-statusbar-h));
+    bottom: auto;
     max-width: none;
+    margin-bottom: var(--fd-4);
   }
 
   .fd-field {
@@ -1157,6 +1191,35 @@ a {
    under a comfortable target. The hit area grows to 44 px without touching the button's own box, so
    the desktop row keeps its height and the control keeps its visual weight. */
 @media (max-width: 390px) {
+  /* Even compacted, the four remaining cells are 51 px wider than a 320 px phone. The scenes count
+     is the one fact on this strip that says nothing about the automations above it, so it goes; the
+     strip then fits at both 390 and 320 with no sideways scroll and no clipped cell. */
+  .fd-statusbar__cell:nth-child(5) {
+    display: none;
+  }
+
+  /* With the scenes cell gone, the automations count is the last visible one and carries the
+     strip's trailing hairline into the empty edge. */
+  .fd-statusbar__cell:nth-child(4) {
+    border-right: 0;
+  }
+
+  /* The three cells now fill the width exactly, which leaves no room for a three-digit count. A
+     tighter side padding buys that room back. */
+  .fd-statusbar__cell {
+    padding: 0 var(--fd-1);
+  }
+
+  /* Three equal columns are 77 px at 320, and "AUTOMATIONS 12" needs 99: the value ran into the
+     next label. Sized to their words and spread across the panel, the three figures stay on one
+     line at both phone widths. */
+  .fd-stats {
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
+    gap: var(--fd-1) var(--fd-2);
+    padding: var(--fd-3);
+  }
+
   .fd-row-toggle {
     position: relative;
   }
