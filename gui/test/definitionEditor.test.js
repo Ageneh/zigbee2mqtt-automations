@@ -137,6 +137,20 @@ describe('DefinitionEditor', () => {
     assert.match(html, /<span class="fd-label">Name<\/span><input class="fd-input" value="x" disabled>/);
     assert.doesNotMatch(html, /value="suggested"/);
   });
+
+  // A disabled field with no reason reads as a control that is broken. The note says why the name
+  // cannot change here and names the path that does work, so the field is never a dead end.
+  it('says why the name cannot change in edit mode, and what to do instead', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: DEFINITION });
+    assert.match(html, /data-testid="automation-rename-note"/);
+    assert.match(html, /name cannot change here: a rename is a new automation/);
+    assert.match(html, /Duplicate it, name the copy, then remove this one\./);
+  });
+
+  it('leaves the note out in create mode, where the name is the field to fill', async () => {
+    const html = await render(components.DefinitionEditor, { name: '', definition: { trigger: [{}], action: [{}] } });
+    assert.doesNotMatch(html, /data-testid="automation-rename-note"/);
+  });
 });
 
 describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
