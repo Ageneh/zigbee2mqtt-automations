@@ -93,6 +93,29 @@ layout, or propose a different layout and say which tokens it needs.
 - U10 - put the Test and Run instructions beside their buttons - done when the Test and Run panels say what they do without naming a control in another part of the page
 - U11 - date the event feed rows - done when a feed row older than today shows its date as well as its time
 
+### Already closed by delivered branches
+
+Ten of these eleven are already fixed on branches that have not landed yet. The tickets stay in place as
+the record of what was wrong; this table says which branch closes each.
+
+| Ticket | Closed by |
+|---|---|
+| U1 next-fire wording | `fm/z2auto-ux-d-evidence` at `37c3a56` |
+| U3 scene last run and last error | `fm/z2auto-ux-d-evidence` at `37c3a56` |
+| U11 event feed dates | `fm/z2auto-ux-d-evidence` at `37c3a56` |
+| U2 empty-card error | `fm/z2auto-ux-a-editor`, https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/pulls/2 |
+| U5 Active versus run-once | `fm/z2auto-ux-a-editor`, https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/pulls/2 |
+| U10 Test and Run instructions | `fm/z2auto-ux-a-editor`, https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/pulls/2 |
+| U6 cold-landing orientation | `fm/z2auto-ux-b-shell` at `a0fa58e` |
+| U8 Reload from disk | `fm/z2auto-ux-b-shell` at `a0fa58e` |
+| U7 phone first row | `fm/z2auto-ux-c-phone`, https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/pulls/1 |
+| U9 phone status strip | `fm/z2auto-ux-c-phone`, https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/pulls/1 |
+
+U4, the device-capability editor, is the only one of the eleven that nothing closes; it stays wave 3 work.
+
+These ten close when their branches land, and a wave must not re-implement them: each is verified in the
+running console after landing, not trusted from this list.
+
 An interface idea that already fixes one of these closes it in I4 or W3-01, and the wave report names which
 ticket was closed that way. That is a merge, not a drop: a U item may only disappear from wave 3 by being
 observed fixed in the running app.
