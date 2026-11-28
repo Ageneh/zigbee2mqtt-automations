@@ -61,6 +61,15 @@ const MIDNIGHT_GRACE_MS = 2000;
 // as a jump. A timer is a delay: nothing re-derives it when the zone changes.
 const CLOCK_WATCH_MS = 30 * 1000;
 const CLOCK_JUMP_MS = 60 * 1000;
+// A webhook action is sent without waiting, so a host that accepts the connection and never answers
+// must not leave the request pending forever. The value in the definition is in seconds.
+const WEBHOOK_DEFAULT_TIMEOUT_S = 10;
+// Why an in-flight webhook request was aborted: a timeout is a failure, unloading the extension is not.
+const WEBHOOK_TIMEOUT_REASON = 'timeout';
+const WEBHOOK_STOP_REASON = 'extension stopped';
+// How much of a failed response body may reach a log line. The body is the remote's text, so it is
+// bounded, collapsed to one line, and never written into last_error.
+const WEBHOOK_BODY_PREFIX = 120;
 // A time trigger the watch finds already past, because a suspend or a frozen process carried the
 // clock beyond it, runs late when it is less than this overdue and is recorded as missed when it
 // is more. A light switched on at 07:00 is still welcome at 07:09 and is not at 11:00.
@@ -340,6 +349,9 @@ class AutomationsExtension {
     turnOffAfterTimeouts;
     midnightTimeout;
     clockWatchTimeout;
+    // One controller per webhook request in flight, so unloading the extension can abort them instead
+    // of letting a continuation run against a torn-down instance.
+    webhookControllers = new Set();
     watchedZone = '';
     // The zone /etc/localtime named when the watch last looked; undefined when the host has no such link.
     watchedLocaltime;
@@ -463,6 +475,19 @@ class AutomationsExtension {
             for (const [index, action] of actions.entries()) {
                 if (!action || typeof action !== 'object') {
                     this.logger.error(`[Scenes] Config validation error for [${key}]: entry ${index + 1} is not an object`);
+                    continue;
+                }
+                // A webhook entry names no device. Scenes run through the same action loop, so it is checked
+                // here by the same rule rather than refused: a scene may send a webhook.
+                if (action.webhook !== undefined && action.webhook !== null) {
+                    if (action.entity || (action.scene !== undefined && action.scene !== null)) {
+                        this.logger.error(`[Scenes] Config validation error for [${key}]: entry ${index + 1} names more than one of entity, scene and webhook`);
+                    }
+                    else {
+                        const issue = this.webhookIssue(action, `entry ${index + 1}`);
+                        if (issue !== undefined)
+                            this.logger.error(`[Scenes] Config validation error for [${key}]: ${issue}`);
+                    }
                     continue;
                 }
                 if (action.entity) {
@@ -1031,6 +1056,16 @@ class AutomationsExtension {
             const path = `action[${index}]`;
             if (!action || typeof action !== 'object') {
                 push(path, 'action is empty');
+                continue;
+            }
+            // A webhook entry names no device, so it must not reach the entity or scene checks below.
+            if (action.webhook !== undefined && action.webhook !== null) {
+                if (action.entity || (action.scene !== undefined && action.scene !== null)) {
+                    push(path, `${path} names more than one of entity, scene and webhook`);
+                }
+                const issue = this.webhookIssue(action, path);
+                if (issue !== undefined)
+                    push(path, issue);
                 continue;
             }
             if (!action.entity && (action.scene === undefined || action.scene === null)) {
@@ -1700,6 +1735,15 @@ class AutomationsExtension {
             const action = entry;
             if (!action || typeof action !== 'object')
                 throw new RequestError(`entry ${index} is not an object`, 'invalid_definition');
+            if (action.webhook !== undefined && action.webhook !== null) {
+                if (action.entity || (action.scene !== undefined && action.scene !== null)) {
+                    throw new RequestError(`entry ${index} names more than one of entity, scene and webhook`, 'invalid_definition');
+                }
+                const issue = this.webhookIssue(action, `entry ${index}`);
+                if (issue !== undefined)
+                    throw new RequestError(issue, 'invalid_definition');
+                continue;
+            }
             if (!action.entity && (action.scene === undefined || action.scene === null))
                 throw new RequestError(`entry ${index} has neither entity nor scene`, 'invalid_definition');
             if (action.entity && !this.zigbee.resolveEntity(action.entity)) {
@@ -2416,6 +2460,21 @@ class AutomationsExtension {
                 skipped.push({ index, message });
                 continue;
             }
+            // Check if action is a webhook and send it. The request is not awaited, so a slow or dead host
+            // cannot hold the rest of the run; its failure is reported by the continuation instead, on the
+            // same three paths a skipped action uses.
+            if (action.webhook !== undefined && action.webhook !== null) {
+                const problem = this.startWebhookAction(action, index, ownerName, at);
+                if (problem !== undefined) {
+                    this.logger.error(`[z2auto] ${problem}`);
+                    this.recordError(ownerName, problem, 'error', undefined, at);
+                    skipped.push({ index, message: problem });
+                    continue;
+                }
+                // The URL and body stay out of the event feed: the webhook id is the credential.
+                executed.push({ webhook: 'requested' });
+                continue;
+            }
             // Check if action is scene and run it. A numeric scene name is a valid YAML scalar and must
             // not fall through to the entity path, where resolveEntity(undefined) throws (T-40). A blank
             // `scene:` key is null and names no scene, so it belongs to the same path as a missing one.
@@ -2545,6 +2604,146 @@ class AutomationsExtension {
             this.emitEvent(event);
         }
         return { executed, skipped };
+    }
+    /**
+     * The problem with one webhook action, or undefined when it can be sent.
+     * The URL is never echoed: a validation issue is returned over MQTT and kept in the retained load
+     * error, so a webhook id in one of these sentences would be a capability leak.
+     *
+     * @param action the action entry to check
+     * @param path how this caller names the entry, e.g. `action[2]` or `entry 2`
+     * @returns {string | undefined} the reason it cannot run, or undefined when it can
+     */
+    webhookIssue(action, path) {
+        if (typeof action.webhook !== 'string')
+            return `${path} webhook must be a string URL`;
+        let url;
+        try {
+            url = new URL(action.webhook);
+        }
+        catch (_error) {
+            return `${path} webhook is not an http or https URL`;
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:')
+            return `${path} webhook is not an http or https URL`;
+        if (action.method !== undefined && typeof action.method !== 'string')
+            return `${path} webhook method must be a string`;
+        // Zero and negative are not a timeout: the request would abort before it was sent.
+        if (action.timeout !== undefined && !(typeof action.timeout === 'number' && Number.isFinite(action.timeout) && action.timeout > 0)) {
+            return `${path} webhook timeout #${String(action.timeout)}# is not a positive number of seconds`;
+        }
+        return undefined;
+    }
+    /**
+     * Send one webhook action and return at once; the run does not wait for the answer.
+     * A failure reaches the same three paths a skipped action uses — the log line, this automation's
+     * last_error and the error event — because a webhook that fails silently is the defect this action
+     * exists to prevent. Only the URL's origin is ever logged: the path carries the webhook id, which
+     * is the credential.
+     *
+     * @param action the action entry, checked by webhookIssue before anything is sent
+     * @param index its position in the action list
+     * @param ownerName the name the run is recorded under, which a scene run borrows
+     * @param at the instant the run started, shared with its other records
+     * @returns {string | undefined} why the action was skipped when it could not start, undefined when the request is away
+     */
+    startWebhookAction(action, index, ownerName, at) {
+        const path = `action[${index}]`;
+        const issue = this.webhookIssue(action, path);
+        if (issue !== undefined)
+            return `${issue}, so this action was skipped`;
+        const url = new URL(action.webhook);
+        // url.host never contains the userinfo, so a password in the URL cannot reach a log line either.
+        const origin = `${url.protocol}//${url.host}`;
+        const method = (action.method ?? 'POST').toUpperCase();
+        const timeoutSeconds = action.timeout ?? WEBHOOK_DEFAULT_TIMEOUT_S;
+        const body = JSON.stringify(action.payload ?? {});
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(WEBHOOK_TIMEOUT_REASON), timeoutSeconds * 1000);
+        this.webhookControllers.add(controller);
+        // Node's fetch is stable from Node 18 and z2m 2.6.1 declares engines ^20 || ^22 || ^24; the
+        // lint rule's default range is what flags it, not the runtime this extension loads in.
+        // eslint-disable-next-line n/no-unsupported-features/node-builtins
+        let pending;
+        try {
+            // eslint-disable-next-line n/no-unsupported-features/node-builtins
+            pending = fetch(url, { method, headers: { 'content-type': 'application/json' }, body, signal: controller.signal });
+        }
+        catch (error) {
+            // fetch rejects a method that cannot carry a body before it opens a socket.
+            clearTimeout(timer);
+            this.webhookControllers.delete(controller);
+            return `${path} webhook to ${origin} failed: ${this.describeWebhookFailure(error, controller.signal, timeoutSeconds)}, so this action was skipped`;
+        }
+        pending
+            .then(async (response) => {
+            if (response.ok) {
+                this.logger.debug(`[z2auto] Run automation [${ownerName}] ${path} webhook to ${origin} answered HTTP ${response.status}`);
+                return undefined;
+            }
+            let excerpt = '';
+            try {
+                excerpt = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, WEBHOOK_BODY_PREFIX);
+            }
+            catch (_error) {
+                excerpt = '';
+            }
+            this.reportWebhookFailure(ownerName, `${path} webhook to ${origin} failed: HTTP ${response.status}${excerpt ? `: ${excerpt}` : ''}`, at);
+            return undefined;
+        })
+            .finally(() => {
+            clearTimeout(timer);
+            this.webhookControllers.delete(controller);
+        })
+            .catch((error) => {
+            // Unloading the extension is not a failure of the automation.
+            if (controller.signal.reason === WEBHOOK_STOP_REASON)
+                return undefined;
+            this.reportWebhookFailure(ownerName, `${path} webhook to ${origin} failed: ${this.describeWebhookFailure(error, controller.signal, timeoutSeconds)}`, at);
+            return undefined;
+        });
+        return undefined;
+    }
+    /**
+     * Name a webhook failure without quoting anything the remote or the URL wrote.
+     *
+     * @param error what fetch rejected with
+     * @param signal the request's abort signal, which says whether the timeout fired
+     * @param timeoutSeconds the timeout this request was given
+     * @returns {string} a short failure class for a log line and last_error
+     */
+    describeWebhookFailure(error, signal, timeoutSeconds) {
+        if (signal.reason === WEBHOOK_TIMEOUT_REASON)
+            return `the request timed out after ${timeoutSeconds}s`;
+        const cause = error instanceof Error ? error.cause : undefined;
+        const code = cause && typeof cause === 'object' && typeof cause.code === 'string' ? cause.code : '';
+        switch (code) {
+            case 'ECONNREFUSED':
+                return 'the connection was refused';
+            case 'ENOTFOUND':
+            case 'EAI_AGAIN':
+                return 'the host name could not be resolved';
+            case 'ETIMEDOUT':
+                return 'the request timed out';
+            case 'ECONNRESET':
+                return 'the connection was reset';
+            default:
+                return code ? `the request could not be completed (${code})` : 'the request could not be completed';
+        }
+    }
+    /**
+     * Record a webhook failure where every other action failure is recorded: the z2m log, this
+     * automation's last_error and the error event.
+     *
+     * @param ownerName the name the run is recorded under
+     * @param message the sentence to log and publish, already free of the URL's path and the body
+     * @param at the instant the run started
+     */
+    reportWebhookFailure(ownerName, message, at) {
+        this.logger.error(`[z2auto] ${message}`);
+        this.recordError(ownerName, message, 'error', undefined, at);
+        if (ownerName)
+            this.emitEvent({ at: new Date().toISOString(), name: ownerName, type: 'error', error: message });
     }
     /**
      * Read the file of one-shots that already ran. A file that cannot be read keeps what is in memory:
@@ -2883,6 +3082,11 @@ class AutomationsExtension {
             clearTimeout(this.turnOffAfterTimeouts[key]);
             delete this.turnOffAfterTimeouts[key];
         }
+        // A webhook request still in flight must not outlive the instance: its continuation would call
+        // recordError and emitEvent on a torn-down extension.
+        for (const controller of this.webhookControllers)
+            controller.abort(WEBHOOK_STOP_REASON);
+        this.webhookControllers.clear();
         clearTimeout(this.midnightTimeout);
         clearTimeout(this.clockWatchTimeout);
         this.clockWatchTimeout = undefined;
