@@ -145,6 +145,10 @@ that packaging it needed no rewrite:
   before the editor opens, and a failed read keeps it shut. The trigger, conditions and actions are
   withheld, and the card says so, when the automation this page read is not the version the
   extension holds. Removal checks what the caller may change before it opens its confirmation.
+  The action editor offers a webhook action: the URL, an optional JSON payload, the method and a
+  timeout. It labels the URL as a Home Assistant webhook and says that Home Assistant owns whatever
+  the webhook switches on. A failed webhook names the automation and says the webhook did not
+  answer, and shows the URL's host with a shortened path rather than the whole URL.
 - **Scenes** — list, run, create, edit, remove. A scene's run names every entry it skipped, in the
   same words as the automation page.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, the

@@ -9,6 +9,18 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ## [Unreleased]
 
+### Added
+
+- [extension]: **A `webhook` action fires a Home Assistant webhook.** An action can now carry a
+  `webhook` URL, an optional `payload` sent as the JSON body, an optional `method` (default `POST`)
+  and an optional `timeout` (default 10 seconds). It is how a zigbee2mqtt automation puts a Home
+  Assistant house into guest mode: Home Assistant owns the mode and the devices, and z2auto sends
+  one request and nothing more. A non-2xx answer, a refused connection, a DNS failure and a timeout
+  are failures and reach the existing error path: the log line and the published error event, with
+  the automation's last record naming the action and the outcome. The URL is a capability; it is
+  logged with its host only, never its path. The README carries the recipe for both halves and
+  states what z2auto does not own.
+
 ### Changed
 
 - [extension]: **A trigger the clock carried past says which case it is.** The summary's `last_error`
