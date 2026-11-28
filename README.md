@@ -94,11 +94,13 @@ The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee
 
 A separate web console lives in `gui/`. It is a small Node service plus a Vue frontend; it never runs inside zigbee2mqtt and talks to the extension over MQTT. See [gui/README.md](gui/README.md) to run it and to configure it.
 
+Switching a device is Home Assistant's job, not this console's. The console writes, tests and runs automations and scenes; it has no control that turns a light, a plug or a cover on or off. To switch something now, use the device's control in Home Assistant.
+
 The extension exposes the console's topic contract under your `base_topic`:
 
 | Topic                                    | Retained | Payload                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<base_topic>/automations/state`         | yes      | every automation with its active flag, trigger kind, next fire (with `no_next_fire_reason` naming every sun event that does not happen today), or instead the reason the extension refused it at load (`load_error`), the hash of the definition that fire came from, pending `for` timer, last run and last record (an error, or a trigger the clock carried past, with its class), plus each scene with its name, last run and last record |
+| `<base_topic>/automations/state`         | yes      | every automation with its active flag, trigger kind, next fire (with `no_next_fire_reason` naming every sun event that does not happen today), or instead the reason the extension refused it at load (`load_error`), a fingerprint of the automation text that fire came from (`definition_hash`), pending `for` timer, last run and last record (an error, or a trigger the clock carried past, with its class), plus each scene with its name, last run and last record |
 | `<base_topic>/automations/event`         | no       | one record per trigger, failed condition, run (with `skipped` naming every action it did not send), error and `not_armed` (one per sun event that does not happen today)                                                                                                                                                                                                                                                                     |
 | `<base_topic>/automations/request/<op>`  | no       | a request body; every request carries a `transaction`                                                                                                                                                                                                                                                                                                                                                                                        |
 | `<base_topic>/automations/response/<op>` | no       | `{status: "ok" \| "error", data, error?, transaction?}`                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -113,7 +115,7 @@ Captures of the console running against a local broker carrying one fixture netw
 _The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
 
 ![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
-_One automation in full. The definition is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
+_One automation in full. The automation is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
 
 ![The scenes page listing three scenes and the entries each one holds](docs/screenshots/03-scenes.png)
 _Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
@@ -160,6 +162,10 @@ _The same list at 390 px. The next fire, last run and last record move into the 
     before?:              ## Time string hh:mm:ss
     between?:             ## Time range string hh:mm:ss-hh:mm:ss
     weekday?:             ## Day string or array of day strings: 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'
+    ---------------------- sun condition ------------------------------
+    sun:                  ## Values: sunset, sunrise
+    offset?:              ## Number: signed minutes from the sun event; negative is before it. Default: 0
+    after?:               ## Values: true or false. Default: true (true: from the sun event until midnight, false: from midnight until the sun event)
   action:
     entity:               ## Name of the entity (device or group friendly name) to send the payload to
     payload:              ## Values: turn_on, turn_off, toggle or any supported attributes in an object or indented on the next rows
@@ -194,7 +200,7 @@ Welcome light:
     time: 18:00:00
 ```
 
-A one-shot that ran is remembered in `automations-once.yaml`, next to `automations.yaml` in the zigbee2mqtt data directory (`/data` in the add-on image). A restart of zigbee2mqtt or a `reload` keeps it spent. Saving the automation from the console, removing it, or changing its definition in `automations.yaml` makes it a new one-shot that runs once more. A multi-trigger automation remembers each trigger on its own.
+A one-shot that ran is remembered in `automations-once.yaml`, next to `automations.yaml` in the zigbee2mqtt data directory (`/data` in the add-on image). A restart of zigbee2mqtt or a `reload` keeps it spent. Saving the automation from the console, removing it, or changing it in `automations.yaml` makes it a new one-shot that runs once more. A multi-trigger automation remembers each trigger on its own.
 
 The spent state is the only thing that survives a restart. The console's last-run history does not: the last run time, its outcome and the last error or note are kept in memory, so after zigbee2mqtt restarts the list shows them empty until the automation runs again.
 
@@ -248,6 +254,25 @@ condition:
   between: 20:00:00-08:00:00
 ```
 
+# Sun condition examples:
+
+### The automation is run only after sunset
+
+```yaml
+condition:
+  sun: sunset
+```
+
+### The automation is run only from 30 minutes before sunset
+
+```yaml
+condition:
+  sun: sunset
+  offset: -30
+```
+
+A sun condition has no date, so it is judged within the day: `after: true` (the default) holds from the sun event until midnight, and `after: false` holds from midnight until the sun event. `offset` moves the moment earlier or later, in signed minutes, and `sun` is `sunset` or `sunrise`.
+
 # Event condition examples:
 
 ### The automation is run only if 'At home' is ON
@@ -294,7 +319,7 @@ condition:
 
 # Action examples:
 
-### Payload can be a string (turn_on, turn_off and toggle or an object)
+### What an action sends can be a word (turn_on, turn_off or toggle) or an object
 
 ```yaml
 action:
@@ -423,10 +448,10 @@ Motion in the hallway:
     logger: info
 ```
 
-### Turn on the light for 60 secs after occupancy is detected by 'Hallway motion sensor'. Configure the payload_off to send.
+### Turn on the light for 60 secs after occupancy is detected by 'Hallway motion sensor'. Set what to send when it turns off.
 
 ```yaml
-Motion in the hallway with custom payload_off:
+Motion in the hallway, custom off message:
   active: true
   trigger:
     entity: Hallway motion sensor
