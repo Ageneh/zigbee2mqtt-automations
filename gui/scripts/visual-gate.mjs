@@ -25,6 +25,7 @@
  *      a person holding the phone does not scroll before seeing the list.
  *  10. The status strip fits its viewport at 390 and 320 px: its scroll width is no wider than its
  *      client width, so no cell is cut off with nothing saying the strip scrolls.
+ *  11. Every event automation reads one Next fire phrase, whether or not it has run.
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 9 drive
  * the controls that produce their elements, so they always have something to measure and can always
@@ -634,6 +635,34 @@ async function measureHumanisedError(page) {
   return {
     pass: false,
     detail: `visible error text does not contain the humanised form “${report.wanted}”`,
+  };
+}
+
+/**
+ * Fact 9: an event automation's Next fire cell says one phrase whether or not it has run. Before
+ * this change the same row read "when triggered" until its first run and "not scheduled" after,
+ * which framed an event trigger as something missing. The cell reads the trigger kind, so every
+ * event row must say "on event" and none may carry the old wording.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureEventNextFireWording(page) {
+  const rows = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-testid="automations"] tbody tr')).map((row) => ({
+      active: row.querySelectorAll('td')[1]?.textContent?.trim() ?? '',
+      type: row.querySelectorAll('td')[2]?.textContent?.trim() ?? '',
+      next: row.querySelectorAll('td')[3]?.textContent?.trim() ?? '',
+    })),
+  );
+  // An inactive automation says "disabled" whatever its kind, which is a different fact and not
+  // what this wording is about.
+  const events = rows.filter((row) => row.type === 'event' && row.active.startsWith('active'));
+  const right = events.filter((row) => row.next === 'on event');
+  const wrong = events.filter((row) => /not scheduled|when triggered/.test(row.next));
+  return {
+    pass: events.length > 0 && wrong.length === 0 && right.length === events.length,
+    detail: `${events.length} event row(s); ${right.length} read “on event”, ${wrong.length} carry the old wording`,
   };
 }
 
@@ -1258,6 +1287,10 @@ async function main() {
       {
         name: 'the status strip fits its viewport at 390 and 320 px with no horizontal overflow',
         result: budget.strip,
+      },
+      {
+        name: 'every event automation reads one Next fire phrase, whether or not it has run',
+        result: await measureEventNextFireWording(page),
       },
     ];
     process.exitCode = report(facts);

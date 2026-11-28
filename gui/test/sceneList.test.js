@@ -476,3 +476,41 @@ describe('SceneList — accessible names never carry a bidi override (F-4)', () 
     for (const verb of ['Run', 'Edit', 'Remove']) assert.match(source, new RegExp(`sceneButtonLabel\\('${verb}', name\\)`));
   });
 });
+
+describe('SceneList — the card keeps the run evidence the toast cannot', () => {
+  const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+
+  it('renders the published last run and last error on the card, after the toast is gone', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      now: NOW,
+      entriesState: 'loaded',
+      sceneSummaries: [
+        {
+          name: 'evening',
+          last_run: { at: '2026-11-17T11:00:00.000Z', outcome: 'ran' },
+          last_error: { at: '2026-11-17T11:30:00.000Z', message: 'device #lamp# did not answer' },
+        },
+      ],
+    });
+    // The run line uses the same relative wording as the automation rows.
+    assert.match(html, /data-testid="scene-last-run"/);
+    assert.match(html, /1 h ago · ran/);
+    // The record is rendered with its class and sentence, not dropped when the toast cleared.
+    assert.match(html, /data-testid="scene-last-error"/);
+    assert.match(html, /Last error/);
+    assert.match(html, /did not answer/);
+  });
+
+  it('says "never run" for a scene the extension has no run for, rather than an em dash', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      now: NOW,
+      entriesState: 'loaded',
+      sceneSummaries: [{ name: 'evening' }],
+    });
+    assert.match(html, /data-testid="scene-last-run"/);
+    assert.match(html, /never run/);
+    assert.doesNotMatch(html, /data-testid="scene-last-error"/);
+  });
+});

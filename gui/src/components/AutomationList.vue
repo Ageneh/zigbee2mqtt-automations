@@ -57,7 +57,7 @@ export function createListActions({ api, props, state }) {
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
-import { displayText, errorKind, errorLabel, errorPill, formatTime, humanise, isStaleListState, kindLabel, nextFireView, outcomeText, passedNextFireSentence, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 
 const props = defineProps({
   automations: { type: Array, default: () => [] },
@@ -222,24 +222,14 @@ function displayName(name) {
 }
 
 /**
- * The engine's own log text, rewritten for a person.
- *
- * @param {Record<string, any>} automation one automation summary
- * @returns {string} the last error as a reader should see it, or an empty string
- */
-function errorText(automation) {
-  return humanise(automation.last_error?.message, { devices: props.devices });
-}
-
-/**
- * What the record says, by class: a failure in the engine's own words, a late or missed trigger in
- * the console's. The class comes from the engine, so no sentence is recognised by its wording.
+ * The record's sentence, by class: a failure in the engine's own words, a late or missed trigger in
+ * the console's. Shared with the scene cards through `lastErrorSentence`.
  *
  * @param {Record<string, any>} automation one automation summary
  * @returns {string} the sentence the row shows
  */
 function errorSentence(automation) {
-  return errorKind(automation.last_error) === 'error' ? errorText(automation) : settleText(automation.last_error);
+  return lastErrorSentence(automation, { devices: props.devices });
 }
 
 /**

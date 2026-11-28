@@ -117,12 +117,12 @@ describe('objection 5: the one-shot sentence says what the console knows, not wh
     assert.equal(text(html).match(/next fire (.*?) Definition/)?.[1], ONE_SHOT_SENTENCE);
   });
 
-  it('does not call a row "when triggered" when a spent one-shot looks exactly like an event automation', async () => {
+  it('does not promise a spent one-shot will fire: the row says "on event", not "when triggered"', async () => {
     // The list holds no definition, so it cannot tell a spent one-shot from an ordinary event
     // automation that has run before: both publish `{kind: 'event', last_run}` and no `next_fire`.
     const spent = { name: 'doorbell', active: true, kind: 'event', entities: ['bell'], last_run: { at: '2026-11-17T06:00:00.000Z', outcome: 'ran' } };
     const html = await render(components.AutomationList, { automations: [spent], loaded: true, connected: true, listState: 'live', now: NOW });
-    assert.match(html, /<span class="fd-muted">not scheduled<\/span>/);
+    assert.match(html, /<span class="fd-muted">on event<\/span>/);
     assert.match(
       html,
       /title="It has no scheduled time\. It runs when its event happens, unless it is execute_once and already ran; the extension does not publish whether it is spent\."/,
@@ -130,10 +130,21 @@ describe('objection 5: the one-shot sentence says what the console knows, not wh
     assert.doesNotMatch(html, /when triggered|It fires when its event happens/);
   });
 
-  it('keeps "when triggered" for an event automation that has never run', () => {
+  it('uses the same phrase for an event automation that has never run', () => {
     const view = nextFireView({ name: 'doorbell', active: true, kind: 'event', entities: ['bell'] }, NOW);
-    assert.equal(view.short, 'when triggered');
+    assert.equal(view.short, 'on event');
     assert.equal(view.reason, 'It fires when its event happens, so it has no scheduled time.');
+  });
+
+  // The defect this change exists to fix: an event automation that had never run read "when
+  // triggered" and the same automation after one run read "not scheduled", because it had fired
+  // once. The phrase describes the trigger kind, not the run history, so both states agree.
+  it('says one phrase for an event automation whether or not it has run', () => {
+    const neverRun = nextFireView({ name: 'doorbell', active: true, kind: 'event' }, NOW);
+    const hasRun = nextFireView({ name: 'doorbell', active: true, kind: 'event', last_run: { at: '2026-11-17T06:00:00.000Z', outcome: 'ran' } }, NOW);
+    assert.equal(neverRun.short, 'on event');
+    assert.equal(hasRun.short, 'on event');
+    assert.equal(neverRun.short, hasRun.short);
   });
 });
 

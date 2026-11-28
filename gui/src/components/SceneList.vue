@@ -83,6 +83,7 @@ export function entriesNote(state, slow = false) {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
+import { errorLabel, errorPill, lastErrorSentence, outcomeText, relative } from '../format.js';
 import { entityGroups } from '../discoveryOptions.js';
 import { parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
 import { enterDialog, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -94,6 +95,9 @@ const props = defineProps({
   // Same seam as `runResult`: a server render cannot press Run, so this is how the reason a run sent
   // nothing can be inspected without a browser.
   sceneSummaries: { type: Array, default: () => [] },
+  // The clock the last-run and last-error lines are measured against. A caller may pin it; left
+  // unset, the page keeps its own tick so "3 h ago" does not freeze at mount time.
+  now: { type: Number, default: () => Date.now() },
   discovery: { type: Object, default: undefined },
   // The shell's one answer about the extension's published state. The page renders it instead of
   // guessing from its own request: a "loading" line above a populated list was the console saying
@@ -233,6 +237,11 @@ const removeRefusal = computed(() =>
 );
 const editor = ref(props.draft);
 const runResult = ref(props.runResult);
+// The clock the last-run and last-error lines read, refreshed on a tick so a page left open does not
+// keep saying "2 min ago" an hour later. Seeded from the prop so a caller can pin it.
+const now = ref(props.now);
+const CLOCK_TICK_MS = 30_000;
+let clockTimer;
 const editorRef = ref(undefined);
 const editorErrorRef = ref(undefined);
 const confirmRef = ref(undefined);
@@ -291,6 +300,21 @@ async function act(label, work) {
  */
 function sceneSummary(name) {
   return props.sceneSummaries.find((summary) => summary?.name === name);
+}
+
+/**
+ * A scene's last run in the words the automation rows use: how long ago, with the engine's outcome
+ * beside it, or `never run` when the extension has recorded none. The evidence outlives the Run
+ * toast, which only says what the press just did.
+ *
+ * @param {Record<string, any>|undefined} summary the scene as the extension published it
+ * @returns {string} the line's text
+ */
+function lastRunText(summary) {
+  const at = summary?.last_run?.at;
+  if (!at) return 'never run';
+  const outcome = outcomeText(summary.last_run.outcome);
+  return outcome ? `${relative(at, now.value)} · ${outcome}` : relative(at, now.value);
 }
 
 async function run(name) {
@@ -451,9 +475,18 @@ watch(
   },
 );
 
-onMounted(load);
+onMounted(() => {
+  load();
+  clockTimer = setInterval(() => {
+    now.value = Date.now();
+  }, CLOCK_TICK_MS);
+  clockTimer.unref?.();
+});
 
-onBeforeUnmount(() => clearTimeout(entriesTimer));
+onBeforeUnmount(() => {
+  clearTimeout(entriesTimer);
+  clearInterval(clockTimer);
+});
 </script>
 
 <template>
@@ -482,6 +515,20 @@ onBeforeUnmount(() => clearTimeout(entriesTimer));
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
+        </div>
+        <!-- The evidence the Run toast cannot keep: the extension publishes each scene's last run
+             and last record, and the card shows them the way the automation rows do, so "did it
+             run?" is answerable after the page is reopened, not only in the moment. -->
+        <div class="fd-row fd-row-wrap fd-muted" data-testid="scene-last-run">
+          <span>Last run</span>
+          <span>{{ lastRunText(sceneSummary(name)) }}</span>
+        </div>
+        <div v-if="sceneSummary(name)?.last_error" class="fd-row fd-row-wrap" data-testid="scene-last-error">
+          <span class="fd-pill" :class="errorPill(sceneSummary(name))">{{ errorLabel(sceneSummary(name)) }}</span>
+          <span class="fd-muted">{{ relative(sceneSummary(name).last_error.at, now) }}</span>
+          <span class="fd-muted fd-truncate" :title="lastErrorSentence(sceneSummary(name), { devices: discovery?.devices })">
+            {{ lastErrorSentence(sceneSummary(name), { devices: discovery?.devices }) }}
+          </span>
         </div>
         <!-- Where the person pressed: a caller who cannot remove anything is told so on this card,
              without the destructive dialog opening first. -->

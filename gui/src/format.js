@@ -97,6 +97,29 @@ export function clock(iso) {
 }
 
 /**
+ * The calendar day a timestamp falls on, as a reader names it: `Today`, `Yesterday`, or the date.
+ * A feed that shows only the clock time cannot place a row older than the current day, so it
+ * groups rows by this label. An unreadable stamp returns an empty string, which callers treat as
+ * "no divider".
+ *
+ * @param {string|undefined} iso ISO timestamp
+ * @param {number} [at] the instant "today" is judged against, in epoch milliseconds
+ * @returns {string} the day's label
+ */
+export function dayLabel(iso, at = Date.now()) {
+  const date = new Date(iso ?? '');
+  if (Number.isNaN(date.getTime())) return '';
+  const sameDay = (left, right) =>
+    left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
+  const today = new Date(at);
+  if (sameDay(date, today)) return 'Today';
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (sameDay(date, yesterday)) return 'Yesterday';
+  return date.toLocaleDateString();
+}
+
+/**
  * Whether the engine would accept a trigger's clock time.
  *
  * @param {unknown} text the trigger's `time`, as the definition has it
@@ -251,6 +274,21 @@ export function settleText(lastError) {
   if (kind === 'missed') return `${what} did not run: it was skipped as missed.`;
   const late = durationText(Number(lastError?.trigger?.late_ms));
   return `${what} fired${late ? ` ${late} late` : ' late'}.`;
+}
+
+/**
+ * A summary's last record as a reader should see it: a failure in the engine's own words, a late or
+ * missed trigger in the console's. The class comes from the engine, so no sentence is recognised by
+ * its wording. The automation rows and the scene cards read this one rule, so the two never word the
+ * same record differently.
+ *
+ * @param {{last_error?: {kind?: string, message?: string}}|undefined} summary one summary, as the extension publishes it
+ * @param {{devices?: Array<unknown>}} [context] the device list, so a `#entity#` reads as its friendly name
+ * @returns {string} the sentence the row shows
+ */
+export function lastErrorSentence(summary, { devices = [] } = {}) {
+  if (errorKind(summary?.last_error) === 'error') return humanise(summary?.last_error?.message, { devices });
+  return settleText(summary?.last_error);
 }
 
 /**
@@ -444,16 +482,20 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     };
   }
   if (summary.kind === 'event') {
+    // One phrase for both states. The cell says what kind of trigger this is, not whether it has
+    // fired: "on event" is true of an automation that has never run and of one that has, so a row
+    // does not change its word after its first run. The long sentence still carries the difference,
+    // in the tooltip.
     if (summary.last_run?.at) {
       // A spent execute_once publishes exactly what an ordinary event automation that has run
       // publishes. Without the definition the console cannot tell them apart, so it says so.
       return {
         reason:
           'It has no scheduled time. It runs when its event happens, unless it is execute_once and already ran; the extension does not publish whether it is spent.',
-        short: 'not scheduled',
+        short: 'on event',
       };
     }
-    return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'when triggered' };
+    return { reason: 'It fires when its event happens, so it has no scheduled time.', short: 'on event' };
   }
   // The engine explains a missing next fire with a sentence that names the absent event and asserts
   // no physical cause. Show its own sentence rather than the unexplained blank.
