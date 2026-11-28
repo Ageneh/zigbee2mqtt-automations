@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { CONFLICT_MESSAGE, duplicateMessage } from '../src/saveFlow.js';
+import { CONFLICT_MESSAGE, duplicateMessage, takeSaved } from '../src/saveFlow.js';
 import { buildDefinition } from '../src/definitionModel.js';
 import { seedEditor } from '../src/editorState.js';
 
@@ -853,10 +853,9 @@ describe('AutomationDetail — the actions the buttons call', () => {
    * @returns {{actions: object, state: object, emitted: Array<Array<unknown>>}} the actions, the state
    *   they act on, and the events they emitted
    */
-  function harness({ canMutate, name = 'evening', names = [], api = {}, creating = false, definition = DEFINITION, removalRefused = false, summary, testOverrides = {} } = {}) {
+  function harness({ canMutate, name = 'evening', names = [], api = {}, creating = false, definition = DEFINITION, removalRefused = false, summary, testOverrides = {}, storage } = {}) {
     const emitted = [];
     const state = {
-      active: { value: true },
       busy: { value: undefined },
       confirming: { value: undefined },
       creating: { value: creating },
@@ -870,17 +869,25 @@ describe('AutomationDetail — the actions the buttons call', () => {
       error: { value: undefined },
       hash: { value: 'v1' },
       history: { value: [] },
+      honourConditions: { value: false },
       loadedHash: { value: 'v1' },
       refusalSentence: { value: removalRefused ? SERVER_SENTENCE : undefined },
       removalRefused: { value: removalRefused },
       reseedToken: { value: 0 },
+      result: { value: undefined },
       runResult: { value: undefined },
       savingEditor: { value: false },
+      storage,
+      summaryBeforeRun: { value: undefined },
       testOverrides: { value: { ...testOverrides } },
       testResult: { value: undefined },
       testRows: { value: firstSave.stateRows(definition) },
       testedOverrides: { value: undefined },
     };
+    // The real page's `active` is computed from the definition it holds, and the re-read replaces
+    // that definition. Reading it the same way here is what lets a test see the sentence name the
+    // state the extension published rather than the one the press was made against.
+    state.active = { get value() { return state.definition.value?.active !== false; } };
     state.refusedToChange = { get value() { return state.removalRefused.value && canMutate !== true; } };
     const actions = firstSave.createDetailActions({ api, props: { name, names, canMutate, refusal: SERVER_SENTENCE, summary }, state });
     return { actions, state, emitted };
@@ -1182,6 +1189,194 @@ describe('AutomationDetail — the actions the buttons call', () => {
       'the console moves to the copy it created',
     );
   });
+
+  // Every write used to end with nothing where the person pressed: a save closed the dialog, and a
+  // toggle, a test or a run that failed put its reason in a banner at the top of a page the person
+  // had scrolled away from. These drive the press and assert on the sentence left at the button.
+  describe('every write says its result where the person pressed', () => {
+    /**
+     * @returns {Storage} an in-memory storage, the shape the browser offers
+     */
+    function fakeStorage() {
+      const items = new Map();
+      return {
+        getItem: (key) => (items.has(key) ? items.get(key) : null),
+        setItem: (key, value) => items.set(key, String(value)),
+        removeItem: (key) => items.delete(key),
+      };
+    }
+
+    it('says the automation was disabled, in the direction the press went', async () => {
+      const calls = [];
+      const api = {
+        disable: async () => calls.push('disable'),
+        enable: async () => calls.push('enable'),
+        // The re-read lands before the extension republishes, so its `active` is the pre-press one.
+        read: async () => ({ definition: { ...DEFINITION, active: true }, hash: 'v2' }),
+        history: async () => [],
+      };
+      const { actions, state } = harness({ api });
+      await actions.toggle();
+      assert.deepEqual(calls, ['disable']);
+      assert.deepEqual(state.result.value, {
+        control: 'toggle',
+        place: 'header',
+        kind: 'ok',
+        text: '“evening” is now disabled.',
+      });
+    });
+
+    it('says the automation was enabled', async () => {
+      const calls = [];
+      const api = {
+        disable: async () => calls.push('disable'),
+        enable: async () => calls.push('enable'),
+        read: async () => ({ definition: { ...DEFINITION, active: false }, hash: 'v2' }),
+        history: async () => [],
+      };
+      const { actions, state } = harness({ api, definition: { ...DEFINITION, active: false } });
+      await actions.toggle();
+      assert.deepEqual(calls, ['enable']);
+      assert.equal(state.result.value.text, '“evening” is now active.');
+    });
+
+    it('refuses a toggle beside the button, before any request, for a caller who may not change', async () => {
+      const calls = [];
+      const { actions, state } = harness({ canMutate: false, api: { disable: () => calls.push('disable'), enable: () => calls.push('enable') } });
+      await actions.toggle();
+      assert.deepEqual(calls, [], 'nothing was sent');
+      assert.deepEqual(state.result.value, { control: 'toggle', place: 'header', kind: 'refused', text: SERVER_SENTENCE });
+    });
+
+    it('says a toggle failed, with the reason, at the button', async () => {
+      const api = {
+        disable: async () => {
+          throw new Error('the console is restarting');
+        },
+      };
+      const { actions, state } = harness({ api });
+      await actions.toggle();
+      assert.equal(state.result.value.kind, 'failed');
+      assert.equal(state.result.value.text, 'Could not change “evening”: the console is restarting');
+      assert.equal(state.error.value, undefined, 'the page banner is not used for a write');
+    });
+
+    it('says the test matched, at the panel button that was pressed', async () => {
+      const api = { test: async () => ({ trigger_match: true, triggers: [], conditions: [] }) };
+      const { actions, state } = harness({ api });
+      await actions.test('panel');
+      assert.deepEqual(state.result.value, {
+        control: 'test',
+        place: 'panel',
+        kind: 'ok',
+        text: 'Test finished: the trigger matches.',
+      });
+    });
+
+    it('says the test did not match, at the header button that was pressed', async () => {
+      const api = { test: async () => ({ trigger_match: false, triggers: [], conditions: [] }) };
+      const { actions, state } = harness({ api });
+      await actions.test('header');
+      assert.equal(state.result.value.place, 'header');
+      assert.equal(state.result.value.text, 'Test finished: the trigger does not match.');
+    });
+
+    it('refuses a test beside the button, before any request', async () => {
+      const calls = [];
+      const { actions, state } = harness({ canMutate: false, api: { test: () => calls.push('test') } });
+      actions.test('panel');
+      assert.deepEqual(calls, [], 'nothing was sent');
+      assert.deepEqual(state.result.value, { control: 'test', place: 'panel', kind: 'refused', text: SERVER_SENTENCE });
+    });
+
+    it('says a test could not run, at the button', async () => {
+      const api = {
+        test: async () => {
+          throw new Error('the extension timed out');
+        },
+      };
+      const { actions, state } = harness({ api });
+      await actions.test('panel');
+      assert.equal(state.result.value.kind, 'failed');
+      assert.equal(state.result.value.text, 'Test did not run: the extension timed out');
+    });
+
+    it('says a run finished and the actions ran', async () => {
+      const api = { run: async () => ({ ran: true, actions: [] }), history: async () => [] };
+      const { actions, state } = harness({ api });
+      await actions.run('panel');
+      assert.deepEqual(state.result.value, {
+        control: 'run',
+        place: 'panel',
+        kind: 'ok',
+        text: 'Run finished: the actions ran.',
+      });
+    });
+
+    it('says a run sent nothing because its conditions were not met', async () => {
+      const api = { run: async () => ({ ran: false, conditions_failed: true, actions: [] }), history: async () => [] };
+      const { actions, state } = harness({ api });
+      await actions.run('header');
+      assert.equal(state.result.value.text, 'Run finished: its conditions were not met, so nothing ran.');
+    });
+
+    it('says a run sent nothing because every action was skipped', async () => {
+      const api = { run: async () => ({ ran: false, actions: [] }), history: async () => [] };
+      const { actions, state } = harness({ api });
+      await actions.run('header');
+      assert.equal(state.result.value.text, 'Run finished: nothing was sent.');
+    });
+
+    it('refuses a run beside the button, before any request', async () => {
+      const calls = [];
+      const { actions, state } = harness({ canMutate: false, api: { run: () => calls.push('run') } });
+      actions.run('panel');
+      assert.deepEqual(calls, [], 'nothing was sent');
+      assert.deepEqual(state.result.value, { control: 'run', place: 'panel', kind: 'refused', text: SERVER_SENTENCE });
+    });
+
+    it('says a run did not go through, at the button rather than in the page banner', async () => {
+      const api = {
+        run: async () => {
+          throw new Error('the extension timed out');
+        },
+      };
+      const { actions, state } = harness({ api });
+      await actions.run('panel');
+      assert.equal(state.result.value.kind, 'failed');
+      assert.equal(state.result.value.text, 'Run did not go through: the extension timed out');
+      assert.equal(state.error.value, undefined, 'the page banner is not used for a write');
+    });
+
+    it('says an edit was saved, with the state it was saved in', async () => {
+      const api = {
+        validate: async () => ({ valid: true }),
+        save: async () => {},
+        read: async () => ({ definition: { ...DEFINITION, active: false }, hash: 'v2' }),
+        history: async () => [],
+      };
+      const { actions, state } = harness({ api });
+      await actions.save(DEFINITION, 'evening', 'v1');
+      assert.deepEqual(state.result.value, {
+        control: 'save',
+        place: 'header',
+        kind: 'ok',
+        text: 'Saved “evening”. It is inactive.',
+      });
+    });
+
+    it('leaves a note for the page a create opens, so that page can say the save happened', async () => {
+      const storage = fakeStorage();
+      const api = {
+        list: async () => [],
+        validate: async () => ({ valid: true }),
+        save: async () => {},
+      };
+      const { actions } = harness({ api, creating: true, name: '', definition: DEFINITION, storage });
+      await actions.save(DEFINITION, 'Landing light', undefined);
+      assert.equal(takeSaved({ storage, name: 'Landing light', at: Date.now() }), true);
+    });
+  });
 });
 
 describe('AutomationDetail — Duplicate opens the editor in create mode on the source', () => {
@@ -1331,5 +1526,62 @@ describe('AutomationDetail — an action card that exists but names nothing', ()
     // Only a list with no row at all keeps the add wording.
     assert.equal(firstSave.firstActionWithoutTarget({ action: [] }), -1);
     assert.equal(firstSave.ACTION_REQUIRED_MESSAGE, 'Add at least one action.');
+  });
+});
+
+describe('AutomationDetail — the result region sits where the person pressed', () => {
+  const DEFINITION = { trigger: [{ time: '07:30:00' }], action: [{ entity: 'lamp', payload: 'turn_on' }] };
+
+  /**
+   * @param {string} html rendered markup
+   * @param {string} from the data-testid that opens the slice
+   * @param {string} to the data-testid that ends it
+   * @returns {string} the markup between the two, which is one section
+   */
+  function between(html, from, to) {
+    const start = html.indexOf(`data-testid="${from}"`);
+    assert.notEqual(start, -1, `${from} is rendered`);
+    const end = html.indexOf(`data-testid="${to}"`, start + 1);
+    assert.notEqual(end, -1, `${to} is rendered`);
+    return html.slice(start, end);
+  }
+
+  it('renders a save result at the header, inside a polite live region', async () => {
+    const writeResult = { control: 'save', place: 'header', kind: 'ok', text: 'Saved “Hall”. It is active.' };
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION, writeResult });
+    assert.match(html, /<div class="fd-note" role="status" data-testid="write-result">/);
+    assert.match(html, /Saved “Hall”\. It is active\./);
+  });
+
+  it('renders a refusal as an alert, so it interrupts rather than waits', async () => {
+    const writeResult = { control: 'toggle', place: 'header', kind: 'refused', text: 'You cannot change anything.' };
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION, writeResult });
+    assert.match(html, /<div class="fd-error" role="alert" data-testid="write-result">/);
+    assert.match(html, /You cannot change anything\./);
+  });
+
+  it('keeps a panel Test result in the Test section, not at the header', async () => {
+    const writeResult = { control: 'test', place: 'panel', kind: 'ok', text: 'Test finished: the trigger matches.' };
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION, writeResult });
+    assert.doesNotMatch(html, /data-testid="write-result"/, 'nothing is claimed at the header');
+    const panel = between(html, 'test-panel', 'run-panel');
+    assert.match(panel, /data-testid="test-write-result"/);
+    assert.match(panel, /Test finished: the trigger matches\./);
+  });
+
+  it('keeps a panel Run result in the Run section', async () => {
+    const writeResult = { control: 'run', place: 'panel', kind: 'ok', text: 'Run finished: the actions ran.' };
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION, writeResult });
+    const panel = between(html, 'run-panel', 'history-panel');
+    assert.match(panel, /data-testid="run-write-result"/);
+    assert.match(panel, /Run finished: the actions ran\./);
+    assert.doesNotMatch(between(html, 'test-panel', 'run-panel'), /run-write-result/, 'the other panel stays silent');
+  });
+
+  it('says nothing anywhere before a press', async () => {
+    const html = await render(components.AutomationDetail, { name: 'Hall', definition: DEFINITION });
+    assert.doesNotMatch(html, /data-testid="write-result"/);
+    assert.doesNotMatch(html, /data-testid="test-write-result"/);
+    assert.doesNotMatch(html, /data-testid="run-write-result"/);
   });
 });

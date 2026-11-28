@@ -32,6 +32,66 @@ export function deletedMessage(name) {
 }
 
 /**
+ * Whether the name typed into a create is work the person would lose.
+ *
+ * The editor's dirty flag used to read only the definition rows, so a create with a name and no
+ * row yet counted as untouched: the reload guard stayed silent and the name went with the reload.
+ * A typed name is the first thing a create holds, so it is work like any other field.
+ *
+ * @param {{creating: boolean, typed: string, seeded: string}} input the mode, the field's text and
+ *   the suggestion it started from
+ * @returns {boolean} whether the field holds a name the person chose
+ */
+export function nameChanged({ creating, typed, seeded }) {
+  if (!creating) return false;
+  return String(typed ?? '').trim() !== String(seeded ?? '').trim();
+}
+
+// Where a create's success is left for the page that replaces it. The dialog closes on a successful
+// create and the console opens the new automation, so the page that could say "Saved" is gone
+// before it can speak; this one-shot record is how the next page learns a save just happened. It is
+// read once and removed, and it names the automation, so a stale record can never announce a save
+// on the wrong page.
+const SAVED_KEY = 'z2m-automations:saved';
+// Long enough for the page to mount, short enough that a record left by a closed tab cannot speak.
+const SAVED_WINDOW_MS = 30_000;
+
+/**
+ * Leave a note that a create just saved, for the page that opens in its place.
+ *
+ * @param {{storage?: Storage, name: string, at: number}} input the storage to write to, the name
+ *   that was saved and when
+ * @returns {void}
+ */
+export function rememberSaved({ storage, name, at }) {
+  try {
+    storage?.setItem(SAVED_KEY, JSON.stringify({ name, at }));
+  } catch {
+    // A browser that refuses storage only costs the confirmation, never the save.
+  }
+}
+
+/**
+ * Take the note a create left, when it belongs to this automation and is fresh.
+ *
+ * @param {{storage?: Storage, name: string, at: number, windowMs?: number}} input the storage to
+ *   read, the automation the page shows, the current time and how old a note may be
+ * @returns {boolean} whether a save for this automation just happened
+ */
+export function takeSaved({ storage, name, at, windowMs = SAVED_WINDOW_MS }) {
+  try {
+    const raw = storage?.getItem(SAVED_KEY);
+    if (!raw) return false;
+    storage.removeItem(SAVED_KEY);
+    const saved = JSON.parse(raw);
+    const age = at - Number(saved?.at);
+    return saved?.name === name && Number.isFinite(age) && age >= 0 && age <= windowMs;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * @param {{ok: boolean, conflict: boolean, duplicate: boolean, error: string|undefined}} result
  * @returns {object} the result shape every branch returns
  */
