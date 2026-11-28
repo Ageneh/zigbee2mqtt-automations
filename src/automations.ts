@@ -362,6 +362,24 @@ interface ConfigTimeCondition extends ConfigCondition {
   weekday?: string[];
 }
 
+/**
+ * A condition on the sun. `after: sunset` (the default) is the dark half of the day and
+ * `after: sunrise` the light half; `after: false` takes the other half of the named event. The
+ * place is the condition's own coordinates when it has them, and otherwise the coordinates of a
+ * sun trigger in the same definition.
+ */
+interface ConfigSunCondition extends ConfigCondition {
+  sun: ConfigSunCalc | string;
+  offset?: number;
+  after?: boolean;
+  latitude?: number;
+  longitude?: number;
+  elevation?: number;
+}
+
+/** The coordinates a sun lookup needs. */
+type SunPlace = { latitude?: number; longitude?: number; elevation?: number };
+
 interface ConfigSceneAction {
   entity: EntityId;
   payload: ConfigActionPayload;
@@ -971,33 +989,134 @@ class AutomationsExtension {
    * @returns {TimeId} `hh:mm:ss`, or NO_SUN_TODAY when the event does not happen today
    */
   private sunKeyFor(name: string, trigger: ConfigTimeTrigger): TimeId {
-    const today = new Date();
-    const elevation = trigger.elevation ? trigger.elevation : 0;
-    const sunCalc = new SunCalc();
-    const localDate = (date: Date): string => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-    const todayDate = localDate(today);
-    let at: Date | undefined;
-    let logged = false;
-    for (const dayOffset of [0, -1, 1]) {
-      const noon = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset, 12);
-      const times = sunCalc.getTimes(noon, trigger.latitude, trigger.longitude, elevation) as object;
-      if (!logged) {
-        this.logger.debug(
-          `[z2auto] Sun at latitude:${trigger.latitude} longitude:${trigger.longitude} elevation:${elevation}: sunrise ${times[ConfigSunCalc.SUNRISE].toLocaleTimeString()} sunset ${times[ConfigSunCalc.SUNSET].toLocaleTimeString()}`,
-        );
-        logged = true;
-      }
-      const candidate = times[String(trigger.time)] as Date;
-      if (!Number.isNaN(candidate.getTime()) && localDate(candidate) === todayDate) {
-        at = candidate;
-        break;
-      }
-    }
+    const at = this.sunEventOnDate(trigger, String(trigger.time), new Date());
     if (at === undefined) {
       this.logger.warning(`[z2auto] [${name}] ${trigger.time} does not occur today at latitude:${trigger.latitude} longitude:${trigger.longitude}, so it is not armed today`);
       return NO_SUN_TODAY;
     }
+    this.logger.debug(`[z2auto] Sun at latitude:${trigger.latitude} longitude:${trigger.longitude} elevation:${trigger.elevation ?? 0}: ${trigger.time} is ${at.toLocaleString()}`);
     return at.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  /**
+   * The instant of one sun event that falls on a given local calendar date at a place. SunCalc
+   * answers for the solar day nearest the instant it is given, and that day's event can land on the
+   * next calendar date (a sunset after local midnight in a long summer day), so the three
+   * neighbouring solar days are tried and the one whose event lands on the wanted date wins.
+   *
+   * The trigger arms on this answer and the sun condition asks this same question, so the two
+   * cannot disagree about when the sun sets.
+   *
+   * @param place the coordinates to look the sun up at
+   * @param event a `ConfigSunCalc` value
+   * @param date the local calendar date the event must land on
+   * @returns {Date|undefined} the instant, or undefined when the event does not happen on that date
+   */
+  private sunEventOnDate(place: SunPlace, event: string, date: Date): Date | undefined {
+    const sunCalc = new SunCalc();
+    const localDate = (candidate: Date): string => `${candidate.getFullYear()}-${candidate.getMonth()}-${candidate.getDate()}`;
+    const wanted = localDate(date);
+    for (const dayOffset of [0, -1, 1]) {
+      const noon = new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset, 12);
+      const times = sunCalc.getTimes(noon, place.latitude, place.longitude, place.elevation ?? 0) as object;
+      const candidate = times[event] as Date;
+      if (candidate instanceof Date && !Number.isNaN(candidate.getTime()) && localDate(candidate) === wanted) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Where a sun condition looks the sun up: its own coordinates when it has them, otherwise those
+   * of the trigger it belongs to, which is a sun or clock trigger that carries them.
+   *
+   * @param condition the sun condition
+   * @param trigger the automation's trigger, for its coordinates
+   * @returns {{latitude: number, longitude: number, elevation: number}|undefined} the place, or undefined when there is none
+   */
+  private sunConditionPlace(condition: ConfigSunCondition, trigger?: ConfigTimeTrigger): Required<SunPlace> | undefined {
+    // Latitude 0 is the equator and longitude 0 the prime meridian, so both are tested for a type,
+    // never for truth (FIX-20).
+    if (condition.latitude !== undefined || condition.longitude !== undefined) {
+      if (typeof condition.latitude !== 'number' || typeof condition.longitude !== 'number') return undefined;
+      return { latitude: condition.latitude, longitude: condition.longitude, elevation: typeof condition.elevation === 'number' ? condition.elevation : 0 };
+    }
+    if (trigger !== undefined && typeof trigger.latitude === 'number' && typeof trigger.longitude === 'number') {
+      return { latitude: trigger.latitude, longitude: trigger.longitude, elevation: typeof condition.elevation === 'number' ? condition.elevation : (trigger.elevation ?? 0) };
+    }
+    return undefined;
+  }
+
+  /**
+   * The trigger a sun condition takes its coordinates from: the first one that carries a latitude
+   * and a longitude.
+   *
+   * @param triggers the definition's triggers
+   * @returns {ConfigTimeTrigger|undefined} the trigger, or undefined when none has coordinates
+   */
+  private placeTriggerOf(triggers: Array<ConfigTrigger | ConfigTimeTrigger>): ConfigTimeTrigger | undefined {
+    return triggers.find(
+      (trigger): trigger is ConfigTimeTrigger => typeof (trigger as ConfigTimeTrigger).latitude === 'number' && typeof (trigger as ConfigTimeTrigger).longitude === 'number',
+    );
+  }
+
+  /**
+   * Evaluate a sun condition. `after: sunset` asks whether the day's dark half has begun: the most
+   * recent sunset, shifted by the offset, is later than the most recent sunrise. `after: sunrise` is
+   * the mirror, and `after: false` is the other half of the same day, so the two flags split the
+   * clock with no gap and no overlap. Comparing the two events rather than one event against the
+   * calendar date is what keeps an evening rule working at 02:00: the last sunset was yesterday
+   * evening, the last sunrise yesterday morning, so "after sunset" is still true.
+   *
+   * A day whose event does not happen (polar day or night) leaves nothing to compare and the
+   * condition is false, the way an unreadable time condition is.
+   *
+   * @param condition the sun condition
+   * @param trigger the automation's trigger, for the coordinates when the condition has none
+   * @returns {{result: boolean, message: string}} the verdict and the sentence the log records
+   */
+  private evaluateSunCondition(condition: ConfigSunCondition, trigger?: ConfigTimeTrigger): { result: boolean; message: string } {
+    const event = String(condition.sun);
+    if (event !== ConfigSunCalc.SUNRISE && event !== ConfigSunCalc.SUNSET) {
+      return { result: false, message: `config validation error: condition sun #${event}# is not sunrise or sunset, condition is false` };
+    }
+    const offset = condition.offset === undefined ? 0 : condition.offset;
+    if (typeof offset !== 'number' || !Number.isFinite(offset)) {
+      return { result: false, message: `config validation error: condition offset #${String(condition.offset)}# is not a number of minutes, condition is false` };
+    }
+    if (condition.after !== undefined && typeof condition.after !== 'boolean') {
+      return { result: false, message: `config validation error: condition after #${String(condition.after)}# is not true or false, condition is false` };
+    }
+    const place = this.sunConditionPlace(condition, trigger);
+    if (place === undefined) {
+      return { result: false, message: `config validation error: condition sun #${event}# has no latitude and longitude, condition is false` };
+    }
+    const now = new Date();
+    // The last occurrence whose shifted instant is at or before now: today's once it has passed,
+    // otherwise yesterday's. The offset belongs in this choice, not only in the comparison, so a
+    // negative offset reaches back before today's own sunset.
+    const lastOf = (name: string, shiftMinutes: number): Date | undefined => {
+      for (const offsetDays of [0, -1]) {
+        const at = this.sunEventOnDate(place, name, new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays));
+        if (at !== undefined && at.getTime() + shiftMinutes * 60_000 <= now.getTime()) return at;
+      }
+      return undefined;
+    };
+    const other = event === ConfigSunCalc.SUNRISE ? ConfigSunCalc.SUNSET : ConfigSunCalc.SUNRISE;
+    const lastEvent = lastOf(event, offset);
+    const lastOther = lastOf(other, 0);
+    if (lastEvent === undefined || lastOther === undefined) {
+      const missing = lastEvent === undefined ? event : other;
+      return {
+        result: false,
+        message: `sun condition is false for ${event}: the ${missing} does not occur at latitude ${place.latitude}, longitude ${place.longitude} on ${now.toLocaleDateString()}`,
+      };
+    }
+    const after = lastEvent.getTime() + offset * 60_000 > lastOther.getTime();
+    const result = condition.after === false ? !after : after;
+    const message = `sun condition is ${result ? 'true' : 'false'} for ${this.stringify(condition)}: the last ${event} was ${lastEvent.toLocaleString()} and the last ${other} was ${lastOther.toLocaleString()}`;
+    return { result, message };
   }
 
   /**
@@ -1254,12 +1373,43 @@ class AutomationsExtension {
       }
       if (
         !(condition as ConfigEntityCondition).entity &&
+        (condition as ConfigSunCondition).sun === undefined &&
         !(condition as ConfigTimeCondition).after &&
         !(condition as ConfigTimeCondition).before &&
         !(condition as ConfigTimeCondition).between &&
         !(condition as ConfigTimeCondition).weekday
       ) {
         push(path, 'condition unknown');
+        continue;
+      }
+      const sunCondition = condition as ConfigSunCondition;
+      if (sunCondition.sun !== undefined) {
+        if (String(sunCondition.sun) !== ConfigSunCalc.SUNRISE && String(sunCondition.sun) !== ConfigSunCalc.SUNSET) {
+          push(path, `condition sun #${sunCondition.sun}# is not sunrise or sunset`);
+        }
+        if (sunCondition.offset !== undefined && (typeof sunCondition.offset !== 'number' || !Number.isFinite(sunCondition.offset))) {
+          push(path, `condition offset #${String(sunCondition.offset)}# is not a number of minutes`);
+        }
+        if (sunCondition.after !== undefined && typeof sunCondition.after !== 'boolean') {
+          push(path, `condition after #${String(sunCondition.after)}# is not true or false`);
+        }
+        // A sun condition is one question. Silently ignoring the clock fields beside it would run a
+        // definition that says more than it does.
+        if (
+          (condition as ConfigTimeCondition).before !== undefined ||
+          (condition as ConfigTimeCondition).between !== undefined ||
+          (condition as ConfigTimeCondition).weekday !== undefined
+        ) {
+          push(path, 'condition sun cannot be combined with before, between or weekday');
+        }
+        if (
+          (sunCondition.latitude !== undefined || sunCondition.longitude !== undefined) &&
+          (typeof sunCondition.latitude !== 'number' || typeof sunCondition.longitude !== 'number')
+        ) {
+          push(path, `condition sun #${sunCondition.sun}# needs both latitude and longitude`);
+        } else if (this.sunConditionPlace(sunCondition, this.placeTriggerOf(triggers)) === undefined) {
+          push(path, `condition sun #${sunCondition.sun}# needs latitude and longitude: set them on the condition, or give the automation a sun trigger that has them`);
+        }
         continue;
       }
       if ((condition as ConfigEntityCondition).entity && !this.zigbee.resolveEntity((condition as ConfigEntityCondition).entity)) {
@@ -1799,12 +1949,14 @@ class AutomationsExtension {
     const overrides = this.stateOverrides(payload.entity_state);
     const triggers = toArray(definition.trigger);
     const conditions = definition.condition ? toArray(definition.condition) : [];
+    const placeTrigger = this.placeTriggerOf(triggers);
     const triggerResults = triggers.map((trigger, index) => this.evaluateTrigger(name, trigger, overrides, index));
     return {
       trigger_match: triggerResults.some((result) => result.match),
       triggers: triggerResults,
       conditions: conditions.map((condition, index) => {
-        const evaluation = this.evaluateCondition(condition, overrides);
+        // The test must answer what the run would answer, so it reads the same coordinates.
+        const evaluation = this.evaluateCondition(condition, overrides, placeTrigger);
         return { index, result: evaluation.result, detail: evaluation.message };
       }),
     };
@@ -2014,12 +2166,19 @@ class AutomationsExtension {
     return { index, kind: 'event', match, detail: details.join('; ') };
   }
 
-  private evaluateCondition(condition: ConfigCondition, overrides?: Record<string, Record<string, unknown>>): { result: boolean; message: string } {
+  private evaluateCondition(condition: ConfigCondition, overrides?: Record<string, Record<string, unknown>>, trigger?: ConfigTimeTrigger): { result: boolean; message: string } {
     const timeCondition = condition as ConfigTimeCondition;
+    const sunCondition = condition as ConfigSunCondition;
     const entityCondition = condition as ConfigEntityCondition;
     let result = true;
     const messages: string[] = [];
-    if (timeCondition.after || timeCondition.before || timeCondition.between || timeCondition.weekday) {
+    // A sun condition's `after` is a boolean, and reading it as a clock time made every sun
+    // condition false, so the two kinds are told apart before either is read.
+    if (sunCondition.sun !== undefined) {
+      const evaluation = this.evaluateSunCondition(sunCondition, trigger);
+      result = result && evaluation.result;
+      messages.push(evaluation.message);
+    } else if (timeCondition.after || timeCondition.before || timeCondition.between || timeCondition.weekday) {
       const evaluation = this.evaluateTimeCondition(timeCondition);
       result = result && evaluation.result;
       messages.push(evaluation.message);
@@ -2526,7 +2685,9 @@ class AutomationsExtension {
     let timeResult = true;
     let eventResult = true;
 
-    if (
+    if ((condition as ConfigSunCondition).sun !== undefined) {
+      timeResult = this.checkSunCondition(automation, condition as ConfigSunCondition);
+    } else if (
       (condition as ConfigTimeCondition).after ||
       (condition as ConfigTimeCondition).before ||
       (condition as ConfigTimeCondition).between ||
@@ -2538,6 +2699,14 @@ class AutomationsExtension {
       eventResult = this.checkEntityCondition(automation, condition as ConfigEntityCondition);
     }
     return timeResult && eventResult;
+  }
+
+  // Return false if condition is false
+  private checkSunCondition(automation: EventAutomation, condition: ConfigSunCondition): boolean {
+    const evaluation = this.evaluateSunCondition(condition, automation.trigger);
+    const level = evaluation.message.startsWith('config validation error') ? 'error' : 'debug';
+    this.logger[level](`[z2auto] Condition check [${automation.name}] ${evaluation.message}`);
+    return evaluation.result;
   }
 
   // Return false if condition is false
