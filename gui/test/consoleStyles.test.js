@@ -395,6 +395,45 @@ describe('row link target (W2-13)', () => {
   });
 });
 
+// A5: on a tablet or a phone every control a finger presses is 44 by 44 px. The rule lives in the
+// 900 px block, so the desktop keeps its 34 px density and only the touch widths change.
+describe('touch targets (A5)', () => {
+  const narrow = mediaBlock(900);
+
+  it('raises every button, select and field to 44 px', () => {
+    for (const selector of ['.fd-btn,', '.fd-btn--sm,', '.fd-select,', '.fd-input,', '.fd-nav {']) {
+      assert.ok(narrow.includes(selector), `${selector} is not in the 900 px block`);
+    }
+    const controls = narrow.slice(narrow.indexOf('.fd-btn,'), narrow.indexOf('.fd-iconbtn {'));
+    assert.match(controls, /height: 44px/);
+  });
+
+  it('makes the round icon button 44 by 44', () => {
+    const icon = narrow.slice(narrow.indexOf('.fd-iconbtn {'));
+    assert.match(icon, /width: 44px/);
+    assert.match(icon, /height: 44px/);
+  });
+
+  it('gives the row name a 44 px target', () => {
+    const link = narrow.slice(narrow.indexOf('.fd-linkish {'));
+    assert.match(link, /min-height: 44px/);
+  });
+
+  it('makes the tick box a 44 px target while drawing a 16 px box inside it', () => {
+    const check = narrow.slice(narrow.indexOf('.fd-check {'));
+    assert.match(check, /width: 44px/);
+    assert.match(check, /height: 44px/);
+    const drawn = narrow.slice(narrow.indexOf('.fd-check::before {'));
+    assert.match(drawn, /width: 16px/);
+    assert.match(drawn, /height: 16px/);
+  });
+
+  it('sizes a native tick box the console has not styled', () => {
+    assert.match(narrow, /input\[type='checkbox'\]:not\(\.fd-check\)/);
+    assert.match(narrow, /input\[type='radio'\]:not\(\.fd-check\)/);
+  });
+});
+
 describe('table semantics (W2-13, O7)', () => {
   it('names the table with a caption that is hidden on screen', () => {
     assert.match(listComponent, /<caption class="fd-sr-only">Automations<\/caption>/);
