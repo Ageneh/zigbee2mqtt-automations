@@ -11,7 +11,9 @@ import {
   describeEvent,
   describeTrigger,
   eventTypeLabel,
+  redactWebhookUrls,
   sunEventUnavailable,
+  webhookTarget,
 } from '../src/describe.js';
 
 // Entries below are the shapes `src/automations.ts` writes into a definition and into an event
@@ -276,6 +278,31 @@ describe('describeAction', () => {
   it('says nothing for a missing action', () => {
     assert.deepEqual(describeAction(undefined), { identifier: '', parts: [] });
   });
+
+  // A webhook id is a capability, so the definition row shows the host and a cut path and never the
+  // whole URL. The body is user data and reads as its own keys, the way a device payload does.
+  it('describes a webhook action without printing its id', () => {
+    const url = 'http://homeassistant.local:8123/api/webhook/6f1c9a2b4d8e';
+    const described = describeAction({ webhook: url, method: 'POST', payload: { mode: 'guest' }, timeout: 10 });
+    assert.equal(described.identifier, 'homeassistant.local:8123/api/webhook/…');
+    assert.deepEqual(described.parts, [
+      { key: 'mode', value: 'guest' },
+      { key: 'waits up to', value: '10 s' },
+    ]);
+    assert.doesNotMatch(JSON.stringify(described), /6f1c9a2b4d8e/);
+  });
+
+  it('says a run only requested the webhook', () => {
+    assert.deepEqual(describeAction({ webhook: 'requested' }), {
+      identifier: '',
+      parts: [{ key: '', value: 'Home Assistant webhook requested; the run does not wait for an answer' }],
+    });
+  });
+
+  it('never prints a value that is not a URL', () => {
+    assert.equal(describeAction({ webhook: 'not a url' }).identifier, 'the webhook URL');
+    assert.equal(webhookTarget('ftp://homeassistant.local/webhook/x'), 'the webhook URL');
+  });
 });
 
 describe('describeEvent', () => {
@@ -353,6 +380,53 @@ describe('describeEvent', () => {
     assert.equal(describeEvent({ type: 'something new' }), '');
     assert.equal(describeEvent(undefined), '');
   });
+
+  // The engine's failure record names the action and an outcome class. The console rewrites it into
+  // one sentence a householder reads, and the automation's name sits beside it on every surface.
+  it('says a webhook did not answer, in the console’s own words', () => {
+    assert.equal(
+      describeEvent({ type: 'error', error: 'action[1]: webhook did not answer (timeout)' }),
+      'Action 2: the webhook did not answer (timeout)',
+    );
+    assert.equal(
+      describeEvent({ type: 'error', error: 'action[0]: webhook did not answer (HTTP 500)' }),
+      'Action 1: the webhook did not answer (HTTP 500)',
+    );
+    assert.equal(
+      describeEvent({ type: 'error', error: 'action[0]: webhook did not answer (refused)' }),
+      'Action 1: the webhook did not answer (refused)',
+    );
+  });
+
+  it('drops a URL the engine quoted in a webhook failure', () => {
+    const said = describeEvent({
+      type: 'error',
+      error: 'action[0]: webhook http://homeassistant.local:8123/api/webhook/secret-id did not answer (timeout)',
+    });
+    assert.equal(said, 'Action 1: the webhook did not answer (timeout)');
+    assert.doesNotMatch(said, /secret-id/);
+  });
+
+  it('leaves an ordinary error in the engine’s words', () => {
+    assert.equal(
+      describeEvent({ type: 'error', error: 'action[0]: action entity #Lamp# not found' }),
+      'Action 1: action entity “Lamp” not found',
+    );
+  });
+});
+
+describe('redactWebhookUrls', () => {
+  it('shows a URL by host and cut path, wherever it appears', () => {
+    assert.equal(
+      redactWebhookUrls('could not call http://homeassistant.local:8123/api/webhook/abc123'),
+      'could not call homeassistant.local:8123/api/webhook/…',
+    );
+  });
+
+  it('leaves text with no URL alone', () => {
+    assert.equal(redactWebhookUrls('the webhook did not answer'), 'the webhook did not answer');
+    assert.equal(redactWebhookUrls(undefined), '');
+  });
 });
 
 describe('sunEventUnavailable', () => {
@@ -402,6 +476,9 @@ describe('the words a screen shows', () => {
     text(describeCondition({ sun: 'sunset', offset: -30 })),
     text(describeAction({ entity: 'Lamp', payload: { brightness: 180 }, payload_off: { state: 'OFF' }, turn_off_after: 30 })),
     text(describeAction({ scene: 'Movie' })),
+    text(describeAction({ webhook: 'http://homeassistant.local:8123/api/webhook/abc', payload: { mode: 'guest' }, timeout: 10 })),
+    text(describeAction({ webhook: 'requested' })),
+    describeEvent({ type: 'error', error: 'action[0]: webhook did not answer (timeout)' }),
     describeEvent({ type: 'ran', actions: [{ entity: 'Lamp', payload: 'turn_on' }] }),
     describeEvent(
       { type: 'conditions_failed', conditions: [{ index: 0, result: false, detail: "{ entity: 'Lamp', attribute: 'state', not_equal: 'OFF' }" }] },

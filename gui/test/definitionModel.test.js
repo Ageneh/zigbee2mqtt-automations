@@ -31,6 +31,7 @@ import {
   triggerCriterionMessage,
   triggerKindOf,
   typedScalar,
+  webhookUrlMessage,
 } from '../src/definitionModel.js';
 import { seedEditor } from '../src/editorState.js';
 
@@ -112,6 +113,7 @@ describe('a number typed into a number field', () => {
     ['above', 'trigger'],
     ['below', 'trigger'],
     ['turn_off_after', 'action'],
+    ['timeout', 'action'],
   ];
 
   /**
@@ -141,7 +143,8 @@ describe('a number typed into a number field', () => {
         },
       ],
       conditions: [],
-      actions: [place === 'action' ? { ...action, fields: { [key]: value }, kind: 'entity' } : action],
+      // `timeout` is a webhook field, so its card has to be the webhook kind for the save to write it.
+      actions: [place === 'action' ? { ...action, fields: { [key]: value }, kind: key === 'timeout' ? 'webhook' : 'entity' } : action],
     };
   }
 
@@ -436,6 +439,13 @@ describe('kinds (WP-07)', () => {
     assert.equal(actionKindOf({ scene: 'evening' }), 'scene');
   });
 
+  it('reads a webhook action by its URL, ahead of a scene', () => {
+    assert.equal(actionKindOf({ webhook: 'http://homeassistant.local:8123/api/webhook/abc' }), 'webhook');
+    // An entry that names both is one the engine refuses; the card shows the URL to fix, not the scene.
+    assert.equal(actionKindOf({ webhook: 'http://ha/api/webhook/x', scene: 'evening' }), 'webhook');
+    assert.equal(actionKindOf({ webhook: '' }), 'entity');
+  });
+
   it('gives a sun trigger the same fields as a clock time', () => {
     const keys = (kind) => TRIGGER_KIND_FIELDS[kind].map((field) => field.key);
     assert.deepEqual(keys('suncalc'), ['time', 'latitude', 'longitude', 'elevation']);
@@ -481,6 +491,42 @@ describe('what a save writes (WP-07)', () => {
       action: [{ scene: 'evening' }],
     };
     assert.deepEqual(roundTrip(definition), definition);
+  });
+
+  // The shape the engine accepts: `webhook` is the URL itself, with `payload`, `method` and `timeout`
+  // beside it. A card built from those controls writes exactly that and nothing else.
+  it('round-trips a webhook action', () => {
+    const definition = {
+      trigger: [{ time: '20:00:00' }],
+      action: [
+        {
+          webhook: 'http://homeassistant.local:8123/api/webhook/6f1c9a2b4d8e',
+          method: 'POST',
+          payload: { mode: 'guest' },
+          timeout: 10,
+        },
+      ],
+    };
+    assert.deepEqual(roundTrip(definition), definition);
+  });
+
+  it('writes a webhook built only from the card’s controls', () => {
+    const rows = definitionRows({ trigger: [{ entity: 'lamp' }], action: [{}] });
+    const [action] = rows.actions;
+    action.kind = 'webhook';
+    action.fields.webhook = 'http://homeassistant.local:8123/api/webhook/abc';
+    action.fields.method = 'POST';
+    action.fields.timeout = '10';
+    action.payload = { preset: 'object', json: '{"mode":"guest"}' };
+    const saved = buildDefinition({ triggers: rows.triggers, actions: [action] });
+    assert.deepEqual(saved.action, [
+      {
+        webhook: 'http://homeassistant.local:8123/api/webhook/abc',
+        method: 'POST',
+        timeout: 10,
+        payload: { mode: 'guest' },
+      },
+    ]);
   });
 });
 
@@ -770,5 +816,13 @@ describe('the first-save refusals name the card that is on screen', () => {
     assert.equal(firstActionWithoutTarget(undefined), -1);
     // A card that names a target is not refused.
     assert.equal(firstActionWithoutTarget({ action: [{ entity: 'lamp' }, { scene: 'Evening' }] }), -1);
+    // A webhook card names its target by its URL, and it is refused only when that URL is missing.
+    assert.equal(firstActionWithoutTarget({ action: [{ webhook: 'http://ha/api/webhook/x' }] }), -1);
+    assert.equal(firstActionWithoutTarget({ action: [{ webhook: '' }] }), 0);
+  });
+
+  it('names the webhook URL a card is missing, or the scheme it got wrong', () => {
+    assert.equal(webhookUrlMessage(0), 'Action 1 needs the Home Assistant webhook URL.');
+    assert.equal(webhookUrlMessage(2, 'scheme'), 'Action 3: the webhook URL must start with http:// or https://.');
   });
 });

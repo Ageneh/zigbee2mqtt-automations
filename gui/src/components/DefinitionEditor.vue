@@ -19,6 +19,7 @@ import {
   topLevelUnknownKeys,
   triggerCriterionMessage,
   unknownKeys,
+  webhookUrlMessage,
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
 import { displayText } from '../format.js';
@@ -168,6 +169,45 @@ function onKindChange(row, scope, kind) {
     const time = String(row.fields.time ?? '').trim();
     if (!SUN_CALC_VALUES.includes(time)) row.fields.time = 'sunset';
   }
+  if (scope === 'action' && kind === 'webhook') {
+    // The engine accepts POST only, and a preset payload (`turn_on`) is not a body a webhook can
+    // send, so the card starts from the two values it can actually write.
+    if (String(row.fields.method ?? '').trim() === '') row.fields.method = 'POST';
+    if (row.payload.preset !== '' && row.payload.preset !== 'object') row.payload = { preset: '', json: '' };
+  }
+}
+
+/**
+ * The first webhook card the engine would refuse, in the card's own words.
+ *
+ * The URL is the whole action: without one it can never fire, and a value that is not http(s) is a
+ * URL the engine will not call. Both are refused here, before a request, so the person reads the
+ * sentence beside the field rather than a schema path.
+ *
+ * @returns {string|undefined} the refusal, or undefined when every webhook card is callable
+ */
+function webhookProblem() {
+  for (const [index, row] of actions.value.entries()) {
+    if (row.kind !== 'webhook') continue;
+    const url = String(row.fields.webhook ?? '').trim();
+    if (url === '') return webhookUrlMessage(index);
+    if (!/^https?:\/\//i.test(url)) return webhookUrlMessage(index, 'scheme');
+  }
+  return undefined;
+}
+
+/**
+ * Keep the payload editor's preset in step with the webhook card's JSON field.
+ *
+ * The payload select is hidden for a webhook: its presets are device commands, and the engine sends
+ * whatever JSON the field holds as the request body. An empty field means no body at all.
+ *
+ * @param {{payload: {preset: string, json: string}}} row the action card
+ * @param {string} value the JSON text now in the field
+ */
+function onWebhookPayload(row, value) {
+  row.payload.json = value;
+  row.payload.preset = value.trim() === '' ? '' : 'object';
 }
 
 /**
@@ -392,6 +432,11 @@ function save() {
   }
   if (next.action.length === 0) {
     ERROR.value = NO_ACTION_MESSAGE;
+    return;
+  }
+  const webhook = webhookProblem();
+  if (webhook !== undefined) {
+    ERROR.value = webhook;
     return;
   }
   const withoutTarget = firstActionWithoutTarget(next);
@@ -622,6 +667,7 @@ function save() {
               <select class="fd-select" :value="action.kind" @change="onKindChange(action, 'action', $event.target.value)">
                 <option value="entity">Device</option>
                 <option value="scene">Scene</option>
+                <option value="webhook">Home Assistant webhook</option>
               </select>
             </label>
             <label v-for="field in fieldsForRow(action, 'action')" :key="field.key" class="fd-field">
@@ -639,16 +685,28 @@ function save() {
                 placeholder="scene name"
                 :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
               />
+              <!-- A webhook sends POST only, so the field offers the one value it may carry rather
+                   than a text box that invites one the engine would refuse. -->
+              <select
+                v-else-if="field.key === 'method' && action.kind === 'webhook'"
+                class="fd-select"
+                :value="action.fields.method"
+                :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
+                @change="action.fields.method = $event.target.value"
+              >
+                <option value="POST">POST</option>
+              </select>
               <input
                 v-else
                 v-model="action.fields[field.key]"
                 class="fd-input"
                 :type="field.type === 'number' ? 'number' : 'text'"
                 :step="field.step"
+                :placeholder="field.key === 'timeout' ? '10' : undefined"
                 :disabled="!editable(action, ACTION_KIND_FIELDS[action.kind], field.key)"
               />
             </label>
-            <label class="fd-field">
+            <label v-if="action.kind !== 'webhook'" class="fd-field">
               <span class="fd-label">Payload<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
               <select v-model="action.payload.preset" class="fd-select">
                 <option value="">none</option>
@@ -659,14 +717,33 @@ function save() {
               </select>
             </label>
           </div>
-          <label v-if="action.payload.preset === 'object'" class="fd-field">
+          <!-- A webhook carries its request body as JSON and nothing else: the device payload
+               presets do not apply, and there is no inverse payload to send later. -->
+          <label v-if="action.kind === 'webhook'" class="fd-field">
+            <span class="fd-label">Message sent with the request (JSON, optional)<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
+            <textarea
+              :value="action.payload.json"
+              class="fd-input fd-input--mono"
+              rows="3"
+              @input="onWebhookPayload(action, $event.target.value)"
+            />
+          </label>
+          <label v-else-if="action.payload.preset === 'object'" class="fd-field">
             <span class="fd-label">Payload JSON<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
             <textarea v-model="action.payload.json" class="fd-input fd-input--mono" rows="3" />
           </label>
-          <label class="fd-field">
+          <label v-if="action.kind !== 'webhook'" class="fd-field">
             <span class="fd-label">Payload when turning off (JSON, optional)<span class="fd-sr-only"> for action {{ index + 1 }}</span></span>
             <textarea v-model="action.payloadOff" class="fd-input fd-input--mono" rows="2" />
           </label>
+          <!-- The URL is the Home Assistant webhook, and Home Assistant owns whatever it switches on.
+               The sentence says both, and says that the console cannot see the outcome, so nobody
+               reads "requested" as "the house is in guest mode". -->
+          <div v-if="action.kind === 'webhook'" class="fd-note" data-testid="webhook-note">
+            The URL is a Home Assistant webhook. Home Assistant runs whatever that webhook switches on,
+            and this console cannot see whether it did; a run only reports that the request was sent.
+            The address is a secret: anyone who has it can fire it, so it is shown in full only here.
+          </div>
           <div v-if="unknownKeys(action, 'action').length" class="fd-note" data-testid="kept-keys">
             Kept as written: {{ unknownKeys(action, 'action').join(', ') }}
           </div>

@@ -254,16 +254,63 @@ export function describeCondition(condition, { devices = [] } = {}) {
 }
 
 /**
+ * A webhook URL as a screen may show it: the host and the first two path segments, then an ellipsis.
+ *
+ * A webhook id is a capability — anyone who reads it can fire that automation — so the console never
+ * prints a full URL outside the editor field the person typed it in. Home Assistant's own address is
+ * `http://<host>:8123/api/webhook/<id>`, so this keeps `homeassistant.local:8123/api/webhook/…`:
+ * enough to tell two webhooks apart, and not enough to call either. Credentials in the URL, the query
+ * string and the fragment are dropped with the rest of the path. A value that is not a URL becomes a
+ * phrase, never the raw text.
+ *
+ * @param {unknown} url the webhook URL as the definition holds it
+ * @returns {string} the redacted address
+ */
+export function webhookTarget(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url).trim());
+  } catch {
+    return 'the webhook URL';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'the webhook URL';
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const shown = segments.slice(0, 2).join('/');
+  const path = shown === '' ? '' : `/${shown}${segments.length > 2 ? '/…' : ''}`;
+  return `${parsed.host}${path}`;
+}
+
+// Any http(s) URL in text the engine wrote. The console redacts each one it is about to print, so a
+// webhook URL the engine echoed back in a refusal never reaches a screen whole.
+const URL_IN_TEXT = /https?:\/\/[^\s"'<>]+/gi;
+
+/**
+ * Redact every http(s) URL in a sentence the engine wrote.
+ *
+ * Used on validation and transport messages, where the engine may quote the value the person typed.
+ * A webhook URL quoted whole would turn a refusal into a copy of the capability.
+ *
+ * @param {unknown} text text as the engine wrote it
+ * @returns {string} the same text with each URL shown by its host and a cut path
+ */
+export function redactWebhookUrls(text) {
+  if (typeof text !== 'string' || text === '') return '';
+  return text.replace(URL_IN_TEXT, (match) => webhookTarget(match));
+}
+
+/**
  * Describe an automation's action.
  *
  * A scene action names a scene and has nothing else to say. An entity action carries its payload,
- * the payload it sends when it turns off, and how long it waits first.
+ * the payload it sends when it turns off, and how long it waits first. A webhook action names where
+ * it calls, never the whole URL, and a run record says the request was sent without waiting.
  *
  * @param {Record<string, any>|undefined} action action as the definition or a run record has it
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described action
  */
 export function describeAction(action) {
   if (!action || typeof action !== 'object') return { identifier: '', parts: [] };
+  if (action.webhook !== undefined) return describeWebhookAction(action);
   if (action.entity === undefined && action.payload === undefined && action.scene !== undefined) {
     return { identifier: valueText(action.scene), parts: [] };
   }
@@ -275,6 +322,56 @@ export function describeAction(action) {
     parts.push({ key: 'turn off after', value: `${valueText(action.turn_off_after)} s` });
   }
   return { identifier: identifierOf(action.entity ?? action.scene), parts };
+}
+
+/**
+ * A webhook action in the reader's words.
+ *
+ * The engine records a run entry as `{ webhook: 'requested' }` because the request is sent without
+ * waiting for an answer; the definition carries the URL itself. Both shapes are described here, and
+ * the URL is redacted before it becomes text.
+ *
+ * @param {Record<string, any>} action a webhook action, from a definition or a run record
+ * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described action
+ */
+function describeWebhookAction(action) {
+  const raw = action.webhook;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { identifier: '', parts: [{ key: '', value: 'Home Assistant webhook' }] };
+  }
+  if (raw.trim() === 'requested') {
+    // Fire-and-forget: the run reports the request was sent, not that Home Assistant acted on it.
+    return { identifier: '', parts: [{ key: '', value: 'Home Assistant webhook requested; the run does not wait for an answer' }] };
+  }
+  const parts = payloadParts(action.payload);
+  if (action.timeout !== undefined) parts.push({ key: 'waits up to', value: `${valueText(action.timeout)} s` });
+  return { identifier: webhookTarget(raw), parts };
+}
+
+/**
+ * The engine's own sentence for a webhook that did not answer, in the reader's words.
+ *
+ * The engine records `action[i]` and the outcome class; it never records the URL. This rewrites the
+ * record into one householder sentence, so the wording does not depend on the engine's phrasing and
+ * no URL the engine might have quoted survives it. `undefined` means the message is not a webhook
+ * failure and must be shown as the engine wrote it.
+ *
+ * @param {string} message the message the engine recorded
+ * @returns {string|undefined} the sentence, or undefined when the message is not a webhook failure
+ */
+function webhookFailureText(message) {
+  if (typeof message !== 'string' || !/webhook/i.test(message)) return undefined;
+  const index = /action\[(\d+)\]/i.exec(message);
+  const who = index === null ? '' : `Action ${Number(index[1]) + 1}: `;
+  const status = /HTTP\s+(\d{3})/i.exec(message);
+  const outcome = /timeout/i.test(message)
+    ? ' (timeout)'
+    : status !== null
+      ? ` (HTTP ${status[1]})`
+      : /refused|ECONNREFUSED|fetch failed/i.test(message)
+        ? ' (refused)'
+        : '';
+  return `${who}the webhook did not answer${outcome}`;
 }
 
 /**
@@ -427,7 +524,13 @@ function conditionText(condition, devices) {
  */
 export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
   if (!event || typeof event !== 'object') return '';
-  if (event.type === 'error') return humanise(event.error ?? '', { devices });
+  if (event.type === 'error') {
+    // A webhook failure is rewritten into one householder sentence: the engine's record names the
+    // action and an outcome class, and a URL it might have quoted never reaches the screen. Every
+    // surface that shows an event also shows the automation's name beside this line.
+    const message = typeof event.error === 'string' ? event.error : '';
+    return humanise(webhookFailureText(message) ?? message, { devices });
+  }
   if (event.type === 'ran') {
     const actions = Array.isArray(event.actions) ? event.actions : [];
     if (actions.length === 0) return 'nothing to do';
