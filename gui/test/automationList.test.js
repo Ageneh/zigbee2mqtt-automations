@@ -482,14 +482,15 @@ describe('turning an automation on or off from its row', () => {
    *
    * @param {Record<string, any>} api the request layer the actions call
    * @param {Record<string, any>} [props] the list's props, so the capability answer can be pinned
-   * @returns {{toggle: Function, busy: Record<string, any>, errors: Record<string, any>}} the action
-   *   and the handles it writes
+   * @returns {{toggle: Function, busy: Record<string, any>, errors: Record<string, any>,
+   *   results: Record<string, any>}} the action and the handles it writes
    */
   function actions(api, props = {}) {
     const busy = {};
     const errors = {};
-    const { toggle } = listModule.createListActions({ api, props, state: { busy, errors } });
-    return { toggle, busy, errors };
+    const results = {};
+    const { toggle } = listModule.createListActions({ api, props, state: { busy, errors, results } });
+    return { toggle, busy, errors, results };
   }
 
   /**
@@ -618,5 +619,102 @@ describe('turning an automation on or off from its row', () => {
     });
     assert.match(html, /<button class="fd-linkish"[^>]*aria-label="evening lights"[^>]*>evening lights<\/button>/);
     assert.match(html, /<button[^>]*aria-label="Disable evening lights"[^>]*>Disable<\/button>/);
+  });
+
+  // T1: a write that works used to say nothing. The result is shown where the person pressed, in
+  // the verb the control carries, and inside its own live region so a screen reader hears it.
+  it('says what the press did, at the row, when the write succeeds', async () => {
+    const { api } = recordingApi();
+    const { toggle, errors, results } = actions(api);
+    await toggle(ACTIVE);
+    assert.deepEqual(results, { 'evening lights': { message: 'Disabled “evening lights”.' } });
+    assert.deepEqual(errors, {}, 'a success is not filed as an error');
+
+    const html = await render(components.AutomationList, {
+      automations: [ACTIVE],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+      toggleFeedback: { results },
+    });
+    assert.match(html, /role="status"[^>]*data-testid="automation-toggle-result"/);
+    assert.match(html, /Disabled “evening lights”\./);
+  });
+
+  it('says Enable in the past tense for an inactive row', async () => {
+    const { api } = recordingApi();
+    const { toggle, results } = actions(api);
+    await toggle(INACTIVE);
+    assert.deepEqual(results, { 'night light': { message: 'Enabled “night light”.' } });
+  });
+
+  it('keeps the refusal and the failure at the row inside a live region', async () => {
+    for (const feedback of [
+      { errors: { 'evening lights': { kind: 'refusal', message: SERVER_REFUSAL } }, results: {} },
+      { errors: { 'evening lights': { kind: 'failure', message: 'The extension refused the write.' } }, results: {} },
+    ]) {
+      const html = await render(components.AutomationList, {
+        automations: [ACTIVE],
+        loaded: true,
+        listState: 'ready',
+        now: NOW,
+        toggleFeedback: feedback,
+      });
+      assert.match(html, /role="alert"[^>]*data-testid="automation-toggle-(refusal|error)"/);
+      assert.doesNotMatch(html, /automation-toggle-result/);
+    }
+  });
+
+  it('drops a standing result when the next press is refused or fails', async () => {
+    const { api } = recordingApi();
+    const state = { busy: {}, errors: {}, results: {} };
+    const { toggle } = listModule.createListActions({ api, props: {}, state });
+    await toggle(INACTIVE);
+    assert.ok(state.results['night light'], 'the first press said what it did');
+
+    const refused = listModule.createListActions({ api, props: { canMutate: false }, state });
+    await refused.toggle(INACTIVE);
+    assert.equal(state.results['night light'], undefined, 'the stale success is gone');
+    assert.equal(state.errors['night light'].kind, 'refusal');
+
+    const failing = {
+      enable: async () => { throw new Error('The extension refused the write.'); },
+      disable: async () => {},
+    };
+    const state2 = { busy: {}, errors: {}, results: { 'night light': { message: 'Enabled “night light”.' } } };
+    const { toggle: toggle2 } = listModule.createListActions({ api: failing, props: {}, state: state2 });
+    await toggle2(INACTIVE);
+    assert.equal(state2.results['night light'], undefined);
+    assert.equal(state2.errors['night light'].kind, 'failure');
+  });
+});
+
+// T5: the boundary is deliberate, and the silence about it was the defect. One sentence, on the
+// surface, above the rows, on every state of the page.
+describe('the list says where devices are switched (T5)', () => {
+  const SENTENCE = 'Devices are switched in Home Assistant, not in this console; this page only sets up automations.';
+
+  it('carries the sentence in every list state, not behind a disclosure', async () => {
+    for (const props of [
+      { automations: [], listState: 'offline' },
+      { automations: [], listState: 'waiting' },
+      { automations: [], listState: 'empty' },
+      { automations: [{ name: 'evening lights', active: true, kind: 'event' }], loaded: true, listState: 'ready', now: NOW },
+    ]) {
+      const html = await render(components.AutomationList, props);
+      assert.match(html, /data-testid="console-boundary"/);
+      assert.match(html, new RegExp(SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.doesNotMatch(html, /<details/);
+    }
+  });
+
+  it('places it above the rows, so it is read before the table', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', active: true, kind: 'event' }],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.ok(html.indexOf('console-boundary') < html.indexOf('data-testid="automations"'));
   });
 });

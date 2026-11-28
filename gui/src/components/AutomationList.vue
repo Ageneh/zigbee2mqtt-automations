@@ -1,22 +1,38 @@
 <script>
 import { api } from '../api.js';
 import { mutationRefusal } from '../authorization.js';
+import { displayText } from '../format.js';
+
+/**
+ * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
+ * row whose button had no visible box and could not be clicked; such a row says "Unnamed" instead.
+ * The automation's real name stays the value the row opens, so the placeholder never reaches a save.
+ *
+ * @param {string} name the automation's name
+ * @returns {string} the name, or a placeholder when it has no visible characters
+ */
+export function displayName(name) {
+  const text = displayText(name);
+  return text.trim() === '' ? 'Unnamed automation' : text;
+}
 
 /**
  * The row controls' behaviour, in one object a test can drive without a browser.
  *
  * The row's pill is never written here. The list re-renders from the state frame the extension
  * publishes, so a local copy of `active` could only disagree with it: the request goes out, and the
- * pill follows what comes back. `busy` and `errors` are the list's own handles, keyed by automation
- * name, so one row's request neither disables another row nor overwrites its sentence.
+ * pill follows what comes back. `busy`, `errors` and `results` are the list's own handles, keyed by
+ * automation name, so one row's request neither disables another row nor overwrites its sentence.
+ * `errors` is a refusal or a failure and is announced as one; `results` is the success sentence the
+ * row shows where the person pressed, so a write that works stops being silent.
  *
- * @param {{api: object, props: object, state: {busy: object, errors: object}}} input the request
- *   layer, the list's props and its reactive handles
+ * @param {{api: object, props: object, state: {busy: object, errors: object, results?: object}}} input
+ *   the request layer, the list's props and its reactive handles
  * @returns {{toggle: (automation: Record<string, any>) => Promise<void>}} the action the row's
  *   control calls
  */
 export function createListActions({ api, props, state }) {
-  const { busy, errors } = state;
+  const { busy, errors, results = {} } = state;
 
   /**
    * Turn one automation on or off, from its own row.
@@ -32,15 +48,24 @@ export function createListActions({ api, props, state }) {
     const { name } = automation;
     const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
     if (refusal !== undefined) {
+      delete results[name];
       errors[name] = { kind: 'refusal', message: refusal };
       return;
     }
     if (busy[name] === true) return;
     busy[name] = true;
     delete errors[name];
+    delete results[name];
     try {
-      if (automation.active) await api.disable(name);
-      else await api.enable(name);
+      // The sentence says what the press did, in the same verb as the control. It is not a claim
+      // about the pill: that still follows the state the extension publishes.
+      if (automation.active) {
+        await api.disable(name);
+        results[name] = { message: `Disabled “${displayName(name)}”.` };
+      } else {
+        await api.enable(name);
+        results[name] = { message: `Enabled “${displayName(name)}”.` };
+      }
     } catch (failure) {
       // The message, never the structured details: the server already puts what it wants said into
       // the message. The pill is left as the published state says, because it was never written here.
@@ -86,6 +111,10 @@ const props = defineProps({
   // The server's own sentence for that refusal, so a caller who cannot change anything reads it
   // where they pressed instead of paying a round-trip to be refused.
   refusal: { type: String, default: undefined },
+  // The row feedback a server render is given: a refusal, a failure or a success per automation
+  // name. Pressing a control needs a browser, so this is how the three states can be inspected
+  // without one, the way the scene page takes a seeded `runResult`.
+  toggleFeedback: { type: Object, default: undefined },
   // The automation whose detail was just left, so the row that opened it takes focus back. The
   // shell sets it on open and clears it here once the row has focus, so a plain mount steals nothing.
   returnFocusName: { type: String, default: undefined },
@@ -173,8 +202,9 @@ watch(() => props.returnFocusName, restoreRowFocus);
 // another's. `active` is deliberately not among them: the pill follows the published state, and a
 // second copy here could only disagree with it.
 const busy = reactive({});
-const errors = reactive({});
-const { toggle } = createListActions({ api, props, state: { busy, errors } });
+const errors = reactive({ ...props.toggleFeedback?.errors });
+const results = reactive({ ...props.toggleFeedback?.results });
+const { toggle } = createListActions({ api, props, state: { busy, errors, results } });
 
 /**
  * The word the row's control offers: the opposite of what the automation is now.
@@ -206,19 +236,6 @@ function toggleLabel(automation) {
 function clearFilter() {
   filter.value = '';
   filterEl.value?.focus();
-}
-
-/**
- * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
- * row whose button had no visible box and could not be clicked; such a row says "Unnamed" instead.
- * The automation's real name stays the value the row opens, so the placeholder never reaches a save.
- *
- * @param {string} name the automation's name
- * @returns {string} the name, or a placeholder when it has no visible characters
- */
-function displayName(name) {
-  const text = displayText(name);
-  return text.trim() === '' ? 'Unnamed automation' : text;
 }
 
 /**
@@ -333,6 +350,13 @@ function nextFireTitle(automation) {
       >New automation</button>
     </div>
 
+    <!-- The boundary the product owes a person before they hunt for a light switch: this console
+         manages automations, and switching a device lives in Home Assistant. One sentence, on the
+         surface, above everything else on the page. -->
+    <p class="fd-note" data-testid="console-boundary">
+      Devices are switched in Home Assistant, not in this console; this page only sets up automations.
+    </p>
+
     <!-- The shell speaks for `waiting` and `stale` (it knows the topic and the connection); these
          are the two sentences only the list can say. Each is a narrow live region of its own, so a
          change of state is announced without re-reading the table. -->
@@ -445,6 +469,14 @@ function nextFireTitle(automation) {
                   role="alert"
                   :data-testid="errors[automation.name].kind === 'refusal' ? 'automation-toggle-refusal' : 'automation-toggle-error'"
                 >{{ errors[automation.name].message }}</div>
+                <!-- The same place for a write that worked: a live region of its own, so a screen
+                     reader hears the result instead of silence after the press. -->
+                <div
+                  v-else-if="results[automation.name]"
+                  class="fd-note"
+                  role="status"
+                  data-testid="automation-toggle-result"
+                >{{ results[automation.name].message }}</div>
               </td>
               <td><span class="fd-tag">{{ kindLabel(automation.kind) }}</span></td>
               <td class="fd-value" :title="nextFireTitle(automation)">

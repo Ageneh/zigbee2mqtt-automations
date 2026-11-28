@@ -1,7 +1,7 @@
 <script>
 import { describeAction } from '../describe.js';
 import { displayText, errorIsCurrent, errorKind, humanise, recordFollowsPress } from '../format.js';
-import { decideRemove, REMOVE_REFUSAL } from '../authorization.js';
+import { decideRemove, mutationRefusal, REMOVE_REFUSAL } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
 /**
@@ -114,6 +114,10 @@ const props = defineProps({
   // The last Run answer. Same reason again: pressing Run needs a click, so a server render is given
   // the result it would have shown.
   runResult: { type: Object, default: undefined },
+  // The last refused or failed Run, as `{ name, kind, message }`. Same reason as `runResult`: the
+  // card's own answer to a press that did not run is only reachable by pressing, so a server render
+  // is given the one it would have shown.
+  runFailure: { type: Object, default: undefined },
   // What the entries read settled on. Same reason as `draft`: the read happens in `onMounted`, which
   // a server render never runs, so this is how the failed and the in-flight cards can be inspected.
   entriesState: { type: String, default: undefined },
@@ -237,6 +241,9 @@ const removeRefusal = computed(() =>
 );
 const editor = ref(props.draft);
 const runResult = ref(props.runResult);
+// The card's answer to a Run that did not go through, kept apart from `runResult` so a refusal or a
+// failure never wears the "ran / nothing ran" outcome shape the success path renders.
+const runProblem = ref(props.runFailure);
 // The clock the last-run and last-error lines read, refreshed on a tick so a page left open does not
 // keep saying "2 min ago" an hour later. Seeded from the prop so a caller can pin it.
 const now = ref(props.now);
@@ -318,7 +325,16 @@ function lastRunText(summary) {
 }
 
 async function run(name) {
+  // A caller who cannot change anything is told so on the card they pressed, and nothing is sent:
+  // the page-level banner can sit far above the card and says nothing about this press.
+  const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+  if (refusal !== undefined) {
+    runResult.value = undefined;
+    runProblem.value = { name, kind: 'refusal', message: `Nothing ran. ${refusal}` };
+    return;
+  }
   busy.value = 'run';
+  runProblem.value = undefined;
   // The engine republishes the run's state after its own answer arrives, so the summary on screen
   // now is still the pre-run one; the reason is read only from the frame that follows.
   const published = sceneSummary(name);
@@ -327,8 +343,11 @@ async function run(name) {
     runResult.value = { name, result: await api.sceneRun(name), before };
     error.value = undefined;
   } catch (failure) {
-    error.value = failure.message;
+    // The card answers where the person pressed; the page-level banner stays for the reads the page
+    // itself makes, so the same press is not reported twice in two places.
     runResult.value = undefined;
+    runProblem.value = { name, kind: 'failure', message: `The run did not go through: ${failure.message}` };
+    error.value = undefined;
   } finally {
     busy.value = undefined;
   }
@@ -498,6 +517,13 @@ onBeforeUnmount(() => {
       <button class="fd-btn fd-btn--sm fd-btn--primary" :disabled="busy" @click="startNew">New scene</button>
     </div>
 
+    <!-- The boundary the product owes a person before they hunt for a light switch: this console
+         manages scenes, and switching a device lives in Home Assistant. One sentence, on the
+         surface, above everything else on the page. -->
+    <p class="fd-note" data-testid="console-boundary">
+      Devices are switched in Home Assistant, not in this console; this page only sets up scenes.
+    </p>
+
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
     <div v-if="pageMessage" class="fd-empty" data-testid="scene-list-state">{{ pageMessage }}</div>
     <div v-else-if="showLoadingLine" class="fd-empty" data-testid="scene-list-state">Loading scenes…</div>
@@ -515,6 +541,24 @@ onBeforeUnmount(() => {
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
+        </div>
+        <!-- Where the person pressed: the answer sits directly under the card's controls, not at the
+             foot of a long entry list, so a press on Run is answered in the same view. A refusal or
+             a failure is announced as an alert; a run that went through as the outcome it reports. -->
+        <div
+          v-if="runProblem && runProblem.name === name"
+          class="fd-error"
+          role="alert"
+          data-testid="scene-run-failure"
+        >{{ runProblem.message }}</div>
+        <!-- The Run answer is what the person pressed the button for, so the row itself is the
+             live region: the card around it also holds the name and the entry list. -->
+        <div v-else-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run" role="status">
+          <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
+            {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
+          </span>
+          <span class="fd-muted"> {{ plural(runResult.result?.actions?.length ?? 0, 'action', 'actions') }} sent </span>
+          <span v-for="(reason, index) in runReasons" :key="`sk${index}`" class="fd-muted">· {{ reason }}</span>
         </div>
         <!-- The evidence the Run toast cannot keep: the extension publishes each scene's last run
              and last record, and the card shows them the way the automation rows do, so "did it
@@ -556,15 +600,6 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="describedEntries(name).length === 0" class="fd-muted">This scene has no entries.</div>
         </template>
-        <!-- The Run answer is what the person pressed the button for, so the row itself is the
-             live region: the card around it also holds the name and the entry list. -->
-        <div v-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run" role="status">
-          <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
-            {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
-          </span>
-          <span class="fd-muted"> {{ plural(runResult.result?.actions?.length ?? 0, 'action', 'actions') }} sent </span>
-          <span v-for="(reason, index) in runReasons" :key="`sk${index}`" class="fd-muted">· {{ reason }}</span>
-        </div>
       </div>
     </div>
 
