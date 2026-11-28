@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CONFLICT_MESSAGE, deletedMessage, resolveConflict, saveDefinition } from '../src/saveFlow.js';
+import {
+  CONFLICT_MESSAGE,
+  deletedMessage,
+  nameChanged,
+  rememberSaved,
+  resolveConflict,
+  saveDefinition,
+  takeSaved,
+} from '../src/saveFlow.js';
 import { saveAllowed, seedEditor } from '../src/editorState.js';
 
 // The save path is the one place a create can destroy work. Every case here asserts on the calls a
@@ -544,5 +552,63 @@ describe('saveDefinition deleted elsewhere', () => {
       calls.filter((call) => call[0] === 'read'),
       [],
     );
+  });
+});
+
+describe('a typed name is unsaved work', () => {
+  it('counts a name the person typed, so the reload guard covers it', () => {
+    assert.equal(nameChanged({ creating: true, typed: 'Landing light', seeded: '' }), true);
+    assert.equal(nameChanged({ creating: true, typed: 'Landing light', seeded: 'Hallway copy' }), true);
+  });
+
+  it('counts the untouched suggestion as no work', () => {
+    assert.equal(nameChanged({ creating: true, typed: 'Hallway copy', seeded: 'Hallway copy' }), false);
+    assert.equal(nameChanged({ creating: true, typed: '', seeded: '' }), false);
+  });
+
+  it('never reads the field in edit mode, where the name cannot change', () => {
+    assert.equal(nameChanged({ creating: false, typed: 'anything', seeded: '' }), false);
+  });
+
+  it('treats whitespace around a name as the same name', () => {
+    assert.equal(nameChanged({ creating: true, typed: '  Hallway copy  ', seeded: 'Hallway copy' }), false);
+  });
+});
+
+describe('the note a create leaves for the page that replaces it', () => {
+  /**
+   * @returns {Storage} an in-memory storage, the shape the browser offers
+   */
+  function fakeStorage() {
+    const items = new Map();
+    return {
+      getItem: (key) => (items.has(key) ? items.get(key) : null),
+      setItem: (key, value) => items.set(key, String(value)),
+      removeItem: (key) => items.delete(key),
+    };
+  }
+
+  it('speaks once, on the page for the automation that was saved', () => {
+    const storage = fakeStorage();
+    rememberSaved({ storage, name: 'Landing light', at: 1000 });
+    assert.equal(takeSaved({ storage, name: 'Landing light', at: 1000 }), true, 'the note is taken');
+    assert.equal(takeSaved({ storage, name: 'Landing light', at: 1000 }), false, 'and only once');
+  });
+
+  it('never speaks for another automation', () => {
+    const storage = fakeStorage();
+    rememberSaved({ storage, name: 'Landing light', at: 1000 });
+    assert.equal(takeSaved({ storage, name: 'Kitchen light', at: 1000 }), false);
+  });
+
+  it('drops a note older than the window, so a closed tab cannot announce a save', () => {
+    const storage = fakeStorage();
+    rememberSaved({ storage, name: 'Landing light', at: 1000 });
+    assert.equal(takeSaved({ storage, name: 'Landing light', at: 1000 + 60_000 }), false);
+  });
+
+  it('costs only the confirmation when there is no storage at all', () => {
+    assert.doesNotThrow(() => rememberSaved({ storage: undefined, name: 'x', at: 1 }));
+    assert.equal(takeSaved({ storage: undefined, name: 'x', at: 1 }), false);
   });
 });

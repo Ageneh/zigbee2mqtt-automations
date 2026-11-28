@@ -22,6 +22,7 @@ import {
 } from '../definitionModel.js';
 import { seedEditor } from '../editorState.js';
 import { displayText } from '../format.js';
+import { nameChanged } from '../saveFlow.js';
 import { enterDialog, escapeIntent, trapTab as trapTabIn } from '../dialogFocus.js';
 
 // A structured editor: every field the extension understands can be set, but a card shows only the
@@ -270,6 +271,9 @@ function editorState() {
 }
 
 const dirty = computed(() => {
+  // A typed name is work too. A create holds nothing else until a row is touched, so a dirty flag
+  // that read only the rows let a reload throw the name away without asking.
+  if (nameChanged({ creating: creating.value, typed: nameValue.value, seeded: props.initialName })) return true;
   try {
     return rowsChanged(editorState());
   } catch (_error) {
@@ -439,6 +443,14 @@ function save() {
         <span class="fd-label">Name</span>
         <input class="fd-input" :value="name" disabled />
       </label>
+      <!-- The field is read-only, so it says why and names the path that does work. A rename is two
+           writes (create under the new name, remove the old one), and a failure between them leaves
+           two automations; the extension refuses a save whose hash belongs to another name. -->
+      <p v-if="!creating" class="fd-note" data-testid="automation-rename-note">
+        An automation's name cannot change here: a rename is a new automation plus a removal of the
+        old one, and the two writes can fail apart. Duplicate it, name the copy, then remove this
+        one.
+      </p>
 
       <div class="fd-section fd-stack">
         <div class="fd-label">Behaviour</div>

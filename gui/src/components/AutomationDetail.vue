@@ -3,7 +3,7 @@ import { nextTick as nextTickForScroll } from 'vue';
 import { beginEditing, duplicateName } from '../editorState.js';
 import { mutationRefusal, removeRequest } from '../authorization.js';
 import { definitionStaleness } from '../format.js';
-import { resolveConflict, saveDefinition } from '../saveFlow.js';
+import { rememberSaved, resolveConflict, saveDefinition, takeSaved } from '../saveFlow.js';
 import {
   NO_ACTION_MESSAGE,
   actionTargetMessage,
@@ -32,6 +32,22 @@ export const BLANK_DEFINITION = { trigger: [{}], action: [{ payload: 'turn_on' }
 
 // Re-exported for the tests, which drive the decisions from the component module.
 export { actionTargetMessage, firstActionWithoutTarget, triggerCriterionMessage };
+
+/**
+ * The tab's own storage, when the browser offers one.
+ *
+ * A browser with storage disabled throws on the access itself, so the try is around the read and
+ * not around a later use. A page without one simply has no note to leave or take.
+ *
+ * @returns {Storage|undefined} the storage, or undefined
+ */
+function storageOrUndefined() {
+  try {
+    return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The first trigger the engine would refuse for having no criterion: a time trigger always has
@@ -226,13 +242,17 @@ export function createDetailActions({ api, props, state }) {
     error,
     hash,
     history,
+    honourConditions,
     loadedHash,
     refusalSentence,
     refusedToChange,
     removalRefused,
     reseedToken,
+    result,
     runResult,
     savingEditor,
+    storage,
+    summaryBeforeRun,
     testOverrides,
     testResult,
     testRows,
@@ -300,8 +320,48 @@ export function createDetailActions({ api, props, state }) {
     }
   }
 
-  function toggle() {
-    return act('toggle', () => (active.value ? api.disable(props.name) : api.enable(props.name)));
+  /**
+   * Turn the automation on or off, and say what happened where the button is.
+   *
+   * The result is announced here rather than through the page banner: the banner sits at the top of
+   * the page, and a person who scrolled to the definition pressed a button whose outcome they could
+   * not see. A caller who cannot change anything is refused before the request, with the server's
+   * own sentence, the way Remove and Duplicate already are.
+   *
+   * @returns {Promise<void>} resolves once the result is on screen
+   */
+  async function toggle() {
+    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    if (refusal !== undefined) {
+      result.value = { control: 'toggle', place: 'header', kind: 'refused', text: refusal };
+      return;
+    }
+    busy.value = 'toggle';
+    // Which way the press went, decided before the write: the re-read lands while the extension is
+    // still republishing, so reading `active` afterwards can describe the state from before the
+    // press. A resolved request is the extension's acceptance of this direction.
+    const turningOff = active.value;
+    try {
+      await (turningOff ? api.disable(props.name) : api.enable(props.name));
+      await load();
+      emit('changed');
+      error.value = undefined;
+      result.value = {
+        control: 'toggle',
+        place: 'header',
+        kind: 'ok',
+        text: turningOff ? `“${props.name}” is now disabled.` : `“${props.name}” is now active.`,
+      };
+    } catch (failure) {
+      result.value = {
+        control: 'toggle',
+        place: 'header',
+        kind: 'failed',
+        text: `Could not change “${props.name}”: ${failure.message}`,
+      };
+    } finally {
+      busy.value = undefined;
+    }
   }
 
   /**
@@ -312,17 +372,80 @@ export function createDetailActions({ api, props, state }) {
    * it becomes an override, and a cleared row stops being one again. The set actually sent is kept
    * beside the answer, so the panel can name the state it tested rather than imply a bare match.
    */
-  function test() {
+  function test(place = 'header') {
+    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    if (refusal !== undefined) {
+      result.value = { control: 'test', place, kind: 'refused', text: refusal };
+      return undefined;
+    }
     busy.value = 'test';
     const overrides = overrideState(testRows.value, testOverrides.value);
     return (overrides === undefined ? api.test(props.name) : api.test(props.name, overrides))
-      .then((result) => {
-        testResult.value = result;
+      .then((answer) => {
+        testResult.value = answer;
         testedOverrides.value = overrides;
         error.value = undefined;
+        result.value = {
+          control: 'test',
+          place,
+          kind: 'ok',
+          text: answer?.trigger_match ? 'Test finished: the trigger matches.' : 'Test finished: the trigger does not match.',
+        };
       })
       .catch((failure) => {
-        error.value = failure.message;
+        result.value = { control: 'test', place, kind: 'failed', text: `Test did not run: ${failure.message}` };
+      })
+      .finally(() => {
+        busy.value = undefined;
+      });
+  }
+
+  /**
+   * The sentence a run's own answer becomes at the button: what it did, in one clause.
+   *
+   * @param {{ran?: boolean, conditions_failed?: boolean}|undefined} answer the extension's reply
+   * @returns {string} one sentence
+   */
+  function runSentence(answer) {
+    if (answer?.conditions_failed === true) return 'Run finished: its conditions were not met, so nothing ran.';
+    if (answer?.ran === true) return 'Run finished: the actions ran.';
+    return 'Run finished: nothing was sent.';
+  }
+
+  /**
+   * Run the actions now, and say what happened where the button is.
+   *
+   * The per-action detail stays in the Run section's own live region; this is the headline beside the
+   * button, and the place a refusal or a transport failure lands. A caller who cannot change anything
+   * is refused before the request, as Remove and Duplicate already are.
+   *
+   * @param {'header'|'panel'} place which of the two Run buttons was pressed
+   * @returns {Promise<void>|undefined} the request, or undefined when the caller was refused
+   */
+  function run(place = 'header') {
+    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    if (refusal !== undefined) {
+      result.value = { control: 'run', place, kind: 'refused', text: refusal };
+      return undefined;
+    }
+    busy.value = 'run';
+    const summaryBefore = {
+      last_run: { at: props.summary?.last_run?.at },
+      last_error: { at: props.summary?.last_error?.at },
+    };
+    return api
+      .run(props.name, honourConditions.value)
+      .then(async (answer) => {
+        // Recorded before the answer so the reason is read only from the state frame that follows it.
+        summaryBeforeRun.value = summaryBefore;
+        runResult.value = answer;
+        history.value = await api.history(props.name, 40);
+        error.value = undefined;
+        result.value = { control: 'run', place, kind: 'ok', text: runSentence(answer) };
+      })
+      .catch((failure) => {
+        // At the button rather than in the page banner: the Run section sits a screen below the top.
+        result.value = { control: 'run', place, kind: 'failed', text: `Run did not go through: ${failure.message}` };
       })
       .finally(() => {
         busy.value = undefined;
@@ -379,7 +502,7 @@ export function createDetailActions({ api, props, state }) {
     }
     savingEditor.value = true;
     try {
-      const result = await saveDefinition({
+      const outcome = await saveDefinition({
         api,
         creating: creating.value,
         target,
@@ -387,12 +510,12 @@ export function createDetailActions({ api, props, state }) {
         seededHash,
         currentHash: hash.value,
       });
-      if (!result.ok) {
+      if (!outcome.ok) {
         // A conflict keeps the rows the person typed and takes only the hash now on disk, so the
         // next save really replaces that version. Re-reading the whole definition here would reseed
         // the editor and throw the edit away — the defect this path exists to remove. A duplicate
         // leaves the dialog exactly as it is, with the name the person typed still in it.
-        if (result.conflict) {
+        if (outcome.conflict) {
           try {
             const disk = await resolveConflict('keep', { api, target });
             hash.value = disk.hash;
@@ -402,20 +525,31 @@ export function createDetailActions({ api, props, state }) {
             setEditorError(failure.message);
             return;
           }
-          setEditorError(result.error, { conflict: true });
+          setEditorError(outcome.error, { conflict: true });
           return;
         }
-        setEditorError(result.error);
+        setEditorError(outcome.error);
         return;
       }
       editing.value = false;
       if (creating.value) {
+        // The dialog closes and the console opens the new automation, so this page cannot say the
+        // write happened. The note is read by the page that replaces it, once.
+        rememberSaved({ storage, name: target, at: Date.now() });
         emit('created', target);
         emit('changed');
         return;
       }
       await load();
       emit('changed');
+      // A save that worked used to look exactly like a save that closed for any other reason: the
+      // dialog shut and the page sat unchanged. The sentence names the automation and its state.
+      result.value = {
+        control: 'save',
+        place: 'header',
+        kind: 'ok',
+        text: definition.value?.active === false ? `Saved “${target}”. It is inactive.` : `Saved “${target}”. It is active.`,
+      };
     } catch (failure) {
       // `saveDefinition` turns every transport failure into a sentence, so reaching here means
       // something outside it failed. The dialog still must not be left silent: a person who cannot
@@ -525,7 +659,7 @@ export function createDetailActions({ api, props, state }) {
     });
   }
 
-  return { askRemove, confirmRemove, duplicate, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle };
+  return { askRemove, confirmRemove, duplicate, load, reloadSaved, run, save, setEditorError, staleness, startEditing, test, toggle };
 }
 </script>
 
@@ -588,6 +722,10 @@ const props = defineProps({
   // value. A server render cannot press Test, so this is how the tested-state line is inspected.
   testedOverrides: { type: Object, default: undefined },
   runResult: { type: Object, default: undefined },
+  // The result of the last write, as the page would hold it after a press: `{control, place, kind,
+  // text}`. Same seam as `testResult`: a server render cannot press a button, so this is how the
+  // rendered result region can be inspected without a browser.
+  writeResult: { type: Object, default: undefined },
   // The summary the page held when Run was pressed. The engine republishes the run's state after the
   // run's own answer arrives, so the summary on screen at that moment is still the pre-run one. A
   // server render cannot press Run, so this is the seam that says which summary the run began
@@ -634,6 +772,11 @@ const testResult = ref(props.testResult);
 const testOverrides = ref({ ...props.testOverrides });
 const testedOverrides = ref(props.testedOverrides);
 const runResult = ref(props.runResult);
+// The result of the last write, shown at the control that was pressed, inside a live region. One
+// value for the page: a press replaces the previous sentence, so a reader hears the newest result
+// and never a queue of stale ones. `place` says which of the two Test/Run buttons was pressed, so
+// the sentence appears where the person's finger was rather than at the other copy of the button.
+const result = ref(props.writeResult);
 const summaryBeforeRun = ref(props.summaryBeforeRun);
 const history = ref(props.history ?? []);
 const error = ref(undefined);
@@ -726,20 +869,24 @@ const pageActions = createDetailActions({
     error,
     hash,
     history,
+    honourConditions,
     loadedHash,
     refusalSentence,
     refusedToChange,
     removalRefused,
     reseedToken,
+    result,
     runResult,
     savingEditor,
+    storage: storageOrUndefined(),
+    summaryBeforeRun,
     testOverrides,
     testResult,
     testRows,
     testedOverrides,
   },
 });
-const { askRemove, confirmRemove, duplicate, load, reloadSaved, save, setEditorError, staleness, startEditing, test, toggle } = pageActions;
+const { askRemove, confirmRemove, duplicate, load, reloadSaved, run, save, setEditorError, staleness, startEditing, test, toggle } = pageActions;
 
 /**
  * Whether the extension holds a different version of this automation than the one the page loaded.
@@ -979,28 +1126,7 @@ function actionLabel(index) {
   return `Action ${index + 1}`;
 }
 
-function run() {
-  busy.value = 'run';
-  const summaryBefore = {
-    last_run: { at: props.summary?.last_run?.at },
-    last_error: { at: props.summary?.last_error?.at },
-  };
-  api
-    .run(props.name, honourConditions.value)
-    .then(async (result) => {
-      // Recorded before the answer so the reason is read only from the state frame that follows it.
-      summaryBeforeRun.value = summaryBefore;
-      runResult.value = result;
-      history.value = await api.history(props.name, 40);
-      error.value = undefined;
-    })
-    .catch((failure) => {
-      error.value = failure.message;
-    })
-    .finally(() => {
-      busy.value = undefined;
-    });
-}
+
 
 function closeEditor() {
   editing.value = false;
@@ -1080,6 +1206,15 @@ onMounted(() => {
   if (typeof headingRef.value?.focus === 'function') headingRef.value.focus();
 });
 
+// A create's save leaves a one-shot note for the page that replaces it: the dialog closes on the
+// write, so this page is the first surface that can say the save happened. The note names the
+// automation and is taken once, so a stale one can never announce a save on the wrong page.
+onMounted(() => {
+  if (creating.value) return;
+  if (!takeSaved({ storage: storageOrUndefined(), name: props.name, at: Date.now() })) return;
+  result.value = { control: 'save', place: 'header', kind: 'ok', text: `Saved “${props.name}”.` };
+});
+
 onMounted(load);
 </script>
 
@@ -1092,14 +1227,26 @@ onMounted(load);
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="toggle">
           {{ active ? 'Disable' : 'Enable' }}
         </button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run">
+        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test('header')">Test</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run('header')">
           Run now
         </button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEditing">Edit</button>
         <button class="fd-btn fd-btn--sm" :disabled="busy" @click="duplicate">Duplicate</button>
         <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove">Remove</button>
       </template>
+    </div>
+
+    <!-- What the last write did, where the person pressed it. Save arrives here too: the dialog
+         closes on success, so this page is the only surface left that can say the write happened.
+         Success is polite (`status`); a refusal or a failure interrupts (`alert`). -->
+    <div
+      v-if="result && result.place === 'header'"
+      :class="result.kind === 'ok' ? 'fd-note' : 'fd-error'"
+      :role="result.kind === 'ok' ? 'status' : 'alert'"
+      data-testid="write-result"
+    >
+      {{ result.text }}
     </div>
 
     <!-- Where the person pressed: a caller who cannot remove anything is told so here, without the
@@ -1226,7 +1373,17 @@ onMounted(load);
           <h3 class="fd-subtitle">Test</h3>
           <span class="fd-spacer" />
           <span class="fd-note">Evaluates the trigger and every condition. Runs nothing.</span>
-          <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test">Test</button>
+          <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test('panel')">Test</button>
+        </div>
+        <!-- The answer to this button, beside it. The header's Test sits two screens up, so its own
+             press is answered there and never here. -->
+        <div
+          v-if="result && result.place === 'panel' && result.control === 'test'"
+          :class="result.kind === 'ok' ? 'fd-note' : 'fd-error'"
+          :role="result.kind === 'ok' ? 'status' : 'alert'"
+          data-testid="test-write-result"
+        >
+          {{ result.text }}
         </div>
         <!-- The engine already takes a state to test against; these rows are where the person gives
              it one. A row left empty is the house's own state, so an untouched panel sends exactly
@@ -1281,7 +1438,17 @@ onMounted(load);
           <h3 class="fd-subtitle">Run</h3>
           <span class="fd-spacer" />
           <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
-          <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run">Run now</button>
+          <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run('panel')">Run now</button>
+        </div>
+        <!-- The answer to this button, beside it. A refused run, or one the console could not send,
+             used to land in the page banner above the definition, off screen from here. -->
+        <div
+          v-if="result && result.place === 'panel' && result.control === 'run'"
+          :class="result.kind === 'ok' ? 'fd-note' : 'fd-error'"
+          :role="result.kind === 'ok' ? 'status' : 'alert'"
+          data-testid="run-write-result"
+        >
+          {{ result.text }}
         </div>
         <div v-if="!runResult" class="fd-note">
           Runs the actions now, without waiting for the trigger.
