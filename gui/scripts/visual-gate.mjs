@@ -20,6 +20,10 @@
  *      name is still reachable (wrapped, or carried in `title`).
  *   8. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
  *      reduce` collapses that entrance to 0.01 ms.
+ *   9. At 390×844 and 320×800 the first automation row is inside the top half of the viewport, so
+ *      a person holding the phone does not scroll before seeing the list.
+ *  10. The status strip fits its viewport at 390 and 320 px: its scroll width is no wider than its
+ *      client width, so no cell is cut off with nothing saying the strip scrolls.
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 8 drive
  * the controls that produce their elements, so they always have something to measure and can always
@@ -1026,6 +1030,86 @@ async function measureToastEntrance(page, url) {
 }
 
 /**
+ * Measure the phone layout budget: where the first automation row sits, and whether the status
+ * strip overflows its viewport.
+ *
+ * The row used to start 56 % down a 390×844 screen because the stats card sat above it and wrapped
+ * its three figures onto two lines. The strip used to be 40 px wider than a 390 px viewport with no
+ * indication that it scrolled. Both are measured at 390 and again at 320, the width the strip has
+ * always been checked against.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} baseUrl the console root
+ * @returns {Promise<{rows: Array<object>}>} one measurement per width
+ */
+async function measurePhoneBudget(page, baseUrl) {
+  const viewports = [
+    { width: 390, height: 844 },
+    { width: 320, height: 800 },
+  ];
+  const rows = [];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+    rows.push(
+      await page.evaluate(() => {
+        const row = document.querySelector('[data-testid="automations"] tbody tr');
+        const strip = document.querySelector('.fd-statusbar');
+        const stats = document.querySelector('[data-testid="automation-stats"]');
+        const rect = row.getBoundingClientRect();
+        const statsStyle = stats ? getComputedStyle(stats) : null;
+        return {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          rowTop: Math.round(rect.top),
+          stripScrollW: strip.scrollWidth,
+          stripClientW: strip.clientWidth,
+          statsPresent: Boolean(stats) && statsStyle.display !== 'none',
+        };
+      }),
+    );
+  }
+  return { rows };
+}
+
+/**
+ * Turn the phone-budget measurements into the two gate facts.
+ *
+ * @param {{rows: Array<{width: number, height: number, rowTop: number, stripScrollW: number, stripClientW: number, statsPresent: boolean}>}} budget measurements
+ * @returns {{row: {pass: boolean, detail: string}, strip: {pass: boolean, detail: string}}} the two verdicts
+ */
+function phoneBudgetFacts(budget) {
+  const label = (row) => `${row.width}×${row.height}`;
+  const placed = budget.rows.filter((row) => !(row.rowTop >= 0 && row.rowTop < row.height / 2));
+  const lost = budget.rows.filter((row) => !row.statsPresent);
+  const fits = budget.rows.filter((row) => row.stripScrollW > row.stripClientW + 1);
+  const measured = budget.rows.map((row) => `${label(row)}: first row at ${row.rowTop} px of ${row.height}`).join(', ');
+  const widths = budget.rows
+    .map((row) => `${label(row)}: ${row.stripScrollW} px content in ${row.stripClientW} px`)
+    .join(', ');
+
+  return {
+    row: {
+      pass: placed.length === 0 && lost.length === 0,
+      detail:
+        placed.length > 0
+          ? `the first row starts at ${placed[0].rowTop} px, at or below the half-way mark of ${placed[0].height} px at ${label(placed[0])}`
+          : lost.length > 0
+            ? `the stats strip is not visible at ${label(lost[0])}, so its counts are unreachable`
+            : `${measured}`,
+    },
+    strip: {
+      pass: fits.length === 0,
+      detail:
+        fits.length > 0
+          ? `the strip is ${fits[0].stripScrollW - fits[0].stripClientW} px wider than its viewport at ${label(fits[0])}`
+          : `${widths}`,
+    },
+  };
+}
+
+/**
  * Print one line per fact and decide the exit code.
  *
  * @param {Array<{name: string, result: {pass: boolean, pending?: boolean, detail: string}}>} facts measured facts
@@ -1079,6 +1163,8 @@ async function main() {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
 
+    const budget = phoneBudgetFacts(await measurePhoneBudget(page, baseUrl));
+
     const facts = [
       { name: 'a checked .fd-check paints a non-zero area', result: await measureCheckboxPaint(page) },
       { name: 'at 390 px no table column is clipped without a visible replacement', result: await measureTableColumns(page) },
@@ -1102,6 +1188,14 @@ async function main() {
       {
         name: 'the reload toast enters on the arrival token and reduced motion neutralises it',
         result: await measureToastEntrance(page, baseUrl),
+      },
+      {
+        name: 'at 390×844 and 320×800 the first automation row is in the top half of the viewport',
+        result: budget.row,
+      },
+      {
+        name: 'the status strip fits its viewport at 390 and 320 px with no horizontal overflow',
+        result: budget.strip,
       },
     ];
     process.exitCode = report(facts);
