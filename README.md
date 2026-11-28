@@ -174,6 +174,10 @@ _The same list at 390 px. The next fire, last run and last record move into the 
     logger?:              ## Values: debug info warning error. Default: debug. The action will be logged on z2m logger with the specified logging level
     turn_off_after?:      ## Number: seconds to wait before turning off entity. Will send a turn_off to the entity.
     payload_off?:         ## Values: any supported attributes in an object. Will use payload_off instead of { state: "OFF" }.
+    webhook:              ## URL to send the request to (http or https), e.g. http://homeassistant.local:8123/api/webhook/<id>. The URL is a capability; see 'Guest mode in Home Assistant' below.
+    method?:              ## Value: POST. Default: POST. Used only with webhook.
+    timeout?:             ## Number: seconds to wait for an answer. Default: 10. Used only with webhook.
+                          ## With webhook, payload is sent as the JSON body, e.g. { mode: guest }.
 ```
 
 # Trigger examples:
@@ -342,6 +346,87 @@ action:
     payload:
       state_l1: ON
 ```
+
+# Guest mode in Home Assistant
+
+z2auto can fire a Home Assistant webhook, and that is all it does for guest mode. Home Assistant owns the mode and the devices: it holds the guest-mode helper, decides what changes while guests are present, and runs those changes. z2auto sends one HTTP request when your automation runs. It does not know whether the house entered guest mode, and it never controls a device or reads a Home Assistant entity.
+
+The recipe has two halves: paste the Home Assistant half into Home Assistant, and the z2auto half into `automations.yaml`.
+
+## Home Assistant: the mode and the webhook
+
+Create the mode as a toggle helper. In the UI: **Settings → Devices & services → Helpers → Add helper → Toggle**, name it `Guest mode`. Or in `configuration.yaml`:
+
+```yaml
+input_boolean:
+  guest_mode:
+    name: Guest mode
+    icon: mdi:account-multiple
+```
+
+Create an automation the webhook triggers. In the UI: **Settings → Automations & scenes → Create automation → Add trigger → Webhook**. Home Assistant generates a hard-to-guess webhook id and shows the URL with **Copy URL**; paste the generated id where `REPLACE_WITH_WEBHOOK_ID` appears below. The automation does one thing: it turns the helper on.
+
+```yaml
+- id: guest_mode_on
+  alias: "Guest mode: on from z2auto"
+  triggers:
+    - trigger: webhook
+      webhook_id: "REPLACE_WITH_WEBHOOK_ID"
+  actions:
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.guest_mode
+```
+
+To let the same button turn guest mode off again, add a second automation with its own webhook id and `input_boolean.turn_off`:
+
+```yaml
+- id: guest_mode_off
+  alias: "Guest mode: off from z2auto"
+  triggers:
+    - trigger: webhook
+      webhook_id: "REPLACE_WITH_THE_OFF_WEBHOOK_ID"
+  actions:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.guest_mode
+```
+
+What the mode then does is yours to write in Home Assistant: block the automations that must pause with a `condition: state` on `input_boolean.guest_mode`, set the guest room's climate, send a notification. Keep the webhook automation itself to setting the helper and nothing else.
+
+## z2auto: the automation that fires the webhook
+
+The `webhook` action sends an HTTP request when the automation runs. Point it at the URL Home Assistant showed, `http://<home-assistant-address>:8123/api/webhook/<webhook-id>`.
+
+```yaml
+Guest mode button:
+  trigger:
+    entity: Guest room Button
+    action: single
+  action:
+    - webhook: "http://homeassistant.local:8123/api/webhook/REPLACE_WITH_WEBHOOK_ID"
+      payload: { mode: guest }
+      method: POST
+      timeout: 10
+```
+
+`payload` is sent as the JSON body; the Home Assistant automation above ignores it, which is fine. `method` defaults to `POST` and `timeout` to 10 seconds, and both are optional. A second automation, triggered by a double press, can fire the off webhook.
+
+## What this product does not own
+
+- **The mode and the devices.** Home Assistant owns both. z2auto fires the webhook; it cannot switch a light, set a temperature or read `input_boolean.guest_mode`.
+- **The answer.** z2auto treats a non-2xx response, a refused connection, a DNS failure and a timeout as failures. But Home Assistant answers `200 OK` for a webhook id that does not exist and for a request it refuses as non-local, so a `200` from Home Assistant does not prove the automation ran. When in doubt, read **Settings → System → Logs** or the automation's trace.
+- **The latch.** z2auto has no read-then-restore, so it cannot put your brightness, setpoints or cover positions back when guests leave. That belongs in Home Assistant.
+
+## When Home Assistant is unreachable
+
+If Home Assistant is down, or the address is wrong, the request fails. The action is reported as failed: an error line in the zigbee2mqtt log and an error event, and the automation's last record names the action and the outcome (timeout, refused connection, DNS failure or the HTTP status). The house does not enter guest mode. The next run fires the request again; there is no retry.
+
+## The webhook URL is a secret
+
+A webhook id is a capability: anyone who has the URL can fire that one automation, as often as they like. They cannot read your Home Assistant state, call other services or control other devices through it, but they can keep setting guest mode on or off, and if the webhook automation ever did more than set the helper, they would get that too. Keep the URL out of screenshots, logs, chat and public repositories, and keep the webhook's automation harmless. The URL lives in your automation definition; anything that can read your automations over MQTT can read it, so treat broker access as access to the URL. Leave Home Assistant's **Only accessible from the local network** setting on unless you genuinely need remote access.
+
+**Not verified in this change:** whether a webhook request from a sibling add-on container (zigbee2mqtt and Home Assistant installed as separate add-ons) counts as local under Home Assistant's default local-only setting. If it does not, Home Assistant refuses the request while still answering `200`, so the automation silently does not run. Test one request and check the Home Assistant log before relying on it. If it is refused, either run z2auto where its request is local, or turn the local-only setting off and accept that the secret URL is now reachable from the internet.
 
 # Complete automation examples
 
