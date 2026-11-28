@@ -1,3 +1,4 @@
+import { redactWebhookUrls } from './describe.js';
 import { createConflicts, saveAllowed } from './editorState.js';
 import { humanise } from './format.js';
 
@@ -105,9 +106,10 @@ function refused({ conflict = false, duplicate = false, error }) {
  */
 function failureText(failure) {
   // A transport failure is not always an Error: a rejected fetch or a thrown string must still
-  // reach the error slot as a sentence rather than as `undefined`.
+  // reach the error slot as a sentence rather than as `undefined`. A message that quotes a webhook
+  // URL is redacted first: the URL is the capability, and an error slot is not where it is shown.
   const message = failure?.message ?? String(failure);
-  return failure?.details ? `${message}: ${JSON.stringify(failure.details)}` : message;
+  return redactWebhookUrls(failure?.details ? `${message}: ${JSON.stringify(failure.details)}` : message);
 }
 
 /**
@@ -126,12 +128,12 @@ function failureText(failure) {
 function issueText(issue) {
   const path = humanise(issue.path);
   const message = humanise(issue.message);
-  if (!path) return message;
+  if (!path) return redactWebhookUrls(message);
   const label = `${path[0].toUpperCase()}${path.slice(1)}`;
-  if (!/ \d+$/.test(label)) return `${label}: ${message}`;
+  if (!/ \d+$/.test(label)) return redactWebhookUrls(`${label}: ${message}`);
   const word = label.split(' ')[0].toLowerCase();
   const rest = message.toLowerCase().startsWith(`${word} `) ? message.slice(word.length + 1) : message;
-  return `${label} ${rest}`;
+  return redactWebhookUrls(`${label} ${rest}`);
 }
 
 /**

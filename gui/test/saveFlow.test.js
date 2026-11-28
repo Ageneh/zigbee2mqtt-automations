@@ -427,6 +427,30 @@ describe('saveDefinition transport failures', () => {
     assert.equal(result.error, 'fetch failed');
   });
 
+  // A webhook id is a capability. The engine may quote the URL in a refusal, and the console's error
+  // slot is not a place to print it whole.
+  it('redacts a webhook URL the engine quoted in a validation refusal', async () => {
+    const { api } = fakeApi({
+      validate: async () => ({
+        valid: false,
+        errors: [{ path: 'action[0]', message: 'webhook URL is not http(s): http://homeassistant.local:8123/api/webhook/6f1c9a2b4d8e' }],
+      }),
+    });
+
+    const result = await saveDefinition({
+      api,
+      creating: true,
+      target: 'Guest mode',
+      next: NEXT,
+      seededHash: undefined,
+      currentHash: undefined,
+    });
+
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(result.error, /6f1c9a2b4d8e/);
+    assert.match(result.error, /homeassistant\.local:8123\/api\/webhook\/…/);
+  });
+
   it('reports a timeout on the save request itself', async () => {
     const { api } = fakeApi({
       save: async () => {
