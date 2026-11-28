@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
-import { clock, displayText, formatTime } from '../format.js';
+import { clock, dayLabel, displayText, formatTime } from '../format.js';
 import { describeEvent, EVENT_TYPES, eventTypeLabel } from '../describe.js';
 import { anchorScrollTop, eventRowKey } from '../shellState.js';
 
@@ -46,9 +46,22 @@ const emptyText = computed(() => {
   return 'Nothing yet. Triggers, runs, failed conditions and errors appear here as they happen.';
 });
 
+/**
+ * The calendar day a stamp falls on, as a grouping key. A row whose stamp cannot be read gets an
+ * empty key and starts no block, so it never opens a divider with no date.
+ *
+ * @param {string|undefined} iso ISO timestamp
+ * @returns {string} a per-day key, or an empty string
+ */
+function dayKey(iso) {
+  const date = new Date(iso ?? '');
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
 const rows = computed(() => {
   const tick = props.now;
-  return visible.value.map((event) => ({
+  const list = visible.value.map((event) => ({
     event,
     // The row's identity is the record itself, not its content: two errors that share a millisecond
     // are two rows, and so are two that share every field, which the feed now keeps.
@@ -58,7 +71,18 @@ const rows = computed(() => {
     stamp: formatTime(event.at),
     label: eventTypeLabel(event.type),
     line: describeEvent(event, { devices: props.devices }),
+    day: dayKey(event.at),
+    dayName: dayLabel(event.at, tick),
   }));
+  // The feed is newest first, so the first row of each calendar day opens a block and the divider
+  // above it places every clock time that follows. The time stays on each row; the divider only says
+  // which day it belongs to.
+  let previousDay;
+  for (const row of list) {
+    row.showDay = row.day !== '' && row.day !== previousDay;
+    if (row.day !== '') previousDay = row.day;
+  }
+  return list;
 });
 
 // The newest row, as one sentence, for the feed's own narrow live region. The whole section used to
@@ -121,18 +145,23 @@ function pill(type) {
       <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
            event and nothing it already read. -->
       <span role="status" data-testid="event-announcement" class="fd-sr-only">{{ announcement }}</span>
-      <div v-for="row in rows" :key="row.key" class="fd-feed-item">
-        <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
-        <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
-        <!-- The separator only exists to hold the name apart from what happened, so an event with
-             nothing to describe (`describeEvent` returns an empty string) shows no dot. The line
-             itself already renders nothing when it is empty. An error with an empty message is the
-             case that reaches here. -->
-        <span class="fd-value"
-          ><strong>{{ displayText(row.event.name) }}</strong
-          ><span v-if="row.line" class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
-        >
-      </div>
+      <template v-for="row in rows" :key="row.key">
+        <!-- One divider per calendar day, on the first row of that day. Without it a feed spanning
+             more than a day shows only `HH:MM`, which cannot be placed in time. -->
+        <div v-if="row.showDay" class="fd-label fd-feed-day" data-testid="event-day">{{ row.dayName }}</div>
+        <div class="fd-feed-item">
+          <span class="fd-muted fd-value" :title="row.stamp">{{ row.time }}</span>
+          <span class="fd-pill" :class="pill(row.event.type)">{{ row.label }}</span>
+          <!-- The separator only exists to hold the name apart from what happened, so an event with
+               nothing to describe (`describeEvent` returns an empty string) shows no dot. The line
+               itself already renders nothing when it is empty. An error with an empty message is the
+               case that reaches here. -->
+          <span class="fd-value"
+            ><strong>{{ displayText(row.event.name) }}</strong
+            ><span v-if="row.line" class="fd-feed-sep" aria-hidden="true">·</span>{{ row.line }}</span
+          >
+        </div>
+      </template>
     </div>
   </section>
 </template>

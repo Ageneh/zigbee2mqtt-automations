@@ -20,8 +20,9 @@
  *      name is still reachable (wrapped, or carried in `title`).
  *   8. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
  *      reduce` collapses that entrance to 0.01 ms.
+ *   9. Every event automation reads one Next fire phrase, whether or not it has run.
  *
- * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 8 drive
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 9 drive
  * the controls that produce their elements, so they always have something to measure and can always
  * fail: a gate fact that can never fail is worse than no fact at all.
  *
@@ -633,6 +634,34 @@ async function measureHumanisedError(page) {
 }
 
 /**
+ * Fact 9: an event automation's Next fire cell says one phrase whether or not it has run. Before
+ * this change the same row read "when triggered" until its first run and "not scheduled" after,
+ * which framed an event trigger as something missing. The cell reads the trigger kind, so every
+ * event row must say "on event" and none may carry the old wording.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureEventNextFireWording(page) {
+  const rows = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-testid="automations"] tbody tr')).map((row) => ({
+      active: row.querySelectorAll('td')[1]?.textContent?.trim() ?? '',
+      type: row.querySelectorAll('td')[2]?.textContent?.trim() ?? '',
+      next: row.querySelectorAll('td')[3]?.textContent?.trim() ?? '',
+    })),
+  );
+  // An inactive automation says "disabled" whatever its kind, which is a different fact and not
+  // what this wording is about.
+  const events = rows.filter((row) => row.type === 'event' && row.active.startsWith('active'));
+  const right = events.filter((row) => row.next === 'on event');
+  const wrong = events.filter((row) => /not scheduled|when triggered/.test(row.next));
+  return {
+    pass: events.length > 0 && wrong.length === 0 && right.length === events.length,
+    detail: `${events.length} event row(s); ${right.length} read “on event”, ${wrong.length} carry the old wording`,
+  };
+}
+
+/**
  * Fact 4: opening a detail by keyboard leaves the keyboard on the detail, closing the editor puts it
  * back on the "Edit" button that opened it, and going back puts it on the row that opened the detail.
  *
@@ -1102,6 +1131,10 @@ async function main() {
       {
         name: 'the reload toast enters on the arrival token and reduced motion neutralises it',
         result: await measureToastEntrance(page, baseUrl),
+      },
+      {
+        name: 'every event automation reads one Next fire phrase, whether or not it has run',
+        result: await measureEventNextFireWording(page),
       },
     ];
     process.exitCode = report(facts);

@@ -121,7 +121,7 @@ describe('nextFireView', () => {
   });
 
   it('explains an event trigger and an unpublished fire differently', () => {
-    assert.equal(nextFireView({ active: true, kind: 'event' }, NOW).short, 'when triggered');
+    assert.equal(nextFireView({ active: true, kind: 'event' }, NOW).short, 'on event');
     assert.equal(nextFireView({ active: true, kind: 'time' }, NOW).short, 'not published');
   });
 

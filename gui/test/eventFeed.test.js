@@ -285,6 +285,32 @@ describe('EventFeed', () => {
     assert.doesNotMatch(region[1], /nothing to do/, 'a hidden row was announced');
   });
 
+  it('opens one date divider per calendar day and keeps each row’s clock time', async () => {
+    const html = await render({
+      now: Date.parse('2026-11-16T23:00:00.000Z'),
+      events: [
+        { type: 'error', name: 'evening lights', at: '2026-11-16T12:00:00.000Z', error: 'device did not answer' },
+        { type: 'ran', name: 'evening lights', at: '2026-11-15T12:00:00.000Z', actions: [] },
+      ],
+    });
+    const dividers = [...html.matchAll(/data-testid="event-day"[^>]*>([^<]*)</g)].map((match) => match[1]);
+    assert.equal(dividers.length, 2, 'each day should open one divider');
+    assert.ok(dividers.every((label) => label.trim() !== ''), 'a divider rendered with no date');
+    // The divider places the rows; the rows are still there, one per event.
+    assert.equal(html.match(/class="fd-feed-item"/g)?.length, 2);
+  });
+
+  it('opens a single divider when every row falls on the same day', async () => {
+    const html = await render({
+      now: Date.parse('2026-11-16T23:00:00.000Z'),
+      events: [
+        { type: 'error', name: 'evening lights', at: '2026-11-16T12:00:00.000Z', error: 'first' },
+        { type: 'error', name: 'evening lights', at: '2026-11-16T11:00:00.000Z', error: 'second' },
+      ],
+    });
+    assert.equal(html.match(/data-testid="event-day"/g)?.length, 1);
+  });
+
   it('does not duplicate a live event that is already in the history it merged', () => {
     const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
     const merged = mergeHistory([event], [event]);
