@@ -69,7 +69,10 @@ const rows = computed(() => {
     tick,
     time: clock(event.at),
     stamp: formatTime(event.at),
-    label: eventTypeLabel(event.type),
+    // An event with no type is a record the extension did not fill in. `eventTypeLabel` falls back
+    // to the raw type, which interpolates as the word "undefined" on screen and in the live region;
+    // the feed says what it can instead.
+    label: event.type ? eventTypeLabel(event.type) : 'event',
     line: describeEvent(event, { devices: props.devices }),
     day: dayKey(event.at),
     dayName: dayLabel(event.at, tick),
@@ -130,21 +133,23 @@ function pill(type) {
     <div class="fd-row">
       <h1 class="fd-title">Event feed</h1>
       <span class="fd-spacer" />
-      <select v-model="filter" class="fd-select">
+      <select v-model="filter" class="fd-select" aria-label="Automation">
         <option value="">All automations</option>
         <option v-for="automation in automations" :key="automation.name" :value="automation.name">{{ displayText(automation.name) }}</option>
       </select>
-      <select v-model="typeFilter" class="fd-select" data-testid="event-type-filter">
+      <select v-model="typeFilter" class="fd-select" aria-label="Event type" data-testid="event-type-filter">
         <option value="">All events</option>
         <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
       </select>
     </div>
 
+    <!-- One live region for the feed, mounted whether or not there are rows: a region that is only
+         inserted with its text is not a region yet, so the empty sentence could never be spoken. It
+         carries the newest event's one sentence, or why the feed shows nothing, and nothing else. -->
+    <span role="status" data-testid="event-announcement" class="fd-sr-only">{{ rows.length === 0 ? emptyText : announcement }}</span>
+
     <div v-if="rows.length === 0" class="fd-empty" data-testid="event-empty">{{ emptyText }}</div>
     <div v-else ref="feedEl" class="fd-feed" data-testid="event-feed">
-      <!-- The feed's live region is this one sentence, not the list: a screen reader hears the new
-           event and nothing it already read. -->
-      <span role="status" data-testid="event-announcement" class="fd-sr-only">{{ announcement }}</span>
       <template v-for="row in rows" :key="row.key">
         <!-- One divider per calendar day, on the first row of that day. Without it a feed spanning
              more than a day shows only `HH:MM`, which cannot be placed in time. -->

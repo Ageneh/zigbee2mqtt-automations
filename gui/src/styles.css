@@ -944,7 +944,8 @@ a {
 /* --- narrow screens ---------------------------------------------------------------------- */
 
 /* Between 720 and 900 px the table still fits, but two of its six columns do not earn their
-   width: the next fire time and the last error are both detail the row's sub-line can carry. */
+   width: the next fire time and the last error are both detail the row's sub-line can carry.
+   The same block raises every control to a finger's size; see the note before the control rules. */
 @media (max-width: 900px) {
   .fd-table th:nth-child(4),
   .fd-table td:nth-child(4),
@@ -958,6 +959,69 @@ a {
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0 var(--fd-2);
+  }
+
+  /* At this width the console is read on a tablet or a phone, held in one hand or standing in a
+     stand, sometimes with wet hands: every control a finger presses reaches 44 by 44 px, the size
+     Apple's HIG asks for. Above it the desktop keeps its 34 px density, which a pointer and a
+     keyboard do not need to lose. */
+  .fd-btn,
+  .fd-btn--sm,
+  .fd-select,
+  .fd-input,
+  .fd-nav {
+    height: 44px;
+  }
+
+  .fd-iconbtn {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* The row's name is the way into an automation and was a 24 px line of text. */
+  .fd-linkish {
+    min-height: 44px;
+  }
+
+  /* A 44 px tick box would read as a button rather than a tick, so the control is 44 px and the box
+     drawn inside it stays 16 px. The element itself is the target; what it looks like is `::before`. */
+  .fd-check {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+  }
+
+  .fd-check::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 16px;
+    height: 16px;
+    border: var(--fd-bw) solid var(--fd-control-line);
+    border-radius: var(--fd-r-seg);
+    background: var(--fd-surface-3);
+  }
+
+  .fd-check:checked {
+    background: none;
+    border-color: transparent;
+  }
+
+  .fd-check:checked::before {
+    background: var(--fd-accent);
+    border-color: var(--fd-accent);
+  }
+
+  /* A native tick box the console has not styled — the Run panel's "honour conditions" — draws its
+     own box and ignores pseudo-elements, so it grows to the target size itself. */
+  input[type='checkbox']:not(.fd-check),
+  input[type='radio']:not(.fd-check) {
+    width: 44px;
+    height: 44px;
+    margin: 0;
   }
 }
 
@@ -978,12 +1042,27 @@ a {
     grid-template-rows: auto auto 1fr auto;
   }
 
+  /* One row that scrolls sideways rather than two rows stacked: at 44 px per target a wrapped bar
+     costs the height the first automation row needs. The status strip below already scrolls the
+     same way. */
   .fd-side {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     border-right: 0;
     border-bottom: var(--fd-bw) solid var(--fd-line);
     padding: var(--fd-2) var(--fd-3);
+  }
+
+  .fd-nav {
+    flex: none;
+  }
+
+  /* The top bar's connection pill duplicates the status strip's first cell, which is always on
+     screen; dropping it here lets the theme and reload controls share one line at 44 px instead of
+     taking a second. */
+  .fd-topbar .fd-state {
+    display: none;
   }
 
   .fd-main {
@@ -1252,17 +1331,5 @@ a {
     justify-content: space-between;
     gap: var(--fd-1) var(--fd-2);
     padding: var(--fd-3);
-  }
-
-  .fd-row-toggle {
-    position: relative;
-  }
-
-  .fd-row-toggle::after {
-    content: '';
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 44px;
-    transform: translateY(-50%);
   }
 }

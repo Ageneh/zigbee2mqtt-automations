@@ -311,6 +311,46 @@ describe('EventFeed', () => {
     assert.equal(html.match(/data-testid="event-day"/g)?.length, 1);
   });
 
+  // A1: a bare select announces as "pop-up button" and the option text is the only clue. Both
+  // filters carry a name a screen reader can read out.
+  it('names both filter selects (A1)', async () => {
+    const html = await render({ now: Date.parse(AT), events: [{ type: 'ran', name: 'evening lights', at: AT }] });
+    assert.match(html, /<select[^>]*aria-label="Automation"/);
+    assert.match(html, /<select[^>]*aria-label="Event type"/);
+  });
+
+  // A2: the region used to live inside the rows branch, so before the first event there was
+  // nothing for a screen reader to watch.
+  it('keeps its live region mounted over the empty feed (A2)', async () => {
+    const html = await render({ now: Date.parse(AT), events: [] });
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the empty feed has no live region');
+    assert.match(region[1], /Nothing yet\. Triggers, runs, failed conditions and errors appear here as they happen\./);
+  });
+
+  it('says the filter that hides the rows in the same region (A2)', async () => {
+    const html = await render({
+      now: Date.parse(AT),
+      events: [],
+      automations: [{ name: 'night light' }],
+      filter: 'night light',
+    });
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the empty feed has no live region');
+    assert.match(region[1], /No events for “night light” yet\./);
+  });
+
+  // A4: an event the extension published without a type rendered the literal word "undefined" in
+  // the pill and in the live region.
+  it('shows a word instead of "undefined" for an event with no type (A4)', async () => {
+    const html = await render({ now: Date.parse(AT), events: [{ name: 'Hall light on motion', at: AT }] });
+    assert.doesNotMatch(html, /undefined/);
+    assert.match(html, /<span class="fd-pill">event<\/span>/);
+    const region = html.match(/<span role="status" data-testid="event-announcement"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(region, 'the feed has its own live region');
+    assert.match(region[1], /^event: Hall light on motion/);
+  });
+
   it('does not duplicate a live event that is already in the history it merged', () => {
     const event = { type: 'ran', name: 'evening lights', at: AT, actions: [] };
     const merged = mergeHistory([event], [event]);
