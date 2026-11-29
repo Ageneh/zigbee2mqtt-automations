@@ -43,6 +43,29 @@ describe('EntityPicker', () => {
     assert.match(html, /Type a name/, 'the manual escape hatch stays');
   });
 
+  // W5: two devices can share a friendly name, and the rule stores the name alone. Both are shown,
+  // neither can be chosen, and the note says how to get a rule that means one of them.
+  it('shows both devices for a duplicated name and lets neither be chosen', async () => {
+    const html = await render({
+      options: entityGroups({
+        reachable: true,
+        devices: [
+          { friendly_name: 'lamp_hall', model: 'LED1545G12', supported: true, disabled: false },
+          { friendly_name: 'lamp_hall', model: 'TRADFRI bulb E27 WS', supported: true, disabled: false },
+        ],
+        groups: [],
+        config_entities: [],
+      }),
+    });
+    assert.match(html, /LED1545G12/);
+    assert.match(html, /TRADFRI bulb E27 WS/);
+    const options = html.match(/<option[^>]*value="lamp_hall"[^>]*>/g) ?? [];
+    assert.equal(options.length, 2, 'both devices are listed');
+    for (const option of options) assert.match(option, /disabled/, 'an ambiguous name cannot be picked');
+    assert.match(html, /data-testid="entity-picker-ambiguous"/);
+    assert.match(html, /matches more than one device/);
+  });
+
   it('shows no notice when there is something to pick', async () => {
     const html = await render({
       options: entityGroups({

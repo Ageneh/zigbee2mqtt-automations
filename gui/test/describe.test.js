@@ -349,6 +349,21 @@ describe('describeEvent', () => {
     );
   });
 
+  // W5: a run record that names an unreadable device says so, instead of reading as a plain
+  // value mismatch under a `conditions not met` line.
+  it('says an offline entity in a prose condition detail', () => {
+    const text = describeEvent(
+      {
+        type: 'conditions_failed',
+        conditions: [{ index: 0, result: false, detail: "entity #0x00158d0001a2b3c4# attribute 'state' is 'unavailable'" }],
+      },
+      { devices },
+    );
+    assert.match(text, /Condition 1 not met:/);
+    assert.match(text, /“Lamp” is offline/);
+    assert.doesNotMatch(text, /'unavailable'/);
+  });
+
   it('shows the reason the engine published when a sun event does not happen today', () => {
     const reason = 'The sunrise does not occur at latitude 69.65, longitude 18.96 on 2026-12-15, so this trigger is not armed today; it comes back next year.';
     assert.equal(describeEvent({ type: 'not_armed', name: 'winter sun', reason }), reason);

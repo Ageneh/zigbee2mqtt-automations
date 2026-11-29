@@ -771,6 +771,53 @@ describe('a rule blocked by a condition does not look idle (F8)', () => {
   });
 });
 
+// W5: the two facts the list used to hide — a rule the extension refused at load, and a rule blocked
+// because a device is offline — are on the row, not only in a tooltip a phone never opens.
+describe('the row says what the extension refused and why a block did not hold', () => {
+  it('shows a load refusal in the row, with both devices an ambiguous name picked out', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [
+        {
+          name: 'hall light',
+          active: false,
+          kind: 'event',
+          load_error: { path: 'trigger[0].entity', message: 'entity #lamp_hall# names 0x00158d0000000001 and 0x00158d0000000003' },
+        },
+      ],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /data-testid="load-error"/);
+    assert.match(html, /Not armed: the extension rejected it when it loaded it/);
+    assert.match(html, /names 0x00158d0000000001 and 0x00158d0000000003/);
+  });
+
+  it('shows why a blocked rule did not hold, in the householder words', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [
+        {
+          name: 'hall light',
+          active: true,
+          kind: 'event',
+          last_blocked: {
+            at: '2026-11-17T11:40:00.000Z',
+            condition_index: 0,
+            reason: "entity #Kitchen Plug# attribute 'state' is 'unavailable'",
+          },
+        },
+      ],
+      devices: DEVICES,
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /data-testid="last-blocked"/);
+    assert.match(html, /condition 1 did not hold/);
+    assert.match(html, /“Kitchen Plug” is offline/);
+  });
+});
+
 // F4: Enable and Disable carry the hash the row was drawn from, so a toggle cannot silently write
 // over a version saved since, and the refusal is said in the console's words.
 describe('a toggle carries the row hash and refuses a stale one (F4)', () => {

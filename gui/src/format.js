@@ -22,6 +22,13 @@ const UNSAFE_DISPLAY = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 
 export const DISPLAY_PLACEHOLDER = '\ufffd';
 
+// The engine's full condition sentence, with or without its `event condition is false for` prefix.
+// Group 3 is the value the engine read, and everything after it is the comparison it failed.
+const CONDITION_SENTENCE = /^(?:event condition is (?:false|true) for )?entity #([^#]+)# attribute '([^']*)' is '([^']*)'/;
+
+// A trigger detail: `<entity>.<attribute> = <json value> <comparator>`.
+const TRIGGER_SENTENCE = /^([^;]+?)\.([A-Za-z0-9_]+) = (.*)$/;
+
 /**
  * Text as a person should see it: engine-supplied strings with the control and bidi characters that
  * could hide or reorder it replaced by a visible placeholder.
@@ -217,14 +224,20 @@ export const STALE_WRITE_SENTENCE =
  * engine publishes only the condition's position; the words are the console's, because the engine's
  * own detail is a log line with definition keys in it.
  *
- * @param {{at?: string, condition_index?: number}|undefined} lastBlocked one summary's block record
+ * @param {{at?: string, condition_index?: number, reason?: string}|undefined} lastBlocked one summary's block record
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices, so a
+ *   reason naming `#entity#` reads as its friendly name
  * @returns {string} the sentence, or an empty string when the summary carries no block
  */
-export function blockedSentence(lastBlocked) {
+export function blockedSentence(lastBlocked, { devices = [] } = {}) {
   if (!lastBlocked || typeof lastBlocked.at !== 'string') return '';
   const index = Number(lastBlocked.condition_index);
   const which = Number.isInteger(index) && index >= 0 ? `condition ${index + 1}` : 'a condition';
-  return `Triggered, but ${which} did not hold, so nothing ran.`;
+  // A block can name why it did not hold: a device that is offline is a different fact from a value
+  // that simply did not match, and the row must not hide it behind "condition did not hold".
+  const reason = typeof lastBlocked.reason === 'string' ? engineDetailText(lastBlocked.reason, { devices }) : '';
+  const because = reason === '' ? '' : ` ${reason.replace(/[.!?]$/, '')}.`;
+  return `Triggered, but ${which} did not hold, so nothing ran.${because}`;
 }
 
 /**
@@ -341,7 +354,7 @@ export function lastErrorSentence(summary, { devices = [] } = {}) {
  * @returns {string} the sentence to print
  */
 export function failureText(message, { devices = [] } = {}) {
-  return redactWebhookUrls(humanise(webhookFailureText(message) ?? message, { devices }));
+  return redactWebhookUrls(engineDetailText(webhookFailureText(message) ?? message, { devices }));
 }
 
 /**
@@ -653,6 +666,59 @@ export function humanise(text, { devices = [] } = {}) {
   });
   const unSnaked = numbered.replace(/\b([a-z][a-z0-9]*)_([a-z0-9_]+)\b/g, (_, head, tail) => `${head} ${tail.replace(/_/g, ' ')}`);
   return displayText(unSnaked.replace(/^config validation error:\s*/, ''));
+}
+
+/**
+ * The engine's evaluation text as a person reads it, including what a state the device cannot report
+ * means.
+ *
+ * The engine prints a condition as `entity #lamp_hall# attribute 'state' is 'unavailable'` and a
+ * trigger as `lamp_hall.state = "unavailable" <comparator>`. Read plainly, both say the same thing a
+ * wrong value says: `not met`. But `unavailable` and `unknown` are not values from the room, they are
+ * Zigbee2MQTT saying it cannot reach the device, and an attribute missing from the state (`''` or
+ * `undefined`) is not the same as an entity the extension cannot find. This rewrites exactly those
+ * two shapes into the householder's words and leaves every other engine message to `humanise`.
+ *
+ * @param {string|undefined} text engine text, as a Test answer or a run record carries it
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
+ * @returns {string} the same text, readable
+ */
+export function engineDetailText(text, { devices = [] } = {}) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  const names = deviceNames(devices);
+  const nameOf = (inner) => names.get(String(inner).trim().toLowerCase()) ?? String(inner).trim();
+  const segments = text.split('; ').map((segment) => {
+    const condition = CONDITION_SENTENCE.exec(segment);
+    if (condition) {
+      const [, entity, attribute, value] = condition;
+      const name = `“${nameOf(entity)}”`;
+      if (value === 'unavailable') {
+        return `${name} is offline (Zigbee2MQTT reports it as unavailable), so this condition cannot hold while it stays offline`;
+      }
+      if (value === 'unknown') {
+        return `${name} is not reporting a value (Zigbee2MQTT reports unknown), so this condition cannot hold right now`;
+      }
+      if (value === '' || value === 'undefined' || value === 'null') {
+        return `${name} has no ${attribute} right now: the device is not reporting that attribute, which is not the same as the device being missing`;
+      }
+      return humanise(segment, { devices });
+    }
+    const trigger = TRIGGER_SENTENCE.exec(segment);
+    if (trigger) {
+      const [, entity, , rest] = trigger;
+      const quoted = /^"(unavailable|unknown)"/.exec(rest);
+      if (quoted) {
+        const name = `“${nameOf(entity)}”`;
+        return quoted[1] === 'unavailable'
+          ? `${name} is offline (Zigbee2MQTT reports it as unavailable), so its state cannot be compared`
+          : `${name} is not reporting a value (Zigbee2MQTT reports unknown), so its state cannot be compared`;
+      }
+    }
+    return humanise(segment, { devices });
+  });
+  // Each rewritten sentence already names the device, so it skips the un-snaking `humanise` applies:
+  // a friendly name may carry an underscore, and rewriting it into two words would invent a name.
+  return displayText(segments.join('; '));
 }
 
 /**

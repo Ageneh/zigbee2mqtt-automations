@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { blockedSentence, DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative, staleWriteRefusal, STALE_WRITE_SENTENCE } from '../src/format.js';
+import { blockedSentence, DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, engineDetailText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative, staleWriteRefusal, STALE_WRITE_SENTENCE } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -365,6 +365,46 @@ describe('failureText and lastErrorSentence', () => {
   });
 });
 
+// W5: an entity Zigbee2MQTT cannot read is not a value that did not match. The engine prints its
+// word (`unavailable`, `unknown`, or an empty attribute) inside a `not met` row; the console says
+// what the householder is actually looking at.
+describe('engineDetailText', () => {
+  const devices = [{ friendly_name: 'lamp_hall', ieee_address: '0x00158d0000000001' }];
+
+  it('says an unavailable entity is offline, not merely not met', () => {
+    const text = engineDetailText("entity #lamp_hall# attribute 'state' is 'unavailable'", { devices });
+    assert.match(text, /“lamp_hall” is offline/);
+    assert.doesNotMatch(text, /'unavailable'/);
+  });
+
+  it('says an unknown entity is not reporting a value', () => {
+    const text = engineDetailText("entity #lamp_hall# attribute 'occupancy' is 'unknown'", { devices });
+    assert.match(text, /“lamp_hall” is not reporting a value/);
+    assert.doesNotMatch(text, /'unknown'/);
+  });
+
+  // The three-fact distinction: a missing attribute is not a missing entity.
+  it('distinguishes an absent attribute from a missing entity', () => {
+    for (const value of ["''", "'undefined'", "'null'"]) {
+      const text = engineDetailText(`entity #lamp_hall# attribute 'brightness' is ${value}`, { devices });
+      assert.match(text, /has no brightness right now/);
+      assert.match(text, /not the same as the device being missing/);
+    }
+  });
+
+  it('rewrites a trigger detail that read an unreadable state', () => {
+    const text = engineDetailText('lamp_hall.state = "unavailable" = "on"', { devices });
+    assert.match(text, /“lamp_hall” is offline/);
+    assert.match(text, /cannot be compared/);
+  });
+
+  it('leaves an ordinary value mismatch to the shared humaniser', () => {
+    const text = "entity #lamp_hall# attribute 'state' is 'OFF' not 'ON'";
+    assert.equal(engineDetailText(text, { devices }), humanise(text, { devices }));
+    assert.match(engineDetailText(text, { devices }), /'OFF' not 'ON'/);
+  });
+});
+
 // F8: the sentence a blocked rule shows, from the position the engine publishes and no engine key.
 describe('blockedSentence', () => {
   it('names the condition by its place in the definition, one-based', () => {
@@ -384,6 +424,17 @@ describe('blockedSentence', () => {
   it('says nothing for a summary with no block', () => {
     assert.equal(blockedSentence(undefined), '');
     assert.equal(blockedSentence({}), '');
+  });
+
+  // W5: a device that is offline is why the condition did not hold, and the row says so.
+  it('names why the condition did not hold when the extension publishes a reason', () => {
+    const devices = [{ friendly_name: 'lamp_hall', ieee_address: '0x00158d0000000001' }];
+    const sentence = blockedSentence(
+      { at: '2026-11-17T11:40:00.000Z', condition_index: 0, reason: "entity #lamp_hall# attribute 'state' is 'unavailable'" },
+      { devices },
+    );
+    assert.match(sentence, /^Triggered, but condition 1 did not hold, so nothing ran\./);
+    assert.match(sentence, /“lamp_hall” is offline/);
   });
 });
 
