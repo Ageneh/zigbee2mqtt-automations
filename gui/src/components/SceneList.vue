@@ -33,22 +33,27 @@ export function sceneButtonLabel(verb, name) {
 /**
  * Describe one scene entry the way the rest of the console reads an action.
  *
- * A scene entry is an entity action, so `describeAction` supplies the identifier and the payload
- * parts, and those parts already say what the entry sends: an object payload reads as its own
- * `state ON · brightness 140`, a preset as `action turn off`. The result never repeats the
- * instruction and never shows JSON.
+ * A scene entry is an entity action, a nested scene or a webhook, so `describeAction` supplies the
+ * identifier and the payload parts, and those parts already say what the entry sends: an object
+ * payload reads as its own `state ON · brightness 140`, a preset as `action turn off`, a nested
+ * scene as its name, a webhook as its redacted address. The result never repeats the instruction
+ * and never shows JSON.
  *
  * @param {Record<string, unknown>|undefined} entry one scene entry as the extension returns it
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described entry
  */
 export function describeEntry(entry) {
-  // An entry that names neither an entity nor a scene is not runnable, and it used to render as
-  // `no detail`: describe it as what it is, in the same words the extension's own reason uses. A
-  // blank YAML value arrives as null, and a blank list item as no entry at all.
+  // An entry that names none of the three things a scene entry can be is not runnable, and it used
+  // to render as `no detail`: describe it as what it is, in the same words the extension's own
+  // reason uses. A blank YAML value arrives as null, and a blank list item as no entry at all.
   const namesNothing =
-    !entry || typeof entry !== 'object' || ((entry.entity === undefined || entry.entity === null) && (entry.scene === undefined || entry.scene === null));
+    !entry ||
+    typeof entry !== 'object' ||
+    ((entry.entity === undefined || entry.entity === null) &&
+      (entry.scene === undefined || entry.scene === null) &&
+      (entry.webhook === undefined || entry.webhook === null));
   if (namesNothing) {
-    return { identifier: '', parts: [{ key: '', value: 'neither an entity nor a scene' }] };
+    return { identifier: '', parts: [{ key: '', value: 'neither an entity, a scene nor a webhook' }] };
   }
   return describeAction(entry);
 }
@@ -639,6 +644,14 @@ onBeforeUnmount(() => {
         <p v-if="editor.original !== ''" class="fd-note" data-testid="scene-rename-note">
           A scene's name cannot change: renaming means creating a new scene and repointing every
           automation that uses it.
+        </p>
+        <!-- The engine's scene entries are wider than this editor: it writes device entries only.
+             The sentence names the other shapes so a person who needs one knows where to go,
+             instead of saving a scene that silently loses them. -->
+        <p class="fd-note" data-testid="scene-editor-limits">
+          This editor writes device entries only. A scene can also hold a nested scene, a webhook, a
+          delayed turn-off or a log level: those cannot be added or kept here, so edit such a scene in
+          scenes.yaml.
         </p>
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-stack">
           <div class="fd-row fd-row-wrap">

@@ -107,22 +107,30 @@ describe('SceneList', () => {
     assert.equal(described.parts.length, 0);
   });
 
-  // W13: an entry that names neither an entity nor a scene used to render `no detail`. It is
+  // W13: an entry that names nothing a scene entry can be used to render `no detail`. It is
   // described as what it is, in the same words the extension's own reason uses.
-  it('describes an entry that names neither an entity nor a scene', () => {
+  it('describes an entry that names no entity, scene or webhook', () => {
     const described = components.describeEntry({ entries: [{ entity: 'lamp', payload: 'turn_on' }] });
     assert.equal(described.identifier, '');
-    assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+    assert.equal(described.parts[0].value, 'neither an entity, a scene nor a webhook');
   });
 
   // W13: a blank `entity:` or `scene:` key is null, and a blank list item is no entry at all. Each
   // names nothing and must read that way instead of as a payload with no name.
   it('describes a blank entity, a blank scene and a blank entry as naming nothing', () => {
-    for (const entry of [{ entity: null }, { scene: null }, null]) {
+    for (const entry of [{ entity: null }, { scene: null }, { webhook: null }, null]) {
       const described = components.describeEntry(entry);
       assert.equal(described.identifier, '');
-      assert.equal(described.parts[0].value, 'neither an entity nor a scene');
+      assert.equal(described.parts[0].value, 'neither an entity, a scene nor a webhook');
     }
+  });
+
+  // A webhook entry names no device, but it is a runnable scene entry, so the card must describe
+  // it as one instead of calling it a blank.
+  it('describes a webhook scene entry as a webhook', () => {
+    const described = components.describeEntry({ webhook: 'http://homeassistant.local:8123/api/webhook/abc123' });
+    assert.equal(described.identifier, 'homeassistant.local:8123/api/webhook/…');
+    assert.equal(described.parts.some((part) => part.value === 'neither an entity, a scene nor a webhook'), false);
   });
 
   it('says the extension has not published anything yet (list-state waiting)', async () => {
@@ -189,6 +197,20 @@ describe('SceneList', () => {
     });
     assert.match(html, /<textarea[^>]*fd-input--mono/);
     assert.match(html, /brightness/);
+  });
+
+  // F2: the editor writes device entries only, and the engine accepts more shapes than that. One
+  // visible sentence names the shapes it cannot author, so nobody saves a scene that loses them.
+  it('names the scene entry kinds this editor cannot write (F2)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.match(html, /data-testid="scene-editor-limits"/);
+    assert.match(html, /nested scene/);
+    assert.match(html, /webhook/);
+    assert.match(html, /delayed turn-off/);
+    assert.match(html, /log level/);
   });
 
   it('says why a scene cannot be renamed instead of only disabling the field (WP-10)', async () => {
