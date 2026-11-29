@@ -156,6 +156,10 @@ that packaging it needed no rewrite:
   pairing panel that opens and closes zigbee2mqtt's permit-join window.
 - **Event feed** — the live stream of triggers, failed conditions, runs, errors and a not-armed row
   for each sun event that does not happen today.
+- **Reload from disk** — re-reads `automations.yaml` and `scenes.yaml` in the extension. The
+  extension does not watch the files, so a hand edit is only picked up by pressing this button (or
+  restarting zigbee2mqtt). A definition that no longer validates is dropped and listed in the
+  result, which stays until you dismiss it.
 
 The shell is the same on every screen: a top bar carrying the wordmark, the broker connection and
 the theme switch; a left navigation with the four screens; and a status bar naming the broker, the

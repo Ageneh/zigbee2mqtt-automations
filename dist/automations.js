@@ -1919,6 +1919,8 @@ class AutomationsExtension {
         return skipped.length > 0 ? { ran: executed.length > 0, actions: executed, skipped } : { ran: executed.length > 0, actions: executed };
     }
     opReload() {
+        // No file watcher on purpose: a reload that fired on a half-written file, or while a run was in
+        // flight, would be worse than the honest Reload button. The files are read only at start and here.
         // Read both files before dropping anything: a half-written automations.yaml used to stop the
         // whole engine while the retained state still called every automation active (FIX-02).
         let nextScenes;
