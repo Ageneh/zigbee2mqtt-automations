@@ -615,6 +615,9 @@ type SceneSummary = {
   name: string;
   last_run?: { at: string; outcome: string };
   last_error?: AutomationError;
+  // Set when the extension refused to load this scene because an entry names an ambiguous name:
+  // the entry path and the refusal, in the same shape an automation's `load_error` uses.
+  load_error?: ValidationIssue;
 };
 
 type RequestResponse = {
@@ -679,10 +682,13 @@ class AutomationsExtension {
   private readonly automationsTopicRegex: RegExp;
   private readonly scenesTopicRegex: RegExp;
   private scenes: ConfigScenes = {};
-  // Scenes refused at load because they lie on an inclusion cycle. They are not runnable and not
-  // listed, but they are still in scenes.yaml and every scene write must keep them there: a
-  // refusal at load must never become a deletion at the next save (F-A, wave-4 critic).
+  // Scenes refused at load: on an inclusion cycle, or naming a friendly name two devices share.
+  // They are not runnable, but they are still in scenes.yaml and every scene write must keep them
+  // there: a refusal at load must never become a deletion at the next save (F-A, wave-4 critic).
   private refusedScenes: ConfigScenes = {};
+  // Why each scene was refused for an ambiguous name, so the published summary can carry the
+  // reason the console shows, the same way `loadErrors` does for an automation.
+  private sceneLoadErrors = new Map<string, ValidationIssue>();
   private readonly eventAutomations: EventAutomations = {};
   private timeAutomations: TimeAutomations = {};
   // One handle per trigger instance: two `for` triggers of the same automation must not share a
@@ -852,12 +858,9 @@ class AutomationsExtension {
           continue;
         }
         if (action.entity) {
+          // An ambiguous entry is refused in installScenes, so a scene reaching here is unambiguous.
           if (!this.zigbee.resolveEntity(action.entity)) {
             this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# not found`);
-          }
-          const ambiguous = this.ambiguousEntityIssue(String(action.entity));
-          if (ambiguous !== undefined) {
-            this.logger.error(`[Scenes] Config validation error for [${key}]: ${ambiguous}`);
           }
           if (!action.payload) {
             this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# payload not found`);
@@ -912,32 +915,44 @@ class AutomationsExtension {
   }
 
   /**
-   * Refuse every scene that lies on an inclusion cycle, and say which scenes form it. A bad scene
-   * must never stop the extension from loading (T-41), so the rest are installed and the cycle is
-   * reported instead of thrown. A scene that includes a refused one then skips that entry at run
-   * time, the same way it skips a scene that was deleted.
+   * Refuse every scene that lies on an inclusion cycle or names an ambiguous entity, and say which
+   * scenes are refused and why. A bad scene must never stop the extension from loading (T-41), so
+   * the rest are installed and the refusal is reported instead of thrown. A scene that includes a
+   * refused one then skips that entry at run time, the same way it skips a scene that was deleted.
    *
    * The refused scenes are returned separately rather than dropped: they stay in the file and the
    * write path keeps them, so a load-time refusal does not erase them on the next unrelated save.
    *
    * @param configScenes the scenes to install
-   * @returns {{ scenes: ConfigScenes, refused: ConfigScenes }} the scenes without the ones on a cycle, and the refused ones
+   * @returns {{ scenes: ConfigScenes, refused: ConfigScenes, errors: Map<string, ValidationIssue> }}
+   *   the scenes without the refused ones, the refused ones, and the reason each ambiguous one was refused
    */
-  private installScenes(configScenes: ConfigScenes): { scenes: ConfigScenes; refused: ConfigScenes } {
-    const cycles = this.findSceneCycles(configScenes);
-    if (cycles.length === 0) return { scenes: configScenes, refused: {} };
+  private installScenes(configScenes: ConfigScenes): { scenes: ConfigScenes; refused: ConfigScenes; errors: Map<string, ValidationIssue> } {
+    const errors = new Map<string, ValidationIssue>();
     const refused = new Set<string>();
-    for (const cycle of cycles) {
+    for (const cycle of this.findSceneCycles(configScenes)) {
       for (const name of cycle) refused.add(name);
       this.logger.error(`[Scenes] Config validation error: scene inclusion cycle ${cycle.map((name) => `#${name}#`).join(' -> ')}; the scenes on this cycle were not loaded`);
     }
+    // A scene runs the same action loop as an automation, so an entry naming a friendly name two
+    // devices share is refused by the same rule: taking whichever duplicate resolves first switches
+    // a device the person did not name.
+    for (const [name, entries] of Object.entries(configScenes)) {
+      if (refused.has(name)) continue;
+      const issue = this.sceneAmbiguityIssue(entries);
+      if (issue === undefined) continue;
+      refused.add(name);
+      errors.set(name, issue);
+      this.logger.error(`[Scenes] Config validation error for [${name}]: ${issue.message}`);
+    }
+    if (refused.size === 0) return { scenes: configScenes, refused: {}, errors };
     const kept: ConfigScenes = {};
     const refusedScenes: ConfigScenes = {};
     for (const [name, entries] of Object.entries(configScenes)) {
       if (refused.has(name)) refusedScenes[name] = entries;
       else kept[name] = entries;
     }
-    return { scenes: kept, refused: refusedScenes };
+    return { scenes: kept, refused: refusedScenes, errors };
   }
 
   /**
@@ -947,6 +962,7 @@ class AutomationsExtension {
     const installed = this.installScenes(this.readScenes());
     this.scenes = installed.scenes;
     this.refusedScenes = installed.refused;
+    this.sceneLoadErrors = installed.errors;
     this.validateScenes(this.scenes);
   }
 
@@ -1440,6 +1456,25 @@ class AutomationsExtension {
   }
 
   /**
+   * The first entry of a scene that names a friendly name more than one device carries, or
+   * undefined when every entity entry is unambiguous. The refusal names the entry, the duplicated
+   * name, both candidates and the two ways out, the same sentence an automation gets.
+   *
+   * @param configScene the scene's entries as scenes.yaml holds them
+   * @returns {ValidationIssue | undefined} the refusal, or undefined when the scene is unambiguous
+   */
+  private sceneAmbiguityIssue(configScene: unknown): ValidationIssue | undefined {
+    for (const [index, entry] of toArray(configScene).entries()) {
+      if (!entry || typeof entry !== 'object') continue;
+      const action = entry as ConfigSceneAction;
+      if (!action.entity) continue;
+      const message = this.ambiguousEntityIssue(String(action.entity));
+      if (message !== undefined) return { path: `entry[${index}]`, message };
+    }
+    return undefined;
+  }
+
+  /**
    * Check one automation definition without registering anything.
    * The same rules load applies, collected as a list so a caller can show every problem at once;
    * load still logs only the first one. `path` names the part of the definition that is wrong.
@@ -1685,7 +1720,9 @@ class AutomationsExtension {
       automations: Object.keys(this.definitions)
         .sort()
         .map((name) => this.summaryFor(name)),
-      scenes: Object.keys(this.scenes)
+      // A scene refused for an ambiguous entry is published too, with the reason, so the console
+      // can show it the way it shows a refused automation instead of hiding it.
+      scenes: [...new Set([...Object.keys(this.scenes), ...this.sceneLoadErrors.keys()])]
         .sort()
         .map((name) => this.sceneSummaryFor(name)),
     };
@@ -2010,6 +2047,8 @@ class AutomationsExtension {
     const runtime = this.runtime.get(name);
     if (runtime?.last_run) summary.last_run = runtime.last_run;
     if (runtime?.last_error) summary.last_error = runtime.last_error;
+    const loadError = this.sceneLoadErrors.get(name);
+    if (loadError) summary.load_error = loadError;
     return summary;
   }
 
@@ -2264,8 +2303,10 @@ class AutomationsExtension {
   }
 
   private opScenes(): unknown {
+    // The refused scenes come too: a scene refused for an ambiguous entry is published in the
+    // state, so its card must be able to read the entries it is refusing.
     const scenes: Record<string, unknown> = {};
-    for (const [name, entries] of Object.entries(this.scenes)) scenes[name] = entries;
+    for (const [name, entries] of Object.entries({ ...this.scenes, ...this.refusedScenes })) scenes[name] = entries;
     return scenes;
   }
 
@@ -2287,6 +2328,12 @@ class AutomationsExtension {
       if (!action.entity && (action.scene === undefined || action.scene === null)) throw new RequestError(`entry ${index} has neither entity nor scene`, 'invalid_definition');
       if (action.entity && !this.zigbee.resolveEntity(action.entity)) {
         throw new RequestError(`entry ${index} entity #${action.entity}# not found`, 'invalid_definition');
+      }
+      // The automation path already refuses this, and a scene runs the same action loop: a save
+      // must not install the ambiguous entry the load path would refuse.
+      if (action.entity) {
+        const ambiguous = this.ambiguousEntityIssue(String(action.entity));
+        if (ambiguous !== undefined) throw new RequestError(`entry ${index} ${ambiguous}`, 'invalid_definition');
       }
       if (action.entity && !action.payload) throw new RequestError(`entry ${index} payload not defined`, 'invalid_definition');
       if (action.scene !== undefined && action.scene !== null && !this.scenes[String(action.scene)]) {
@@ -2312,6 +2359,7 @@ class AutomationsExtension {
       delete remaining[name];
       this.refusedScenes = remaining;
     }
+    this.sceneLoadErrors.delete(name);
     this.scenes = next;
     this.publishState();
     return {};
@@ -2331,7 +2379,12 @@ class AutomationsExtension {
 
   private opSceneRun(payload: Record<string, unknown>): unknown {
     const name = this.requireName(payload);
-    if (!this.scenes[name]) throw new RequestError(`unknown scene ${name}`, 'not_found');
+    if (!this.scenes[name]) {
+      // A refused scene is not runnable; say why rather than calling a scene that exists "unknown".
+      const refusal = this.sceneLoadErrors.get(name);
+      if (refusal) throw new RequestError(`scene ${name} was refused at load: ${refusal.message}`, 'invalid_definition');
+      throw new RequestError(`unknown scene ${name}`, 'not_found');
+    }
     const { executed, skipped } = this.runActions({ name } as EventAutomation, toArray(this.scenes[name]) as ConfigAction[]);
     return skipped.length > 0 ? { ran: executed.length > 0, actions: executed, skipped } : { ran: executed.length > 0, actions: executed };
   }
@@ -2363,6 +2416,7 @@ class AutomationsExtension {
     const installed = this.installScenes(nextScenes);
     this.scenes = installed.scenes;
     this.refusedScenes = installed.refused;
+    this.sceneLoadErrors = installed.errors;
     this.validateScenes(this.scenes);
     this.definitions = {};
     this.installAutomations(nextAutomations);
