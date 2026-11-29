@@ -679,6 +679,10 @@ class AutomationsExtension {
   private readonly automationsTopicRegex: RegExp;
   private readonly scenesTopicRegex: RegExp;
   private scenes: ConfigScenes = {};
+  // Scenes refused at load because they lie on an inclusion cycle. They are not runnable and not
+  // listed, but they are still in scenes.yaml and every scene write must keep them there: a
+  // refusal at load must never become a deletion at the next save (F-A, wave-4 critic).
+  private refusedScenes: ConfigScenes = {};
   private readonly eventAutomations: EventAutomations = {};
   private timeAutomations: TimeAutomations = {};
   // One handle per trigger instance: two `for` triggers of the same automation must not share a
@@ -807,7 +811,8 @@ class AutomationsExtension {
       return (readIfExists(joinPath('scenes.yaml')) || {}) as ConfigScenes;
     } catch (_error) {
       this.logger.info(`[z2auto] Error loading file scenes.yaml: see stderr for explanation`);
-      return this.scenes;
+      // Keep everything last known, refused scenes included, so the next write cannot drop them.
+      return { ...this.scenes, ...this.refusedScenes };
     }
   }
 
@@ -912,29 +917,36 @@ class AutomationsExtension {
    * reported instead of thrown. A scene that includes a refused one then skips that entry at run
    * time, the same way it skips a scene that was deleted.
    *
+   * The refused scenes are returned separately rather than dropped: they stay in the file and the
+   * write path keeps them, so a load-time refusal does not erase them on the next unrelated save.
+   *
    * @param configScenes the scenes to install
-   * @returns {ConfigScenes} the scenes without the ones on a cycle
+   * @returns {{ scenes: ConfigScenes, refused: ConfigScenes }} the scenes without the ones on a cycle, and the refused ones
    */
-  private installScenes(configScenes: ConfigScenes): ConfigScenes {
+  private installScenes(configScenes: ConfigScenes): { scenes: ConfigScenes; refused: ConfigScenes } {
     const cycles = this.findSceneCycles(configScenes);
-    if (cycles.length === 0) return configScenes;
+    if (cycles.length === 0) return { scenes: configScenes, refused: {} };
     const refused = new Set<string>();
     for (const cycle of cycles) {
       for (const name of cycle) refused.add(name);
       this.logger.error(`[Scenes] Config validation error: scene inclusion cycle ${cycle.map((name) => `#${name}#`).join(' -> ')}; the scenes on this cycle were not loaded`);
     }
     const kept: ConfigScenes = {};
+    const refusedScenes: ConfigScenes = {};
     for (const [name, entries] of Object.entries(configScenes)) {
-      if (!refused.has(name)) kept[name] = entries;
+      if (refused.has(name)) refusedScenes[name] = entries;
+      else kept[name] = entries;
     }
-    return kept;
+    return { scenes: kept, refused: refusedScenes };
   }
 
   /**
    * Read and install scenes.yaml.
    */
   private loadScenes(): void {
-    this.scenes = this.installScenes(this.readScenes());
+    const installed = this.installScenes(this.readScenes());
+    this.scenes = installed.scenes;
+    this.refusedScenes = installed.refused;
     this.validateScenes(this.scenes);
   }
 
@@ -2292,7 +2304,14 @@ class AutomationsExtension {
     if (cycle) {
       throw new RequestError(`scene inclusion cycle ${cycle.map((scene) => `#${scene}#`).join(' -> ')}`, 'invalid_definition');
     }
-    this.writeScenesFile(next);
+    // Write the refused scenes back too, or this save would erase them from the file. A save under
+    // a refused scene's name replaces it: the person fixed it, so it is no longer refused.
+    this.writeScenesFile({ ...this.refusedScenes, ...next });
+    if (this.refusedScenes[name] !== undefined) {
+      const remaining = { ...this.refusedScenes };
+      delete remaining[name];
+      this.refusedScenes = remaining;
+    }
     this.scenes = next;
     this.publishState();
     return {};
@@ -2303,7 +2322,8 @@ class AutomationsExtension {
     if (!this.scenes[name]) throw new RequestError(`unknown scene ${name}`, 'not_found');
     const next: ConfigScenes = { ...this.scenes };
     delete next[name];
-    this.writeScenesFile(next);
+    // Keep the refused scenes in the file: a remove of an unrelated scene must not erase them.
+    this.writeScenesFile({ ...this.refusedScenes, ...next });
     this.scenes = next;
     this.publishState();
     return {};
@@ -2340,7 +2360,9 @@ class AutomationsExtension {
     }
 
     this.clearRegistrations();
-    this.scenes = this.installScenes(nextScenes);
+    const installed = this.installScenes(nextScenes);
+    this.scenes = installed.scenes;
+    this.refusedScenes = installed.refused;
     this.validateScenes(this.scenes);
     this.definitions = {};
     this.installAutomations(nextAutomations);

@@ -9,7 +9,7 @@
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 
-const { FakeClock, createConfigDir, createExtension, createHost, latestState, removeConfigDir, request, writeConfig } = require('./helpers/harness');
+const { FakeClock, createConfigDir, createExtension, createHost, latestState, readConfig, removeConfigDir, request, writeConfig } = require('./helpers/harness');
 
 const ENTITIES = [
   { ID: '0x001', name: 'lamp' },
@@ -132,6 +132,36 @@ describe('F5 a scene cannot include itself or form a ring', () => {
       assert.equal(request(fixture.host, 'reload').status, 'ok');
       assert.equal(fixture.extension.scenes.a, undefined, 'the reload did not install the ring');
       assert.equal(fixture.extension.scenes.b, undefined, 'the reload did not install the ring');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('keeps a scene refused at load in the file when an unrelated scene is saved', async () => {
+    const loop = [{ scene: 'loop' }];
+    const fixture = setup({ ordinary: LAMP_ON, loop });
+    try {
+      await fixture.extension.start();
+      assert.equal(fixture.extension.scenes.loop, undefined, 'the self-including scene is not loaded');
+      assert.equal(request(fixture.host, 'scene_save', { name: 'unrelated', entries: LAMP_ON }).status, 'ok');
+      const file = readConfig('scenes.yaml');
+      assert.deepEqual(file.loop, loop, 'the refused scene is still in scenes.yaml, byte-for-byte');
+      assert.deepEqual(file.ordinary, LAMP_ON, 'the ordinary scene is still there');
+      assert.deepEqual(file.unrelated, LAMP_ON, 'the saved scene was written');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
+  it('keeps a scene refused at load in the file when an unrelated scene is removed', async () => {
+    const loop = [{ scene: 'loop' }];
+    const fixture = setup({ ordinary: LAMP_ON, loop });
+    try {
+      await fixture.extension.start();
+      assert.equal(request(fixture.host, 'scene_remove', { name: 'ordinary' }).status, 'ok');
+      const file = readConfig('scenes.yaml');
+      assert.deepEqual(file.loop, loop, 'the refused scene survives a remove of an unrelated scene');
+      assert.equal(file.ordinary, undefined, 'the removed scene is gone');
     } finally {
       teardown(fixture);
     }
