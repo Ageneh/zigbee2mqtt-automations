@@ -46,6 +46,8 @@ import type Extension from 'zigbee2mqtt/dist/extension/extension.d.ts';
 import type Settings from 'zigbee2mqtt/dist/util/settings.d.ts';
 import type Logger from 'zigbee2mqtt/dist/util/logger.d.ts';
 
+import { writePreservingYaml } from './yaml-writer.js';
+
 // These packages are defined inside zigbee2mqtt and so they are not available here to import!
 // The external extensions are now loaded from a temp directory, we use require to load them from where we know they are
 const path = require('node:path');
@@ -1833,7 +1835,7 @@ class AutomationsExtension {
 
   private writeAutomationsFile(next: ConfigAutomations): void {
     try {
-      writeIfChanged(joinPath('automations.yaml'), next);
+      writePreservingYaml(joinPath('automations.yaml'), next);
     } catch (error) {
       throw new RequestError(`could not write automations.yaml: ${error instanceof Error ? error.message : String(error)}`, 'write_failed');
     }
@@ -1841,7 +1843,7 @@ class AutomationsExtension {
 
   private writeScenesFile(next: ConfigScenes): void {
     try {
-      writeIfChanged(joinPath('scenes.yaml'), next);
+      writePreservingYaml(joinPath('scenes.yaml'), next);
     } catch (error) {
       throw new RequestError(`could not write scenes.yaml: ${error instanceof Error ? error.message : String(error)}`, 'write_failed');
     }

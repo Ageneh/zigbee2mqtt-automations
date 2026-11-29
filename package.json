@@ -31,6 +31,7 @@
   "devDependencies": {
     "@eslint/js": "9.35.0",
     "@types/node": "24.3.1",
+    "esbuild": "0.28.2",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-jsdoc": "56.1.2",
@@ -43,8 +44,8 @@
     "zigbee2mqtt": "2.6.1"
   },
   "scripts": {
-    "start": "tsc --watch",
-    "build": "tsc",
+    "start": "esbuild src/automations.ts --bundle --platform=node --format=cjs --outfile=dist/automations.js --watch",
+    "build": "tsc --noEmit && esbuild src/automations.ts --bundle --platform=node --format=cjs --outfile=dist/automations.js --banner:js=\"/* Bundled with yaml@2.9.0 (ISC, zero dependencies, 34 KB gzipped): a console write must keep the file's comments. */\" --log-level=warning",
     "test": "npm run build && node --test test/*.test.js",
     "clean": "npx shx rm -rf tsconfig.tsbuildinfo dist coverage jest temp package-lock.json npm-shrinkwrap.json node_modules/* node_modules/.[!.]* node_modules/..?*",
     "reset": "npm run clean && npm install && npm run build",
@@ -54,5 +55,9 @@
     "format:check": "prettier --check .",
     "checkDependencies": "npx npm-check-updates",
     "updateDependencies": "npx npm-check-updates -u && npm run reset"
-  }
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  },
+  "//dependencies": "yaml is the only runtime dependency, pinned exactly: ISC licence, zero dependencies of its own, 34 KB gzipped. esbuild bundles it into dist/automations.js, so the shipped file stays the single file the README tells people to copy and nothing is installed at runtime. The project was zero-runtime-dependency before this; it gave that up because a console save rewrote automations.yaml and scenes.yaml with js-yaml, which has no comment API, and every comment, blank line and anchor was lost on the first write. What restores it: a zigbee2mqtt release that ships yaml itself, which the extension could then require from z2m the way it requires z2m's own util modules."
 }

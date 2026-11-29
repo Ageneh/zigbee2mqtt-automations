@@ -10,6 +10,8 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 
+const { parse } = require('yaml');
+
 const stubState = require('../stubs/state');
 
 // The extension resolves two of z2m's own util modules from `require.main.path` at load time.
@@ -359,13 +361,25 @@ function corruptConfig(name) {
 }
 
 /**
- * Read one config file back.
+ * Write one config file as raw text, the way a person's hand-edited YAML looks: comments, blank
+ * lines and anchors survive the seed, so a test can assert on what a write leaves behind.
+ *
+ * @param {string} name file name, e.g. `automations.yaml`
+ * @param {string} text the file's exact contents
+ */
+function writeRawConfig(name, text) {
+  fs.writeFileSync(path.join(stubState.configDir, name), text);
+}
+
+/**
+ * Read one config file back. The writer emits YAML, which is also what a hand edit looks like, so
+ * the parse has to be YAML rather than JSON.
  *
  * @param {string} name file name
  * @returns {unknown} the parsed document
  */
 function readConfig(name) {
-  return JSON.parse(fs.readFileSync(path.join(stubState.configDir, name), 'utf8'));
+  return parse(fs.readFileSync(path.join(stubState.configDir, name), 'utf8'));
 }
 
 /**
@@ -451,4 +465,5 @@ module.exports = {
   removeConfigDir,
   request,
   writeConfig,
+  writeRawConfig,
 };
