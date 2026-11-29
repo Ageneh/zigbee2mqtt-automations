@@ -26,6 +26,7 @@ before(async () => {
     describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
     sceneEntryPayload: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneEntryPayload,
     sceneButtonLabel: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneButtonLabel,
+    sceneWriteErrorSentence: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneWriteErrorSentence,
   };
 });
 
@@ -646,5 +647,21 @@ describe('SceneList — the card keeps the run evidence the toast cannot', () =>
     assert.match(html, /data-testid="scene-last-run"/);
     assert.match(html, /never run/);
     assert.doesNotMatch(html, /data-testid="scene-last-error"/);
+  });
+});
+
+// F8: a hand edit in scenes.yaml is the file's version. A write refused because the file moved must
+// reach the person as a sentence saying so, not as the engine's file-and-button wording.
+describe('SceneList — a write refused because the file moved', () => {
+  it('says scenes.yaml changed underneath the console and that nothing was written', () => {
+    const sentence = components.sceneWriteErrorSentence('scenes.yaml changed since it was read; press Reload and try again');
+    assert.match(sentence, /scenes\.yaml changed underneath this console/);
+    assert.match(sentence, /Reload/);
+    assert.match(sentence, /nothing was written/);
+  });
+
+  it('leaves every other refusal in the engine’s own words', () => {
+    const message = 'entry 1 entity #lamp# not found';
+    assert.equal(components.sceneWriteErrorSentence(message), message);
   });
 });

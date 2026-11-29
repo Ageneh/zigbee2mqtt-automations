@@ -51,13 +51,16 @@ export function entityGroups(discovery) {
       items: live.map((device) => {
         seen.add(device.friendly_name);
         const model = device.model ? ` — ${device.model}` : '';
+        // The picker's escape for a duplicated name is to type the IEEE address, so the option a
+        // person is asked to copy must carry it: the model alone cannot be typed anywhere.
+        const address = device.ieee_address ? ` — ${device.ieee_address}` : '';
         let hint;
         if (stale) hint = 'not current';
         else if (device.supported === false) hint = 'not supported by Zigbee2MQTT';
         else if (device.disabled === true) hint = 'disabled';
         return {
           value: device.friendly_name,
-          label: `${device.friendly_name}${model}${marker(hint)}`,
+          label: `${device.friendly_name}${model}${address}${marker(hint)}`,
           disabled: hint !== undefined,
           ...(hint === undefined ? {} : { hint }),
         };

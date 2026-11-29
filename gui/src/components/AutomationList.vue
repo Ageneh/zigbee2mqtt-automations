@@ -1,7 +1,7 @@
 <script>
 import { api } from '../api.js';
 import { mutationRefusal } from '../authorization.js';
-import { displayText, STALE_WRITE_SENTENCE, staleWriteRefusal } from '../format.js';
+import { displayText, loadErrorSentence, STALE_WRITE_SENTENCE, staleWriteRefusal } from '../format.js';
 
 /**
  * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
@@ -68,7 +68,16 @@ export function createListActions({ api, props, state }) {
         results[name] = { message: `Disabled “${displayName(name)}”.` };
       } else {
         await api.enable(name, hash);
-        results[name] = { message: `Enabled “${displayName(name)}”.` };
+        // A rule the extension refused at load cannot be armed: the write records the owner's wish,
+        // and the next load arms it once the refusal is gone. Saying only "Enabled" would be the
+        // silent success this console exists to remove, so the row says it will not fire yet and
+        // repeats the extension's own reason.
+        const loadError = loadErrorSentence(automation.load_error);
+        results[name] = {
+          message: loadError
+            ? `Enabled “${displayName(name)}”, but it will not fire until the refusal is fixed. ${loadError}`
+            : `Enabled “${displayName(name)}”.`,
+        };
       }
     } catch (failure) {
       // The message, never the structured details: the server already puts what it wants said into
