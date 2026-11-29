@@ -132,7 +132,7 @@ function entryTime(entry) {
           <div>
             <h2 id="schedule-shared-title" class="fd-panel__title">Rules that share a device</h2>
             <p class="fd-panel__sub">
-              Two rules that switch the same device can undo each other: whichever fires later wins. A device
+              Two rules that name the same device can undo each other: whichever fires later wins. A device
               one rule names is not listed, because it cannot conflict with anything.
             </p>
           </div>

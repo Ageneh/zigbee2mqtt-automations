@@ -204,6 +204,14 @@ describe('SchedulePanel', () => {
     assert.match(html, /2 rules name this device/);
   });
 
+  it('says the shared list holds rules that name a device, not only ones that switch it', async () => {
+    const html = await render({ automations: [EVENING, TOMORROW], loaded: true, now: NOW, devices: [HALL] });
+    // A sensor four rules only read is grouped here too, so the subtitle must not claim a switch
+    // conflict the list does not restrict itself to.
+    assert.match(html, /Two rules that name the same device can undo each other/);
+    assert.doesNotMatch(html, /Two rules that switch the same device/);
+  });
+
   it('says plainly when nothing shares a device', async () => {
     const html = await render({ automations: [MORNING], loaded: true, now: NOW });
     assert.match(html, /data-testid="schedule-shared-empty"/);
