@@ -286,6 +286,29 @@ describe('the webhook id never reaches a log line or a published message', () =>
       }
     }
   });
+
+  // The 120-character body excerpt is the leak the existing "no" body could not reach: a 404 page,
+  // a proxy error or a framework debug page echoes the request path, and that path is the id.
+  it('redacts a webhook id a failing server echoes back in its error page', async () => {
+    const echo = `Not Found: unknown webhook ${WEBHOOK_ID} at ${WEBHOOK_URL} (path /api/webhook/${WEBHOOK_ID} has no handler)`;
+    const fixture = setup({ automations: { guest: WEBHOOK_ONLY }, fetch: answers(404, echo) });
+    try {
+      await fixture.extension.start();
+      request(fixture.host, 'run', { name: 'guest' });
+      await settle();
+      const lastError = summaryOf(fixture, 'guest').last_error;
+      assert.ok(lastError, 'the failure is recorded');
+      assert.ok(!JSON.stringify(lastError).includes(WEBHOOK_ID), `the id reached last_error: ${JSON.stringify(lastError)}`);
+      assert.match(lastError.message, /HTTP 404/, 'the status is still reported');
+      assert.ok(lastError.message.includes(ORIGIN), 'the origin is still named, so the failure says where it went');
+      const errorEvents = publishedEvents(fixture).filter((event) => event.type === 'error');
+      assert.equal(errorEvents.length, 1, 'the failure is published as one error event');
+      assert.ok(!JSON.stringify(errorEvents).includes(WEBHOOK_ID), 'the id reached the published event');
+      assert.ok(!everythingWritten(fixture).includes(WEBHOOK_ID), `the id reached a log line: ${everythingWritten(fixture)}`);
+    } finally {
+      teardown(fixture);
+    }
+  });
 });
 
 describe('a webhook action is refused at load time', () => {

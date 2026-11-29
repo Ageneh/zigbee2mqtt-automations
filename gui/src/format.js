@@ -5,6 +5,8 @@
 // The extension writes log syntax (`#entity#`, `action[0]`, `payload_off`) into messages that reach
 // the screen; normalising it here means every screen says it the same way.
 
+import { redactWebhookUrls, webhookFailureText } from './describe.js';
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -287,8 +289,25 @@ export function settleText(lastError) {
  * @returns {string} the sentence the row shows
  */
 export function lastErrorSentence(summary, { devices = [] } = {}) {
-  if (errorKind(summary?.last_error) === 'error') return humanise(summary?.last_error?.message, { devices });
+  if (errorKind(summary?.last_error) === 'error') return failureText(summary?.last_error?.message, { devices });
   return settleText(summary?.last_error);
+}
+
+/**
+ * A failure as the reader should see it, from any surface that prints one.
+ *
+ * The engine's message can quote a webhook URL — the capability the console promises to keep off
+ * the screen — so every failure goes through the same two steps: a webhook failure becomes the
+ * console's own sentence, and any URL left in the text is cut to its host and a short path. The
+ * event feed already did this; the rows, the scene cards and the detail page read it here, so no
+ * surface can print a capability the others redact.
+ *
+ * @param {unknown} message the engine's message, or the rejection's own
+ * @param {{devices?: Array<unknown>}} [context] the device list, so a `#entity#` reads as its name
+ * @returns {string} the sentence to print
+ */
+export function failureText(message, { devices = [] } = {}) {
+  return redactWebhookUrls(humanise(webhookFailureText(message) ?? message, { devices }));
 }
 
 /**
@@ -467,7 +486,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     // The engine says so itself: an execute_once automation that ran every trigger it has, remembered
     // in the data directory, so a restart or a reload does not run it again.
     return {
-      reason: `Already ran at ${formatTime(summary.spent_at, now)} and will not run again: it is execute_once, and the extension remembers that across a restart and a Reload. Saving it, or changing its definition, arms it again.`,
+      reason: `Already ran at ${formatTime(summary.spent_at, now)} and will not run again: it is set to run once, then stop until re-armed, and the extension remembers that across a restart and a Reload. Saving it, or changing its definition, arms it again.`,
       short: 'ran once, spent',
     };
   }
@@ -477,7 +496,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
     // and the last run. A restart, a reload, disabling and enabling, and a save each register the
     // trigger again; a second entity in the trigger may still be armed. It claims neither.
     return {
-      reason: `Last ran at ${formatTime(summary.last_run.at, now)}. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.`,
+      reason: `Last ran at ${formatTime(summary.last_run.at, now)}. The definition this page loaded is set to run once, then stop until re-armed. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.`,
       short: 'may be spent',
     };
   }
@@ -491,7 +510,7 @@ export function nextFireView(summary, now = Date.now(), context = {}) {
       // publishes. Without the definition the console cannot tell them apart, so it says so.
       return {
         reason:
-          'It has no scheduled time. It runs when its event happens, unless it is execute_once and already ran; the extension does not publish whether it is spent.',
+          'It has no scheduled time. It runs when its event happens, unless it is set to run once, then stop until re-armed, and already ran; the extension does not publish whether it is spent.',
         short: 'on event',
       };
     }

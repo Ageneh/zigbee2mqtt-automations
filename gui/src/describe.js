@@ -359,7 +359,7 @@ function describeWebhookAction(action) {
  * @param {string} message the message the engine recorded
  * @returns {string|undefined} the sentence, or undefined when the message is not a webhook failure
  */
-function webhookFailureText(message) {
+export function webhookFailureText(message) {
   if (typeof message !== 'string' || !/webhook/i.test(message)) return undefined;
   const index = /action\[(\d+)\]/i.exec(message);
   const who = index === null ? '' : `Action ${Number(index[1]) + 1}: `;

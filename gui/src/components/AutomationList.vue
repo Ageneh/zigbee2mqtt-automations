@@ -82,6 +82,7 @@ export function createListActions({ api, props, state }) {
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
+import { keepFocusAcrossBusy } from '../dialogFocus.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import AutomationDetail from './AutomationDetail.vue';
 
@@ -134,7 +135,7 @@ const props = defineProps({
   expand: { type: String, default: undefined },
 });
 
-const emit = defineEmits(['open', 'create', 'focus-restored', 'changed', 'created', 'duplicate', 'expanded']);
+const emit = defineEmits(['open', 'create', 'focus-restored', 'changed', 'created', 'duplicate', 'expanded', 'toggle-requested']);
 
 // The shell supplies the state; the fallback keeps the component usable on its own and reads the
 // only two facts it has.
@@ -267,6 +268,26 @@ const errors = reactive({ ...props.toggleFeedback?.errors });
 const results = reactive({ ...props.toggleFeedback?.results });
 const { toggle } = createListActions({ api, props, state: { busy, errors, results } });
 
+// The row toggle disables its own button while the request runs, which drops the keyboard to
+// `<body>`; the watcher puts focus back on the row that pressed once the button is enabled again.
+keepFocusAcrossBusy(computed(() => Object.keys(busy).length > 0));
+
+/**
+ * Press the row's control: tell the shell which automation this console is about to write, so the
+ * state publish that follows is answered by the row and not repeated by the shell's live region.
+ *
+ * @param {Record<string, any>} automation the row's summary, as the extension published it
+ * @returns {void}
+ */
+function pressToggle(automation) {
+  emit('toggle-requested', { name: automation.name, active: automation.active !== true });
+  toggle(automation);
+}
+
+// The answer to Clear, which changes the count text and nothing a screen reader would announce on
+// its own. Cleared on the next keystroke so a later Clear speaks again.
+const filterNote = ref('');
+
 /**
  * The word the row's control offers: the opposite of what the automation is now.
  *
@@ -296,6 +317,7 @@ function toggleLabel(automation) {
  */
 function clearFilter() {
   filter.value = '';
+  filterNote.value = 'Filter cleared.';
   filterEl.value?.focus();
 }
 
@@ -396,7 +418,10 @@ function nextFireTitle(automation) {
         placeholder="Filter by name or entity"
         aria-label="Filter automations by name or entity"
         data-testid="automation-filter"
+        @input="filterNote = ''"
       />
+      <!-- Clear empties the field and changes only the count, which is not announced on its own. -->
+      <span class="fd-sr-only" role="status" data-testid="filter-announcement">{{ filterNote }}</span>
       <button
         v-if="automations.length > 0 && filter !== ''"
         class="fd-btn fd-btn--sm"
@@ -523,7 +548,7 @@ function nextFireTitle(automation) {
                   class="fd-btn fd-btn--sm fd-row-toggle"
                   :aria-label="toggleLabel(automation)"
                   :disabled="busy[automation.name] === true"
-                  @click="toggle(automation)"
+                  @click="pressToggle(automation)"
                 >{{ toggleVerb(automation) }}</button>
                 <!-- Where the person pressed: a refusal from the console's capabilities answer, or
                      the request's own failure. Either way the pill above stays as published. -->
@@ -594,6 +619,7 @@ function nextFireTitle(automation) {
                   @changed="emit('changed')"
                   @created="(name) => emit('created', name)"
                   @duplicate="(seed) => emit('duplicate', seed)"
+                  @toggle-requested="(write) => emit('toggle-requested', write)"
                 />
               </td>
             </tr>

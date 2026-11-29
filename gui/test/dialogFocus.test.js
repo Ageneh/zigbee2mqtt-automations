@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { nextTick, ref } from 'vue';
 import { enterDialog, escapeIntent, keepFocusAcrossBusy, setBackgroundInert, takeFocus, trapTab } from '../src/dialogFocus.js';
@@ -334,5 +335,21 @@ describe('escapeIntent', () => {
 
   it('asks before discarding unsaved work', () => {
     assert.equal(escapeIntent(true), 'confirm');
+  });
+});
+
+// W2-4: the helper only works where a component calls it. The shell already did for Reload; the
+// row toggle and the detail page's Test and Run disabled their own buttons without it, so focus
+// fell to `<body>`. These read the two components the way the stylesheet tests read styles.css.
+describe('busy controls keep the keyboard', () => {
+  const list = readFileSync(new URL('../src/components/AutomationList.vue', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('../src/components/AutomationDetail.vue', import.meta.url), 'utf8');
+
+  it('watches the row toggle busy flag in the list', () => {
+    assert.match(list, /keepFocusAcrossBusy\(computed\(\(\) => Object\.keys\(busy\)\.length > 0\)\)/);
+  });
+
+  it('watches the detail page busy flag, which Test, Run and Duplicate share', () => {
+    assert.match(detail, /keepFocusAcrossBusy\(busy\)/);
   });
 });

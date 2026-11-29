@@ -341,6 +341,9 @@ export function createDetailActions({ api, props, state }) {
     // still republishing, so reading `active` afterwards can describe the state from before the
     // press. A resolved request is the extension's acceptance of this direction.
     const turningOff = active.value;
+    // The page's own live region answers this press; tell the shell so its watcher does not speak
+    // the same change a second time.
+    emit('toggle-requested', { name: props.name, active: !turningOff });
     try {
       await (turningOff ? api.disable(props.name) : api.enable(props.name));
       await load();
@@ -445,7 +448,10 @@ export function createDetailActions({ api, props, state }) {
       })
       .catch((failure) => {
         // At the button rather than in the page banner: the Run section sits a screen below the top.
-        result.value = { control: 'run', place, kind: 'failed', text: `Run did not go through: ${failure.message}` };
+        // A failure the engine wrote can quote the webhook URL it called; `failureText` turns a
+        // webhook failure into the console's own sentence and redacts any URL still in the text.
+        const detail = failure?.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : (failure?.message ?? String(failure));
+        result.value = { control: 'run', place, kind: 'failed', text: `Run did not go through: ${failureText(detail, { devices: props.discovery?.devices })}` };
       })
       .finally(() => {
         busy.value = undefined;
@@ -675,10 +681,10 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, formatTime, humanise, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
-import { takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
+import { keepFocusAcrossBusy, takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
 const props = defineProps({
@@ -756,7 +762,7 @@ const props = defineProps({
   refusedRemoval: { type: String, default: undefined },
 });
 
-const emit = defineEmits(['back', 'changed', 'created', 'duplicate']);
+const emit = defineEmits(['back', 'changed', 'created', 'duplicate', 'toggle-requested']);
 
 const creating = computed(() => props.name === '');
 const definition = ref(
@@ -791,6 +797,9 @@ const headingRef = ref(undefined);
 // read or editor opens. It is its own slot rather than the page banner so it sits beside the button.
 const duplicateRefusal = ref(undefined);
 const busy = ref(undefined);
+// Test, Run and Duplicate disable their own button while the request runs, which drops the keyboard
+// to `<body>`; the watcher puts it back on the control that pressed.
+keepFocusAcrossBusy(busy);
 const savingEditor = ref(false);
 const editing = ref(creating.value);
 const confirming = ref(undefined);
@@ -1101,7 +1110,9 @@ function kindWord(kind) {
  * @returns {string} the same text, readable
  */
 function readable(text) {
-  return humanise(text, { devices: props.discovery?.devices });
+  // Every engine message the page prints goes through the one failure sentence, so a webhook URL in
+  // a run's refusal or a skipped action's reason is redacted here rather than on each surface.
+  return failureText(text, { devices: props.discovery?.devices });
 }
 
 /**
@@ -1463,7 +1474,7 @@ onMounted(load);
         <div v-if="!runResult" class="fd-note">
           Runs the actions now, without waiting for the trigger.
           <template v-if="executeOnce">
-            It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
+            It is set to run once, then stop until re-armed, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved.
           </template>
         </div>
         <!-- Same rule as Test: the run's answer is the surface a person is waiting on. -->

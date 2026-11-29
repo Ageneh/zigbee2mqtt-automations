@@ -109,6 +109,13 @@ describe('DefinitionEditor', () => {
     assert.match(html, /id="fd-editor-title"/);
   });
 
+  // W2-6: Add trigger / Add condition / Add action grow the form and move nothing a screen reader
+  // would hear. The region is mounted with the dialog, so the first Add changes an existing region.
+  it('mounts a live region that says which row Add produced', async () => {
+    const html = await render(components.DefinitionEditor, { name: 'x', definition: DEFINITION });
+    assert.match(html, /<span class="fd-sr-only" role="status" data-testid="editor-announcement">/);
+  });
+
   it('gives every control an accessible name (FIX-30)', async () => {
     const html = await render(components.DefinitionEditor, { name: 'x', definition: DEFINITION });
     const { labels, controls } = labelCoverage(html);

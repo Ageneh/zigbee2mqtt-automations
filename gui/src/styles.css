@@ -1204,16 +1204,26 @@ a {
     grid-template-rows: auto auto 1fr auto;
   }
 
-  /* One row that scrolls sideways rather than two rows stacked: at 44 px per target a wrapped bar
-     costs the height the first automation row needs. The status strip below already scrolls the
-     same way. */
+  /* The lens is four 44 px targets wide, which is more than a 390 px phone holds, so the strip
+     wraps inside the lens instead of scrolling: a clipped "Discovery" is a screen the person may
+     never find, and a sideways scroll with nothing to say it scrolls is not a way to find it. */
   .fd-side {
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     overflow-x: auto;
     border-right: 0;
     border-bottom: var(--fd-bw) solid var(--fd-line);
     padding: var(--fd-2) var(--fd-3);
+  }
+
+  .fd-lens {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .fd-lens .fd-nav {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 
   .fd-nav {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, formatTime, humanise, kindLabel, loadErrorSentence, recordFollowsPress, relative } from '../src/format.js';
+import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -328,5 +328,39 @@ describe('recordFollowsPress', () => {
 
   it('has nothing to accept when the summary carries no record', () => {
     assert.equal(recordFollowsPress({ last_run: { at: '2026-11-17T10:00:01.000Z' } }, undefined), false);
+  });
+});
+
+describe('failureText and lastErrorSentence', () => {
+  // A webhook id is a capability: the console promises never to print one whole, and the failure
+  // path is where the engine quotes it back. Both surfaces read this one sentence.
+  const WEBHOOK_FAILURE = {
+    kind: 'error',
+    message: 'action[1] webhook failed: HTTP 500 while calling http://homeassistant.local:8123/api/webhook/guest-mode-7f3a9c1e',
+  };
+
+  it('turns a webhook failure into the console sentence, with no URL', () => {
+    const text = lastErrorSentence({ last_error: WEBHOOK_FAILURE });
+    assert.equal(text, 'Action 2: the webhook did not answer (HTTP 500)');
+    assert.doesNotMatch(text, /guest-mode|https?:/);
+  });
+
+  it('redacts a URL quoted by any other failure', () => {
+    assert.equal(
+      failureText('could not reach http://homeassistant.local:8123/api/states/light.hall'),
+      'could not reach homeassistant.local:8123/api/states/…',
+    );
+  });
+
+  it('keeps the device vocabulary for a failure that names an entity', () => {
+    const devices = [{ friendly_name: 'Lamp', ieee_address: '0x00158d0001a2b3c4' }];
+    assert.equal(
+      failureText('action[0]: action entity #0x00158d0001a2b3c4# not found', { devices }),
+      'Action 1: action entity “Lamp” not found',
+    );
+  });
+
+  it('still says a late or missed trigger in the console words', () => {
+    assert.equal(lastErrorSentence({ last_error: { kind: 'missed' } }), 'The trigger did not run: it was skipped as missed.');
   });
 });
