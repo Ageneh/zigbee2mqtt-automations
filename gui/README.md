@@ -74,22 +74,32 @@ Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is re
 
 Reading is open; changing is not. Every route that changes something — create, overwrite, delete,
 enable, disable, run and test on automations; create, run and delete on scenes;
-`POST /api/discovery/permit_join`; `POST /api/reload` — answers `403` unless the request is
-authorized. `POST /api/automations/validate` writes nothing and stays open.
+`POST /api/discovery/permit_join`; `POST /api/reload`; `POST /api/grants` — answers `403` unless the
+request is authorized. `POST /api/automations/validate` writes nothing and stays open.
 
-A console opened without the token is read-only, and that is what a link is. A link gets forwarded
-and opened on someone else's device, so someone who opens the console from a plain address can open
-it, view everything and copy what they see, and cannot run a scene, run an automation or change
-anything. The console says so before a control is pressed: "You cannot change anything from this
-console — open it from the Home Assistant sidebar as an administrator." Nothing turns a bare link
-into a control — there is no grant, no scope and no expiry that lets a shared address act.
+A console opened from a bare address is read-only: it can open, view and copy, and it cannot run a
+scene, run an automation or change anything. It says so where a control is pressed: "You cannot
+change anything from this console — open it from the Home Assistant sidebar as an administrator."
 
-`GET /api/capabilities` answers `{canMutate}`, or `{canMutate: false, refusal}` with the sentence to
-show, from the same predicate the mutating routes apply, and it is a read route: a caller who may not
-mutate must be able to ask. The console reads it when the page loads and after every reconnect, so a
-destructive control can refuse where the person pressed instead of opening a dialog that ends in a
-`403`. Nothing is remembered across a page load, and a read that fails keeps the last answer: an
-unanswered re-check is not permission.
+**A handed-over link can run, and nothing else.** An administrator creates a grant from the console
+("Share run-only link"); the grant is a token carried in the link, its scope is `run` and nothing
+else, and it expires after one day. A console opened with one states up front that it is view-only
+apart from running, keeps Run live, and turns off edit, create, delete, enable/disable, test, pairing,
+save and reload. The server enforces the same scope: a run-only grant may call
+`POST /api/automations/:name/run` and `POST /api/scenes/:name/run`, every other mutating route answers
+`403` with "This link can only run automations and scenes — ask an administrator for a link that can
+edit.", and an expired or unknown grant answers `403` with "This link has expired or is no longer
+valid — ask an administrator for a new one." Grants live in memory: restarting the service forgets
+them, and their links then refuse with the expiry sentence. A grant is never logged, never rendered
+into a report, and never echoed in an error.
+
+`GET /api/capabilities` answers `{canMutate, canRun}`, or `{canMutate: false, canRun: false, refusal}`
+with the sentence to show, from the same predicate the mutating routes apply, and it is a read route:
+a caller who may not mutate must be able to ask. A valid run-only grant answers
+`{canMutate: false, canRun: true, runOnly: true, refusal}`. The console reads it when the page loads
+and after every reconnect, so a control can refuse where the person pressed instead of opening a
+dialog that ends in a `403`. Nothing is remembered across a page load, and a read that fails keeps the
+last answer: an unanswered re-check is not permission.
 
 Two things authorize a request, and nothing else does:
 
@@ -163,7 +173,9 @@ that packaging it needed no rewrite:
   same words as the automation page.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, the
   automations that read each device (and “not used by any automation” when none does), and a
-  pairing panel that opens and closes zigbee2mqtt's permit-join window.
+  pairing panel that opens and closes zigbee2mqtt's permit-join window. The page states in one line
+  that this console manages automations and scenes and does not read or toggle device state; a
+  device is switched in Home Assistant or Zigbee2MQTT.
 - **Event feed** — the live stream of triggers, failed conditions, runs, errors and a not-armed row
   for each sun event that does not happen today.
 - **Reload from disk** — re-reads `automations.yaml` and `scenes.yaml` in the extension. The

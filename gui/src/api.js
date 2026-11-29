@@ -2,14 +2,28 @@
 // build-time base URL.
 const base = new URL('./', document.baseURI);
 
+// A handed-over link carries its run-only grant in the query string. It is read once and sent as a
+// header on every API call, so the page never puts it in a URL the server logs and no error carries
+// it. An event stream cannot carry a header, but every event it delivers is a read.
+const grant = (() => {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return new URLSearchParams(window.location.search).get('grant') ?? undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
 /**
  * @param {string} path path below the app root
  * @param {RequestInit} [options] fetch options
  * @returns {Promise<unknown>} parsed JSON body
  */
 async function call(path, options = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (grant) headers['x-z2m-grant'] = grant;
   const response = await fetch(new URL(path, base), {
-    headers: { 'content-type': 'application/json' },
+    headers,
     ...options,
   });
   const text = await response.text();
@@ -36,6 +50,9 @@ export const api = {
   // only ending is the refusal. Nothing is remembered across a page load: a token can be set or
   // removed while the console is open, and the add-on can restart.
   capabilities: () => call('api/capabilities'),
+  // A run-only grant to hand over. The answer carries the token once; the console builds the link
+  // from it and never asks for it again.
+  createGrant: () => call('api/grants', { method: 'POST', body: '{}' }),
   list: () => call('api/automations'),
   read: (name) => call(`api/automations/${encode(name)}`),
   save: (name, definition, expectedHash) =>

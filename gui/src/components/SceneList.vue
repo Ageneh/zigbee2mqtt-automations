@@ -1,7 +1,7 @@
 <script>
 import { describeAction } from '../describe.js';
 import { displayText, errorIsCurrent, errorKind, humanise, recordFollowsPress, SCENE_STALE_WRITE_SENTENCE, staleWriteRefusal } from '../format.js';
-import { decideRemove, mutationRefusal, REMOVE_REFUSAL } from '../authorization.js';
+import { decideRemove, mutationRefusal, REMOVE_REFUSAL, runRefusal } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
 /**
@@ -165,6 +165,10 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and the page behaves as it
   // always has.
   canMutate: { type: Boolean, default: undefined },
+  // Whether this caller may run a scene. A handed-over link may run and nothing else.
+  canRun: { type: Boolean, default: undefined },
+  // A run-only console turns its edit controls off; the shell states the reason once.
+  viewOnly: { type: Boolean, default: false },
   // The sentence the server refuses a change with, as the capabilities answer carried it, so the
   // refusal shown before the dialog and the one a refused request would send are one wording.
   refusal: { type: String, default: '' },
@@ -374,7 +378,7 @@ function lastRunText(summary) {
 async function run(name) {
   // A caller who cannot change anything is told so on the card they pressed, and nothing is sent:
   // the page-level banner can sit far above the card and says nothing about this press.
-  const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+  const refusal = runRefusal({ canRun: props.canRun, canMutate: props.canMutate, refusal: props.refusal });
   if (refusal !== undefined) {
     runResult.value = undefined;
     runProblem.value = { name, kind: 'refusal', message: `Nothing ran. ${refusal}` };
@@ -605,7 +609,7 @@ onBeforeUnmount(() => {
       <h1 class="fd-title">Scenes</h1>
       <span class="fd-pill">{{ scenes.length }}</span>
       <span class="fd-spacer" />
-      <button class="fd-btn fd-btn--sm fd-btn--primary" :disabled="busy" @click="startNew">New scene</button>
+      <button class="fd-btn fd-btn--sm fd-btn--primary" :disabled="busy || viewOnly" @click="startNew">New scene</button>
     </div>
 
     <!-- The boundary the product owes a person before they hunt for a light switch: this console
@@ -639,8 +643,8 @@ onBeforeUnmount(() => {
             @click="run(name)"
           >Run</button>
           <template v-if="entriesState === 'loaded'">
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
-            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
+            <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
+            <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy || viewOnly" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
         </div>
         <!-- Where the person pressed: the answer sits directly under the row's controls, not at the
