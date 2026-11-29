@@ -64,7 +64,8 @@ A request may change something in exactly one of three ways.
    mutating route answers `403` with _This link can only run automations and scenes — ask an
    administrator for a link that can edit._, and an expired or unknown grant answers `403` with _This
    link has expired or is no longer valid — ask an administrator for a new one._ Grants live in
-   memory, so restarting the add-on forgets them.
+   memory, so restarting the add-on forgets them, and an administrator can revoke a forwarded link
+   before then (`DELETE /api/grants/:id`).
 
 Anything else gets `403` with this sentence: _This request is not allowed to change anything. Open
 the console from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer

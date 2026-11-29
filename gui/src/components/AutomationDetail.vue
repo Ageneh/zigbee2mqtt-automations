@@ -839,7 +839,10 @@ const removalRefused = ref(Boolean(props.refusedRemoval));
 const refusalSentence = ref(props.refusedRemoval);
 const refusedToChange = computed(() => removalRefused.value && props.canMutate !== true);
 const removeRefusal = computed(() => (refusedToChange.value ? refusalSentence.value || props.refusal || REMOVE_REFUSAL : undefined));
-const honourConditions = ref(false);
+// Run honours the automation's own conditions unless the person running it says otherwise: a rule
+// written to water only when the soil is dry must not water because someone pressed Run. Unchecking
+// the box below is the deliberate "run anyway", and a run-only console is not offered that choice.
+const honourConditions = ref(true);
 const showJson = ref(props.showJson);
 // The dump is the one screen that would print a webhook URL whole, id included. Every other surface
 // redacts it through `webhookTarget`, so the text of the dump is redacted the same way before it is
@@ -1524,7 +1527,7 @@ onMounted(load);
         <div class="fd-row">
           <h3 class="fd-subtitle">Run</h3>
           <span class="fd-spacer" />
-          <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
+          <label v-if="!viewOnly" class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
           <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run('panel')">Run now</button>
         </div>
         <!-- The answer to this button, beside it. A refused run, or one the console could not send,

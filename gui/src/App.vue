@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { activeChangeSentences, activeStates, announce, announcement, sceneRunKey, sceneRunSentence } from './announce.js';
-import { api, subscribe } from './api.js';
+import { api, onGrantExpired, subscribe } from './api.js';
 import { viewOnlyNotice } from './authorization.js';
 import { keepFocusAcrossBusy } from './dialogFocus.js';
 import { displayText, engineZone, formatTime, isStaleListState } from './format.js';
@@ -72,6 +72,8 @@ const capabilities = ref(undefined);
 // press-time refusal.
 const viewOnly = computed(() => viewOnlyNotice(capabilities.value) !== undefined);
 const viewOnlyText = computed(() => viewOnlyNotice(capabilities.value));
+// The sentence a link that expired while the page was open shows, before anything is pressed.
+const expiredText = computed(() => (capabilities.value?.code === 'grant_expired' ? capabilities.value.refusal : undefined));
 // The run-only link an administrator just created. The token lives in this value and nowhere else:
 // it is shown once for handing over, never written to a report or a log.
 const shareLink = ref(undefined);
@@ -238,9 +240,31 @@ async function shareRunOnly() {
   try {
     const grant = await api.createGrant();
     shareLink.value = {
+      id: grant.id,
       url: new URL(`?grant=${encodeURIComponent(grant.token)}`, document.baseURI).href,
       expiresAt: grant.expires_at,
     };
+  } catch (failure) {
+    shareError.value = failure.message;
+  } finally {
+    shareBusy.value = false;
+  }
+}
+
+/**
+ * Take back the run-only link this console just created, so a forwarded copy stops working before
+ * its expiry.
+ *
+ * @returns {Promise<void>} settles when the grant is gone or the failure is shown
+ */
+async function revokeShared() {
+  if (!shareLink.value) return;
+  shareBusy.value = true;
+  shareError.value = undefined;
+  try {
+    await api.revokeGrant(shareLink.value.id);
+    shareLink.value = undefined;
+    announce('Run-only link revoked.');
   } catch (failure) {
     shareError.value = failure.message;
   } finally {
@@ -393,6 +417,9 @@ onMounted(() => {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshClockWhenVisible);
   // `startShell` opens the live stream before it awaits the initial bodies, so a slow link resolves
   // to the loading sentence instead of "broker offline" and then "has not published".
+  // A run refused because the grant died re-asks what this page may do, so the banner and the
+  // controls correct themselves at the first refused press rather than at the next reconnect.
+  onGrantExpired(() => void shell?.loadCapabilities());
   shell = startShell({
     state,
     discovery,
@@ -412,6 +439,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   // The shell owns the stream and any pending reconnect, so one call ends both.
   shell?.dispose();
+  onGrantExpired(undefined);
   clearInterval(clockTimer);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshClockWhenVisible);
   // The view title belongs to this screen; a tab that outlives the unmount must not keep it.
@@ -510,10 +538,16 @@ onBeforeUnmount(() => {
       <div v-if="viewOnly" class="fd-panel fd-panel--warn" data-testid="run-only-banner" role="status">
         {{ viewOnlyText }}
       </div>
+      <div v-else-if="expiredText" class="fd-panel fd-panel--warn" data-testid="grant-expired-banner" role="status">
+        {{ expiredText }}
+      </div>
       <div v-if="shareError" class="fd-error" role="alert">{{ shareError }}</div>
       <div v-if="shareLink" class="fd-panel" data-testid="run-only-link">
         <div class="fd-note">Anyone with this link can run automations and scenes until {{ formatTime(shareLink.expiresAt) }}. It cannot change anything else.</div>
-        <input class="fd-input fd-input--mono" readonly :value="shareLink.url" data-testid="run-only-link-url" aria-label="Run-only link" />
+        <div class="fd-row">
+          <input class="fd-input fd-input--mono" readonly :value="shareLink.url" data-testid="run-only-link-url" aria-label="Run-only link" />
+          <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="shareBusy" data-testid="revoke-run-only" @click="revokeShared">Revoke</button>
+        </div>
       </div>
       <!-- Where the skip link lands. It sits inside `<main>` rather than on it because the shell's
            `<main>` markup is asserted verbatim elsewhere; `tabindex="-1"` takes the focus without

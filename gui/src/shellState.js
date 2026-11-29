@@ -169,7 +169,7 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {number} [graceMs] how long silence counts as loading before it counts as offline
  * @param {number} [reconnectBaseMs] the first wait before a stopped stream is re-opened
  * @param {number} [reconnectMaxMs] the longest that wait may grow to
- * @returns {{ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>, dispose: () => void}} the first load, the refresh entry points, and the teardown
+ * @returns {{ready: Promise<unknown>, loadState: () => Promise<void>, loadDiscovery: () => Promise<void>, loadCapabilities: () => Promise<void>, dispose: () => void}} the first load, the refresh entry points, and the teardown
  */
 export function startShell({
   state,
@@ -374,7 +374,7 @@ export function startShell({
     clearTimeout(reconnectTimer);
     source?.close();
   };
-  return { ready, loadState, loadDiscovery, dispose };
+  return { ready, loadState, loadDiscovery, loadCapabilities, dispose };
 }
 
 /**

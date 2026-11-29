@@ -51,6 +51,10 @@ export const RUN_ONLY_REFUSAL =
   'This link can only run automations and scenes — ask an administrator for a link that can edit.';
 export const EXPIRED_GRANT_REFUSAL = 'This link has expired or is no longer valid — ask an administrator for a new one.';
 
+// The machine code an expired-grant refusal carries, so the console can tell it from every other
+// refusal by a stable string and re-ask what it may do. An English sentence is not a discriminator.
+const GRANT_EXPIRED_CODE = 'grant_expired';
+
 // The longest single path segment the console answers. A name it serves is a person's own, so the
 // limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
 const MAX_SEGMENT_LENGTH = 512;
@@ -92,7 +96,8 @@ class BadRequestError extends Error {
  */
 export function createApp({ config, bridge, distDir, now = Date.now }) {
   // Live grants, keyed by the SHA-256 of their token so the plain token is never held in a map that
-  // could be printed. An entry is dropped the first time it is met past its expiry.
+  // could be printed. Each holds its expiry and the id an administrator revokes it by; an entry is
+  // dropped the first time it is met past its expiry.
   const grants = new Map();
   const server = http.createServer((request, response) => {
     handle(request, response).catch((error) => {
@@ -188,14 +193,14 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
    * @param {URL} url parsed request URL
    * @param {string} method HTTP method
    * @param {string[]} segments decoded path segments below /api
-   * @returns {{allow: boolean, error?: string}} the decision
+   * @returns {{allow: boolean, error?: string, code?: string}} the decision
    */
   function mutationDecision(request, url, method, segments) {
     if (!isMutation(method, segments)) return { allow: true };
     if (mayMutate(request)) return { allow: true };
     const grant = presentedGrant(request, url);
     if (grant === undefined) return { allow: false, error: MUTATION_REFUSAL };
-    if (!grant.valid) return { allow: false, error: EXPIRED_GRANT_REFUSAL };
+    if (!grant.valid) return { allow: false, error: EXPIRED_GRANT_REFUSAL, code: GRANT_EXPIRED_CODE };
     if (isRunRoute(method, segments)) return { allow: true };
     return { allow: false, error: RUN_ONLY_REFUSAL };
   }
@@ -213,9 +218,9 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
     const token = typeof header === 'string' && header.trim() !== '' ? header.trim() : url.searchParams.get('grant');
     if (typeof token !== 'string' || token === '') return undefined;
     const key = createHash('sha256').update(token).digest('hex');
-    const expiresAt = grants.get(key);
-    if (expiresAt === undefined) return { valid: false };
-    if (expiresAt <= now()) {
+    const entry = grants.get(key);
+    if (entry === undefined) return { valid: false };
+    if (entry.expiresAt <= now()) {
       grants.delete(key);
       return { valid: false };
     }
@@ -224,16 +229,18 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
 
   /**
    * Issue a run-only grant. The token is returned once, in the creation answer; only its hash is
-   * kept, so a restart forgets it and the link refuses with the expiry sentence.
+   * kept, so a restart forgets it and the link refuses with the expiry sentence. The id is what an
+   * administrator revokes the grant by, so a forwarded link can be taken back before it expires.
    *
    * @param {number} ttlSeconds lifetime in seconds
-   * @returns {{token: string, scope: string, expires_at: string}} the grant to hand over
+   * @returns {{token: string, id: string, scope: string, expires_at: string}} the grant to hand over
    */
   function issueGrant(ttlSeconds) {
     const token = randomBytes(32).toString('base64url');
+    const id = randomBytes(9).toString('hex');
     const expiresAt = now() + ttlSeconds * 1000;
-    grants.set(createHash('sha256').update(token).digest('hex'), expiresAt);
-    return { token, scope: GRANT_SCOPE_RUN, expires_at: new Date(expiresAt).toISOString() };
+    grants.set(createHash('sha256').update(token).digest('hex'), { expiresAt, id });
+    return { token, id, scope: GRANT_SCOPE_RUN, expires_at: new Date(expiresAt).toISOString() };
   }
 
   /**
@@ -257,7 +264,7 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
       if (!decision.allow) {
         // Refused before the body is read, so a refused caller never reaches the bridge.
         request.resume();
-        sendJson(response, 403, { error: decision.error });
+        sendJson(response, 403, decision.code === undefined ? { error: decision.error } : { error: decision.error, code: decision.code });
         return;
       }
       if (segments[0] === 'health' && method === 'GET') {
@@ -310,7 +317,13 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
           sendJson(response, 200, { canMutate: false, canRun: true, runOnly: true, refusal: RUN_ONLY_REFUSAL });
           return;
         }
-        sendJson(response, 200, { canMutate: false, canRun: false, refusal: grant === undefined ? MUTATION_REFUSAL : EXPIRED_GRANT_REFUSAL });
+        if (grant === undefined) {
+          sendJson(response, 200, { canMutate: false, canRun: false, refusal: MUTATION_REFUSAL });
+          return;
+        }
+        // The code lets the console tell an expired link from a bare address, so it can say so up
+        // front after a mid-session expiry rather than only when a control is pressed.
+        sendJson(response, 200, { canMutate: false, canRun: false, refusal: EXPIRED_GRANT_REFUSAL, code: GRANT_EXPIRED_CODE });
         return;
       }
       if (segments[0] === 'grants' && method === 'POST') {
@@ -323,6 +336,18 @@ export function createApp({ config, bridge, distDir, now = Date.now }) {
           return;
         }
         sendJson(response, 201, issueGrant(ttl));
+        return;
+      }
+      if (segments[0] === 'grants' && segments.length === 2 && method === 'DELETE') {
+        // Revoking is itself a mutation, so the gate above has already refused everyone but an
+        // administrator. The token is never named here: the id is enough to find the grant.
+        const revoked = [...grants.entries()].find(([, entry]) => entry.id === segments[1]);
+        if (revoked === undefined) {
+          sendJson(response, 404, { error: 'unknown grant' });
+          return;
+        }
+        grants.delete(revoked[0]);
+        sendJson(response, 200, { revoked: true });
         return;
       }
       if (segments[0] === 'history' && method === 'GET') {

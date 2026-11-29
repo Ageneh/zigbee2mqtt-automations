@@ -74,8 +74,8 @@ Environment first, then `<configDir>/gui.json`, then the defaults. Nothing is re
 
 Reading is open; changing is not. Every route that changes something — create, overwrite, delete,
 enable, disable, run and test on automations; create, run and delete on scenes;
-`POST /api/discovery/permit_join`; `POST /api/reload`; `POST /api/grants` — answers `403` unless the
-request is authorized. `POST /api/automations/validate` writes nothing and stays open.
+`POST /api/discovery/permit_join`; `POST /api/reload`; `POST /api/grants` and
+`DELETE /api/grants/:id` — answers `403` unless the request is authorized. `POST /api/automations/validate` writes nothing and stays open.
 
 A console opened from a bare address is read-only: it can open, view and copy, and it cannot run a
 scene, run an automation or change anything. It says so where a control is pressed: "You cannot
@@ -83,7 +83,9 @@ change anything from this console — open it from the Home Assistant sidebar as
 
 **A handed-over link can run, and nothing else.** An administrator creates a grant from the console
 ("Share run-only link"); the grant is a token carried in the link, its scope is `run` and nothing
-else, and it expires after one day. A console opened with one states up front that it is view-only
+else, and it expires after one day. The console removes the token from the address bar and the
+history entry as soon as it reads it, and the administrator can revoke a forwarded link before it
+expires: the creation answer carries an id, and `DELETE /api/grants/:id` drops the grant. A console opened with one states up front that it is view-only
 apart from running, keeps Run live, and turns off edit, create, delete, enable/disable, test, pairing,
 save and reload. The server enforces the same scope: a run-only grant may call
 `POST /api/automations/:name/run` and `POST /api/scenes/:name/run`, every other mutating route answers
@@ -91,7 +93,8 @@ save and reload. The server enforces the same scope: a run-only grant may call
 edit.", and an expired or unknown grant answers `403` with "This link has expired or is no longer
 valid — ask an administrator for a new one." Grants live in memory: restarting the service forgets
 them, and their links then refuse with the expiry sentence. A grant is never logged, never rendered
-into a report, and never echoed in an error.
+into a report, and never echoed in an error. A run-only link still reads everything a view does,
+including every automation definition and any webhook URL it holds; it only cannot change them.
 
 `GET /api/capabilities` answers `{canMutate, canRun}`, or `{canMutate: false, canRun: false, refusal}`
 with the sentence to show, from the same predicate the mutating routes apply, and it is a read route:

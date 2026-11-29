@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
@@ -64,6 +65,15 @@ describe('an automation on a run-only link', () => {
       assert.ok(disabled(html, label), `${label} is off`);
     }
     assert.ok(disabled(html, 'Disable') || disabled(html, 'Enable'), 'the enable toggle is off');
+    assert.doesNotMatch(html, /honour conditions/, 'a handed-over link cannot turn the guard off');
+  });
+
+  it('sends honour_conditions true unless an administrator unchecks it', async () => {
+    // Run honours the automation's own conditions by default: a rule written to water only when the
+    // soil is dry must not water because someone pressed Run. The box is the deliberate "run anyway",
+    // and it is absent on a run-only link (asserted above).
+    const source = await readFile(new URL('../src/components/AutomationDetail.vue', import.meta.url), 'utf8');
+    assert.match(source, /const honourConditions = ref\(true\)/);
   });
 });
 

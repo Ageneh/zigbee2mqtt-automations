@@ -28,6 +28,7 @@ const OTHER_MUTATIONS = [
   { name: 'open the pairing window', method: 'POST', path: '/api/discovery/permit_join', body: { time: 60 } },
   { name: 'reload from disk', method: 'POST', path: '/api/reload', body: {} },
   { name: 'create a grant', method: 'POST', path: '/api/grants', body: {} },
+  { name: 'revoke a grant', method: 'DELETE', path: '/api/grants/whatever', body: {} },
 ];
 
 const RUN_ROUTES = [
@@ -105,11 +106,12 @@ after(async () => {
 });
 
 describe('a grant is created by the administrator, with a scope and an expiry', () => {
-  it('answers with a token, the run scope and an expiry, and never with the token in a refusal', async () => {
+  it('answers with a token, an id, the run scope and an expiry, and never with the token in a refusal', async () => {
     const grant = await newGrant();
     assert.equal(grant.scope, 'run');
     assert.equal(typeof grant.token, 'string');
     assert.ok(grant.token.length >= 32, 'a token that resists guessing');
+    assert.match(grant.id, /^[0-9a-f]{18}$/, 'the id an administrator revokes by');
     const expiresAt = Date.parse(grant.expires_at);
     assert.equal(expiresAt, clock + 24 * 60 * 60 * 1000, 'default lifetime is one day');
   });
@@ -152,6 +154,36 @@ describe('a run-only grant runs, and nothing else', () => {
   }
 });
 
+describe('an administrator can revoke a forwarded link', () => {
+  it('drops the grant, and the token is then refused with the expiry sentence', async () => {
+    const { token, id } = await newGrant();
+    calls.length = 0;
+    assert.equal((await call(RUN_ROUTES[0], { 'x-z2m-grant': token })).status, 200, 'the link works first');
+
+    const revoked = await call({ method: 'DELETE', path: `/api/grants/${id}`, body: {} }, ADMIN);
+    assert.equal(revoked.status, 200);
+    assert.deepEqual(await revoked.json(), { revoked: true });
+
+    calls.length = 0;
+    const refused = await call(RUN_ROUTES[0], { 'x-z2m-grant': token });
+    assert.equal(refused.status, 403);
+    assert.equal((await refused.json()).error, EXPIRED_GRANT_REFUSAL);
+    assert.deepEqual(calls, []);
+  });
+
+  it('answers 404 for an id nobody holds', async () => {
+    const response = await call({ method: 'DELETE', path: '/api/grants/000000000000000000', body: {} }, ADMIN);
+    assert.equal(response.status, 404);
+  });
+
+  it('is refused to the grant itself, which may only run', async () => {
+    const { token, id } = await newGrant();
+    const response = await call({ method: 'DELETE', path: `/api/grants/${id}`, body: {} }, { 'x-z2m-grant': token });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error, RUN_ONLY_REFUSAL);
+  });
+});
+
 describe('a grant expires', () => {
   it('refuses a run once its expiry has passed, naming the expiry', async () => {
     const { token, expires_at } = await newGrant(60);
@@ -159,9 +191,10 @@ describe('a grant expires', () => {
     calls.length = 0;
     const response = await call(RUN_ROUTES[0], { 'x-z2m-grant': token });
     assert.equal(response.status, 403);
-    const { error } = await response.json();
-    assert.equal(error, EXPIRED_GRANT_REFUSAL);
-    assert.match(error, /expired/, 'the sentence names the expiry');
+    const body = await response.json();
+    assert.equal(body.error, EXPIRED_GRANT_REFUSAL);
+    assert.match(body.error, /expired/, 'the sentence names the expiry');
+    assert.equal(body.code, 'grant_expired', 'a stable code the console can act on');
     assert.deepEqual(calls, []);
   });
 
@@ -193,6 +226,7 @@ describe('the console asks what it may do, and is told before anything is presse
     const answer = await (await fetch(`${origin}/api/capabilities`, { headers: { 'x-z2m-grant': token } })).json();
     assert.equal(answer.canRun, false);
     assert.equal(answer.refusal, EXPIRED_GRANT_REFUSAL);
+    assert.equal(answer.code, 'grant_expired');
   });
 
   it('still lets a run-only caller read every read route', async () => {
