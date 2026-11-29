@@ -114,10 +114,11 @@ the token set in Z2M_GUI_TOKEN."
 ## Home Assistant add-on
 
 The add-on is packaged at the repository root (`config.yaml`, `repository.yaml`, `run.sh`,
-`Dockerfile`). The add-on is published on the author's home network, at
-`https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`; that `.lan` address resolves only
-inside that network, so installing from anywhere else is not supported. On that network, add it as a
-custom repository in the Home Assistant add-on store and install it from there. `ADDON.md`
+`Dockerfile`). The add-on is reachable from the author's home network only, at `192.168.178.20`;
+the repository URL is `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, a `.lan`
+address that resolves to `192.168.178.20` only inside that network, so installing from anywhere else
+is not supported. On that network, add it as a custom repository in the Home Assistant add-on store
+and install it from there. `ADDON.md`
 records the steps. The console itself, documented above, runs without it. The service was built so
 that packaging it needed no rewrite:
 

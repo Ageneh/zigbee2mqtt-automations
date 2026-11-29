@@ -1,11 +1,12 @@
 # z2auto console as a Home Assistant add-on
 
-**This repository is published on the author's home network only, and installing the add-on from
-outside that network is not supported.** The repository URL is
+**This repository is reachable from the author's home network only, at `192.168.178.20`, and
+installing the add-on from outside that network is not supported.** The repository URL is
 `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, and `repository.yaml` at its root
-declares it to the Home Assistant Supervisor. `bugglez.lan` is a `.lan` name that resolves only
-inside that network, so the Supervisor reaches this repository only from there. On that network no
-credentials are needed: the repository and its raw files are readable anonymously over HTTPS.
+declares it to the Home Assistant Supervisor. `bugglez.lan` is a `.lan` name that resolves to
+`192.168.178.20` only inside that network, so the Supervisor reaches this repository only from
+there. On that network no credentials are needed: the repository and its raw files are readable
+anonymously over HTTPS.
 
 This repository is a single-add-on Home Assistant repository: `repository.yaml`, `config.yaml`,
 `run.sh` and `Dockerfile` live at the root, so the Supervisor can build the console image with the
@@ -13,8 +14,9 @@ repository root as its Docker context.
 
 ## Installing it
 
-These steps work from a Home Assistant host on the same home network; the `.lan` address does not
-resolve from anywhere else, so step 3 fails from outside it.
+These steps work from a Home Assistant host on the same home network, the network where the forge is
+at `192.168.178.20`; the `.lan` address does not resolve from anywhere else, so step 3 fails from
+outside it.
 
 1. In Home Assistant, open **Settings → Add-ons → Add-on store**.
 2. Open the ⋮ menu (top right) and choose **Repositories**.
@@ -25,9 +27,6 @@ resolve from anywhere else, so step 3 fails from outside it.
 The add-on is ingress-only: it appears in the sidebar and publishes no host port. This install path
 has not been exercised against a live Home Assistant Supervisor; see the note at the end of this
 file.
-
-Whether the add-on is ever published at a URL reachable from outside this network is an **open
-question, not a plan**: publishing it is outward-facing and waits on the captain's explicit word.
 
 ## Who can change things
 
@@ -126,7 +125,7 @@ the same JSON the Supervisor writes:
 
 ## What is verified
 
-On the home network, `repository.yaml` is served anonymously at
+On the home network, at `192.168.178.20`, `repository.yaml` is served anonymously at
 `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations/raw/branch/master/repository.yaml`, and
 the repository clones over HTTPS with no token and no SSH key. That is the whole of what was
 checked; it was not checked from outside that network, where the name does not resolve.
