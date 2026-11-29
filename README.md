@@ -103,6 +103,8 @@ The MQTT topics keep their original names, `zigbee2mqtt-automations` and `zigbee
 
 A separate web console lives in `gui/`. It is a small Node service plus a Vue frontend; it never runs inside zigbee2mqtt and talks to the extension over MQTT. See [gui/README.md](gui/README.md) to run it and to configure it.
 
+A console opened without the token is read-only: it can open, view and copy, and it cannot run a scene, run an automation or change anything. A shared link is a view, not a control. [gui/README.md](gui/README.md#access-control) has the access model.
+
 Switching a device is Home Assistant's job, not this console's. The console writes, tests and runs automations and scenes; it has no control that turns a light, a plug or a cover on or off. To switch something now, use the device's control in Home Assistant.
 
 The extension exposes the console's topic contract under your `base_topic`:

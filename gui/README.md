@@ -77,6 +77,13 @@ enable, disable, run and test on automations; create, run and delete on scenes;
 `POST /api/discovery/permit_join`; `POST /api/reload` — answers `403` unless the request is
 authorized. `POST /api/automations/validate` writes nothing and stays open.
 
+A console opened without the token is read-only, and that is what a link is. A link gets forwarded
+and opened on someone else's device, so someone who opens the console from a plain address can open
+it, view everything and copy what they see, and cannot run a scene, run an automation or change
+anything. The console says so before a control is pressed: "You cannot change anything from this
+console — open it from the Home Assistant sidebar as an administrator." Nothing turns a bare link
+into a control — there is no grant, no scope and no expiry that lets a shared address act.
+
 `GET /api/capabilities` answers `{canMutate}`, or `{canMutate: false, refusal}` with the sentence to
 show, from the same predicate the mutating routes apply, and it is a read route: a caller who may not
 mutate must be able to ask. The console reads it when the page loads and after every reconnect, so a
