@@ -14,6 +14,7 @@ import {
   actionKindOf,
   actionTargetMessage,
   buildDefinition,
+  buildSceneEntry,
   canonical,
   definitionRows,
   conditionKindOf,
@@ -21,9 +22,11 @@ import {
   fieldsForRow,
   firstActionWithoutTarget,
   fromRow,
+  parsePayload,
   parseScalar,
   rowKeys,
   rowsChanged,
+  sceneEntryKind,
   sceneNameTaken,
   sceneRows,
   toList,
@@ -391,11 +394,76 @@ describe('scene rows (FIX-11)', () => {
   });
 
   it('turns entries into rows, defaulting a missing payload', () => {
-    assert.deepEqual(sceneRows([{ entity: 'lamp', payload: 'turn_on' }]), [{ entity: 'lamp', payload: 'turn_on' }]);
-    assert.deepEqual(sceneRows([{ entity: 'lamp' }]), [{ entity: 'lamp', payload: 'turn_on' }]);
-    assert.deepEqual(sceneRows([{ entity: 'lamp', payload: { brightness: 40 } }]), [
-      { entity: 'lamp', payload: JSON.stringify({ brightness: 40 }, null, 2) },
+    assert.deepEqual(sceneRows([{ entity: 'lamp', payload: 'turn_on' }]), [
+      { kind: 'entity', entity: 'lamp', payload: 'turn_on', scene: '', webhook: '', method: 'POST', timeout: '', turnOffAfter: '', logger: '', source: { entity: 'lamp', payload: 'turn_on' } },
     ]);
+    assert.deepEqual(sceneRows([{ entity: 'lamp' }]), [
+      { kind: 'entity', entity: 'lamp', payload: 'turn_on', scene: '', webhook: '', method: 'POST', timeout: '', turnOffAfter: '', logger: '', source: { entity: 'lamp' } },
+    ]);
+    assert.deepEqual(sceneRows([{ entity: 'lamp', payload: { brightness: 40 } }]), [
+      { kind: 'entity', entity: 'lamp', payload: JSON.stringify({ brightness: 40 }, null, 2), scene: '', webhook: '', method: 'POST', timeout: '', turnOffAfter: '', logger: '', source: { entity: 'lamp', payload: { brightness: 40 } } },
+    ]);
+  });
+});
+
+describe('a scene editor round trip keeps every kind of entry (F2)', () => {
+  /**
+   * Save what the editor would save: each row rebuilt with its payload parsed, the way
+   * `SceneList.saveEditor` does it.
+   *
+   * @param {Array<Record<string, any>>} entries the scene as the extension returned it
+   * @returns {Array<Record<string, unknown>>} the entries a save would write
+   */
+  function saved(entries) {
+    return sceneRows(entries).map((row) => buildSceneEntry(row, parsePayload(row.payload)));
+  }
+
+  it('reads the shape each entry has, in the engine order', () => {
+    assert.equal(sceneEntryKind({ entity: 'lamp', payload: 'turn_on' }), 'entity');
+    assert.equal(sceneEntryKind({ scene: 'Movie night' }), 'scene');
+    assert.equal(sceneEntryKind({ webhook: 'https://example.test/hook' }), 'webhook');
+    assert.equal(sceneEntryKind({ payload: 'turn_on' }), undefined);
+    assert.equal(sceneEntryKind(undefined), undefined);
+  });
+
+  it('saves a device entry unchanged', () => {
+    const entries = [{ entity: 'lamp_hall', payload: { state: 'ON', brightness: 140 } }];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('saves a nested scene unchanged', () => {
+    const entries = [{ scene: 'Movie night' }];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('saves a webhook entry unchanged, method and timeout included', () => {
+    const entries = [{ webhook: 'https://homeassistant.local:8123/api/webhook/abc', method: 'GET', timeout: 10 }];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('saves a delayed turn-off and a log level unchanged', () => {
+    const entries = [{ entity: 'lamp_hall', payload: 'turn_on', turn_off_after: 30, logger: 'warning' }];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('saves a key the editor has no control for, byte for byte', () => {
+    const entries = [{ entity: 'lamp_hall', payload: 'turn_on', description: 'porch, hand-written' }];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('keeps every kind of entry when the scene also holds one it is editing', () => {
+    const entries = [
+      { entity: 'lamp_hall', payload: 'turn_on' },
+      { scene: 'Movie night' },
+      { webhook: 'https://example.test/hook' },
+      { entity: 'lamp_kitchen', payload: 'turn_off', turn_off_after: 5, logger: 'info' },
+    ];
+    assert.deepEqual(saved(entries), entries);
+  });
+
+  it('writes only the fields the chosen shape carries, so switching a row never names two things', () => {
+    const row = { kind: 'scene', entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' }, scene: 'Movie night', webhook: '', method: 'POST', timeout: '', turnOffAfter: '', logger: '', source: { entity: 'lamp_hall', payload: 'turn_on' } };
+    assert.deepEqual(buildSceneEntry(row, 'turn_on'), { scene: 'Movie night' });
   });
 });
 

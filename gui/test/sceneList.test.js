@@ -125,6 +125,20 @@ describe('SceneList', () => {
     }
   });
 
+  // F2: the editor can set a log level on a device entry, so the card says it too; otherwise a
+  // person could not see the fourth kind of entry a scene holds.
+  it('names a device entry’s log level and delayed turn-off (F2)', () => {
+    const described = components.describeEntry({ entity: 'lamp_hall', payload: 'turn_on', turn_off_after: 30, logger: 'warning' });
+    assert.equal(described.identifier, 'lamp_hall');
+    assert.deepEqual(
+      described.parts.filter((part) => part.key === 'turn off after' || part.key === 'log level'),
+      [
+        { key: 'turn off after', value: '30 s' },
+        { key: 'log level', value: 'warning' },
+      ],
+    );
+  });
+
   // A webhook entry names no device, but it is a runnable scene entry, so the card must describe
   // it as one instead of calling it a blank.
   it('describes a webhook scene entry as a webhook', () => {
@@ -199,18 +213,37 @@ describe('SceneList', () => {
     assert.match(html, /brightness/);
   });
 
-  // F2: the editor writes device entries only, and the engine accepts more shapes than that. One
-  // visible sentence names the shapes it cannot author, so nobody saves a scene that loses them.
-  it('names the scene entry kinds this editor cannot write (F2)', async () => {
+  // F2: the engine accepts three shapes of scene entry, and a device entry can also carry a delayed
+  // turn-off and a log level. The editor can author all of them, so no entry is dropped on a save
+  // and there is no "this editor cannot do that" sentence left to mislead anyone.
+  it('offers every kind of entry the engine accepts (F2)', async () => {
     const html = await render(components.SceneList, {
-      scenes: ['evening'],
+      scenes: ['evening', 'Movie night'],
       draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
     });
-    assert.match(html, /data-testid="scene-editor-limits"/);
-    assert.match(html, /nested scene/);
-    assert.match(html, /webhook/);
-    assert.match(html, /delayed turn-off/);
+    for (const kind of ['Device', 'Scene', 'Webhook']) {
+      assert.match(html, new RegExp(`>${kind}</option>`));
+    }
+    assert.match(html, /turn off after \(s\)/);
     assert.match(html, /log level/);
+    assert.doesNotMatch(html, /data-testid="scene-editor-limits"/);
+  });
+
+  it('opens a nested scene and a webhook on their own shape (F2)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening', 'Movie night'],
+      draft: {
+        name: 'evening',
+        original: 'evening',
+        rows: [
+          { kind: 'scene', scene: 'Movie night', entity: '', payload: { preset: 'turn_on', json: '' } },
+          { kind: 'webhook', webhook: 'https://example.test/hook', method: 'POST', timeout: '', entity: '', payload: { preset: 'turn_on', json: '' } },
+        ],
+      },
+    });
+    assert.match(html, /<option value="Movie night" selected>Movie night<\/option>/);
+    assert.match(html, /value="https:\/\/example\.test\/hook"/);
+    assert.doesNotMatch(html, /data-testid="entity-manual" value="lamp_hall"/);
   });
 
   it('says why a scene cannot be renamed instead of only disabling the field (WP-10)', async () => {

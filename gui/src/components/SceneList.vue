@@ -55,7 +55,14 @@ export function describeEntry(entry) {
   if (namesNothing) {
     return { identifier: '', parts: [{ key: '', value: 'neither an entity, a scene nor a webhook' }] };
   }
-  return describeAction(entry);
+  const described = describeAction(entry);
+  // A log level is the one thing a scene entry can carry that `describeAction` does not say, and
+  // the editor can set it, so the card says it too rather than leaving it invisible.
+  const logger = entry.logger;
+  if (logger !== undefined && logger !== null && String(logger).trim() !== '') {
+    described.parts.push({ key: 'log level', value: String(logger).trim() });
+  }
+  return described;
 }
 
 /** What a scene card says when the read failed. It never claims the scene has no entries. */
@@ -90,7 +97,7 @@ import { api } from '../api.js';
 import EntityPicker from './EntityPicker.vue';
 import { errorLabel, errorPill, lastErrorSentence, outcomeText, relative } from '../format.js';
 import { entityGroups } from '../discoveryOptions.js';
-import { parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
+import { buildSceneEntry, parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
 import { enterDialog, trapTab as trapTabIn } from '../dialogFocus.js';
 import { listStateText, plural } from '../shellState.js';
 
@@ -381,20 +388,55 @@ async function confirmRemove() {
 
 /**
  * @param {Array<{entity: string, payload: unknown}>|Record<string, unknown>} sceneEntries one scene's entries
- * @returns {Array<{entity: string, payload: {preset: string, json: string}}>} editable rows
+ * @returns {Array<Record<string, any>>} editable rows
  */
 function editorRows(sceneEntries) {
   // `sceneRows` normalises the stored shape; the payload select then needs that text split into a
   // preset and its JSON, which is what `toPayload` does for an action.
   return sceneRows(sceneEntries).map((row) => ({
-    entity: row.entity,
+    ...row,
     payload: toPayload({ payload: parsePayload(row.payload) }),
   }));
 }
 
+/** One empty device row, the shape every new entry starts from. */
+function blankRow() {
+  return {
+    kind: 'entity',
+    entity: '',
+    payload: { preset: 'turn_on', json: '' },
+    scene: '',
+    webhook: '',
+    method: 'POST',
+    timeout: '',
+    turnOffAfter: '',
+    logger: '',
+  };
+}
+
+// A scene may include another scene, but not itself: the engine refuses that cycle at load, so the
+// editor does not offer it.
+const nestableScenes = computed(() => props.scenes.filter((name) => name !== editor.value?.original));
+
+// The values each select offers. An entry that arrived with something else keeps it as an option of
+// its own, so a value the editor does not list is never silently replaced by the first one.
+const WEBHOOK_METHODS = ['POST', 'GET', 'PUT', 'DELETE'];
+const LOG_LEVELS = ['info', 'warning', 'error'];
+
+/**
+ * The shape a row is being edited as. A row supplied by a caller (a server render has no mounted
+ * hook to seed one) may carry no kind, and the device shape is what such a row always meant.
+ *
+ * @param {Record<string, any>} row one editor row
+ * @returns {string} its kind
+ */
+function rowKindOf(row) {
+  return row?.kind ?? 'entity';
+}
+
 function startNew() {
   editorError.value = undefined;
-  editor.value = { name: '', original: '', rows: [{ entity: '', payload: { preset: 'turn_on', json: '' } }] };
+  editor.value = { name: '', original: '', rows: [blankRow()] };
 }
 
 function startEdit(name) {
@@ -415,13 +457,20 @@ async function saveEditor() {
   }
   let rows;
   try {
-    rows = editor.value.rows.map((row) => ({ entity: row.entity.trim(), payload: sceneEntryPayload(row.payload) }));
+    rows = editor.value.rows.map((row) => buildSceneEntry(row, sceneEntryPayload(row.payload)));
   } catch (failure) {
     editorError.value = `payload is not valid JSON: ${failure.message}`;
     return;
   }
-  if (rows.some((row) => row.entity === '')) {
-    editorError.value = 'every scene entry needs an entity';
+  const emptyIndex = rows.findIndex((entry) => !entry.entity && !entry.scene && !entry.webhook);
+  if (emptyIndex !== -1) {
+    const kind = editor.value.rows[emptyIndex].kind;
+    editorError.value =
+      kind === 'scene'
+        ? `entry ${emptyIndex + 1} needs the scene it runs`
+        : kind === 'webhook'
+          ? `entry ${emptyIndex + 1} needs the webhook URL`
+          : 'every scene entry needs an entity';
     return;
   }
   busy.value = 'save';
@@ -645,37 +694,86 @@ onBeforeUnmount(() => {
           A scene's name cannot change: renaming means creating a new scene and repointing every
           automation that uses it.
         </p>
-        <!-- The engine's scene entries are wider than this editor: it writes device entries only.
-             The sentence names the other shapes so a person who needs one knows where to go,
-             instead of saving a scene that silently loses them. -->
-        <p class="fd-note" data-testid="scene-editor-limits">
-          This editor writes device entries only. A scene can also hold a nested scene, a webhook, a
-          delayed turn-off or a log level: those cannot be added or kept here, so edit such a scene in
-          scenes.yaml.
-        </p>
+        <!-- Every shape the engine accepts is editable here: a device action, a nested scene, a
+             webhook, and a device entry's delayed turn-off and log level. An entry this editor did
+             not author opens on the shape it has and is saved back with every key it arrived with,
+             so opening a scene never drops one. -->
         <div v-for="(row, index) in editor.rows" :key="index" class="fd-card fd-stack">
           <div class="fd-row fd-row-wrap">
             <label class="fd-field">
-              <span class="fd-label">entity<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
-              <EntityPicker v-model="row.entity" :options="entityOptions" />
-            </label>
-            <label class="fd-field fd-grow">
-              <span class="fd-label">payload<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
-              <select v-model="row.payload.preset" class="fd-select">
-                <option value="turn_on">turn_on</option>
-                <option value="turn_off">turn_off</option>
-                <option value="toggle">toggle</option>
-                <option value="object">object</option>
+              <span class="fd-label">kind<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+              <select v-model="row.kind" class="fd-select">
+                <option value="entity">Device</option>
+                <option value="scene">Scene</option>
+                <option value="webhook">Webhook</option>
               </select>
             </label>
+            <template v-if="rowKindOf(row) === 'scene'">
+              <label class="fd-field fd-grow">
+                <span class="fd-label">scene<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <select v-model="row.scene" class="fd-select">
+                  <option value="">choose a scene</option>
+                  <option v-for="name in nestableScenes" :key="name" :value="name">{{ displayText(name) }}</option>
+                  <option v-if="row.scene && !nestableScenes.includes(row.scene)" :value="row.scene">{{ displayText(row.scene) }} (not found)</option>
+                </select>
+              </label>
+            </template>
+            <template v-else-if="rowKindOf(row) === 'webhook'">
+              <label class="fd-field fd-grow">
+                <span class="fd-label">webhook URL<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <input v-model="row.webhook" class="fd-input fd-input--mono" />
+              </label>
+              <label class="fd-field">
+                <span class="fd-label">method<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <select v-model="row.method" class="fd-select">
+                  <option v-for="verb in WEBHOOK_METHODS" :key="verb" :value="verb">{{ verb }}</option>
+                  <option v-if="row.method && !WEBHOOK_METHODS.includes(row.method)" :value="row.method">{{ row.method }}</option>
+                </select>
+              </label>
+              <label class="fd-field">
+                <span class="fd-label">wait (s)<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <input v-model="row.timeout" type="number" min="0" class="fd-input" />
+              </label>
+            </template>
+            <template v-else>
+              <label class="fd-field">
+                <span class="fd-label">entity<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <EntityPicker v-model="row.entity" :options="entityOptions" />
+              </label>
+              <label class="fd-field fd-grow">
+                <span class="fd-label">payload<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <select v-model="row.payload.preset" class="fd-select">
+                  <option value="turn_on">turn_on</option>
+                  <option value="turn_off">turn_off</option>
+                  <option value="toggle">toggle</option>
+                  <option value="object">object</option>
+                </select>
+              </label>
+            </template>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :aria-label="`Remove entry ${index + 1}`" @click="editor.rows.splice(index, 1)">Remove</button>
           </div>
-          <label v-if="row.payload.preset === 'object'" class="fd-field">
-            <span class="fd-label">payload JSON<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
-            <textarea v-model="row.payload.json" class="fd-input fd-input--mono" rows="3" />
-          </label>
+          <template v-if="rowKindOf(row) === 'entity'">
+            <label v-if="row.payload.preset === 'object'" class="fd-field">
+              <span class="fd-label">payload JSON<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+              <textarea v-model="row.payload.json" class="fd-input fd-input--mono" rows="3" />
+            </label>
+            <div class="fd-row fd-row-wrap">
+              <label class="fd-field">
+                <span class="fd-label">turn off after (s)<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <input v-model="row.turnOffAfter" type="number" min="0" class="fd-input" />
+              </label>
+              <label class="fd-field">
+                <span class="fd-label">log level<span class="fd-sr-only"> for entry {{ index + 1 }}</span></span>
+                <select v-model="row.logger" class="fd-select">
+                  <option value="">default</option>
+                  <option v-for="level in LOG_LEVELS" :key="level" :value="level">{{ level }}</option>
+                  <option v-if="row.logger && !LOG_LEVELS.includes(row.logger)" :value="row.logger">{{ row.logger }}</option>
+                </select>
+              </label>
+            </div>
+          </template>
         </div>
-        <button class="fd-btn fd-btn--sm" @click="editor.rows.push({ entity: '', payload: { preset: 'turn_on', json: '' } })">Add entry</button>
+        <button class="fd-btn fd-btn--sm" @click="editor.rows.push(blankRow())">Add entry</button>
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="editor = undefined">Cancel</button>
