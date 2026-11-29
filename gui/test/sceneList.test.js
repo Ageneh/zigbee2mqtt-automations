@@ -26,6 +26,7 @@ before(async () => {
     describeEntry: (await server.ssrLoadModule('/src/components/SceneList.vue')).describeEntry,
     sceneEntryPayload: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneEntryPayload,
     sceneButtonLabel: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneButtonLabel,
+    sceneRemoveRequest: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneRemoveRequest,
     sceneWriteErrorSentence: (await server.ssrLoadModule('/src/components/SceneList.vue')).sceneWriteErrorSentence,
   };
 });
@@ -478,6 +479,35 @@ describe('SceneList — a control says which card it belongs to (W2-05)', () => 
 });
 
 describe('SceneList — a caller who cannot remove is never shown the confirmation', () => {
+  it('refuses the press itself, with the server’s own sentence, to a caller who may not remove', () => {
+    // The decision, not a pre-supplied prop: the same call `askRemove` makes when the card's
+    // Remove button is pressed. Replacing that call with a bare `{ refuse: false }` leaves the
+    // dialog to open for a caller the server would refuse.
+    const SERVER_SENTENCE = 'You cannot change anything from this console.';
+    assert.deepEqual(
+      components.sceneRemoveRequest({ canMutate: false, refusal: SERVER_SENTENCE, name: 'evening' }),
+      { refusal: SERVER_SENTENCE },
+    );
+  });
+
+  it('falls back to the console’s own sentence when the server sent none', () => {
+    const request = components.sceneRemoveRequest({ canMutate: false, name: 'evening' });
+    assert.match(request.refusal, /You cannot change anything from this console/);
+    assert.equal(request.confirmation, undefined);
+  });
+
+  it('opens the confirmation, naming the scene, to a caller who may remove', () => {
+    assert.deepEqual(
+      components.sceneRemoveRequest({ canMutate: true, refusal: 'server sentence', name: 'evening' }),
+      { confirmation: { name: 'evening' } },
+    );
+  });
+
+  it('offers the confirmation while the capabilities answer is still unknown', () => {
+    // An unanswered question is not a refusal: only an explicit `false` takes the control away.
+    assert.deepEqual(components.sceneRemoveRequest({ name: 'evening' }), { confirmation: { name: 'evening' } });
+  });
+
   it('withholds the dialog from a caller the server will refuse', async () => {
     // The console asked the server what this caller may do and was told no. Offering the destructive
     // confirm anyway would end in the refusal after the person had already said yes to it.
