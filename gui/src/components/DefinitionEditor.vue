@@ -8,6 +8,9 @@ import {
   NO_ACTION_MESSAGE,
   NO_TRIGGER_MESSAGE,
   SUN_CALC_VALUES,
+  SUN_CONDITION_EVENTS,
+  SUN_CONDITION_HELP,
+  SUN_CONDITION_LABEL,
   TRIGGER_KIND_FIELDS,
   actionTargetMessage,
   buildDefinition,
@@ -174,6 +177,23 @@ function onKindChange(row, scope, kind) {
     // send, so the card starts from the two values it can actually write.
     if (String(row.fields.method ?? '').trim() === '') row.fields.method = 'POST';
     if (row.payload.preset !== '' && row.payload.preset !== 'object') row.payload = { preset: '', json: '' };
+  }
+  if (scope === 'condition') {
+    // A condition is one kind, unlike a trigger: the engine refuses a sun condition combined with
+    // before, between or weekday, and it reads `after` as true/false on a sun condition and as a
+    // clock time on a time condition. So the fields of the kind being left go, rather than being
+    // saved into a rule the engine would refuse.
+    if (kind === 'sun') {
+      for (const key of ['before', 'between', 'weekday']) row.fields[key] = '';
+      if (row.fields.after !== 'true' && row.fields.after !== 'false') row.fields.after = '';
+      if (!SUN_CONDITION_EVENTS.some((event) => event.value === String(row.fields.sun ?? '').trim())) {
+        row.fields.sun = 'sunset';
+      }
+    } else {
+      row.fields.sun = '';
+      row.fields.offset = '';
+      if (row.fields.after === 'true' || row.fields.after === 'false') row.fields.after = '';
+    }
   }
 }
 
@@ -623,6 +643,7 @@ function save() {
               <select class="fd-select" :value="condition.kind" @change="onKindChange(condition, 'condition', $event.target.value)">
                 <option value="entity">Device</option>
                 <option value="time">Time</option>
+                <option value="sun">{{ SUN_CONDITION_LABEL }}</option>
               </select>
             </label>
             <label v-for="field in fieldsForRow(condition, 'condition')" :key="field.key" class="fd-field">
@@ -633,6 +654,30 @@ function save() {
                 :options="entityOptions"
                 :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
               />
+              <!-- The engine accepts sunrise and sunset only, so the field offers the two values it
+                   may carry rather than a text box that invites a third. -->
+              <select
+                v-else-if="condition.kind === 'sun' && field.key === 'sun'"
+                class="fd-select"
+                :value="condition.fields.sun"
+                :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
+                @change="condition.fields.sun = $event.target.value"
+              >
+                <option v-for="event in SUN_CONDITION_EVENTS" :key="event.value" :value="event.value">{{ event.label }}</option>
+              </select>
+              <!-- `after` is a true/false flag on a sun condition. An untouched card keeps the empty
+                   row value so an unchanged save writes the file it read; the engine's own default is
+                   "after". -->
+              <select
+                v-else-if="condition.kind === 'sun' && field.key === 'after'"
+                class="fd-select"
+                :value="condition.fields.after === 'false' ? 'false' : 'true'"
+                :disabled="!editable(condition, CONDITION_KIND_FIELDS[condition.kind], field.key)"
+                @change="condition.fields.after = $event.target.value"
+              >
+                <option value="true">After</option>
+                <option value="false">Before</option>
+              </select>
               <input
                 v-else
                 v-model="condition.fields[field.key]"
@@ -647,6 +692,11 @@ function save() {
             <datalist :id="`condition-properties-${index}`">
               <option v-for="property in propertiesFor(condition)" :key="property" :value="property" />
             </datalist>
+          </div>
+          <!-- The day boundary and the place the engine needs, in one sentence beside the controls
+               that set them. -->
+          <div v-if="condition.kind === 'sun'" class="fd-note" data-testid="sun-condition-help">
+            {{ SUN_CONDITION_HELP }}
           </div>
           <div v-if="unknownKeys(condition, 'condition').length" class="fd-note" data-testid="kept-keys">
             Kept as written: {{ unknownKeys(condition, 'condition').join(', ') }}
