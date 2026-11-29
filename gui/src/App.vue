@@ -74,6 +74,10 @@ const viewOnly = computed(() => viewOnlyNotice(capabilities.value) !== undefined
 const viewOnlyText = computed(() => viewOnlyNotice(capabilities.value));
 // The sentence a link that expired while the page was open shows, before anything is pressed.
 const expiredText = computed(() => (capabilities.value?.code === 'grant_expired' ? capabilities.value.refusal : undefined));
+// The up-front statement takes the intro's own slot rather than a panel above the list: it is the
+// first thing in the content column either way, and a phone's first row must stay in the top half.
+const noticeText = computed(() => viewOnlyText.value ?? expiredText.value);
+const noticeTestId = computed(() => (viewOnly.value ? 'run-only-banner' : expiredText.value ? 'grant-expired-banner' : undefined));
 // The run-only link an administrator just created. The token lives in this value and nowhere else:
 // it is shown once for handing over, never written to a report or a log.
 const shareLink = ref(undefined);
@@ -484,12 +488,25 @@ onBeforeUnmount(() => {
           <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
         </svg>
       </button>
-      <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" :title="RELOAD_HINT" @click="reload">Reload from disk</button>
+      <!-- A run-only or expired console cannot reload, so the dead button gives its slot to the
+           statement: at phone width the intro line is hidden by the layout, and this is the one
+           persistent place that can say what the console is before a control is pressed. -->
+      <span
+        v-if="noticeText"
+        class="fd-state fd-state--warn fd-notice-pill"
+        :title="noticeText"
+        :aria-label="noticeText"
+        :data-testid="viewOnly ? 'run-only-pill' : 'grant-expired-pill'"
+        role="status"
+      >
+        {{ viewOnly ? 'view only' : 'link expired' }}
+      </span>
+      <button v-else class="fd-btn fd-btn--sm" :disabled="busy" :title="RELOAD_HINT" @click="reload">Reload from disk</button>
       <!-- A link handed to someone else is created here, by the one caller who may change anything,
            and its expiry is stated where the link appears. -->
       <button
         v-if="capabilities?.canMutate === true"
-        class="fd-btn fd-btn--sm"
+        class="fd-btn fd-btn--sm fd-share"
         :disabled="shareBusy"
         data-testid="share-run-only"
         title="Creates a link that can run automations and scenes, and nothing else, for one day."
@@ -534,13 +551,9 @@ onBeforeUnmount(() => {
     </nav>
 
     <main class="fd-main">
-      <p class="fd-intro">{{ SHELL_INTRO }}</p>
-      <div v-if="viewOnly" class="fd-panel fd-panel--warn" data-testid="run-only-banner" role="status">
-        {{ viewOnlyText }}
-      </div>
-      <div v-else-if="expiredText" class="fd-panel fd-panel--warn" data-testid="grant-expired-banner" role="status">
-        {{ expiredText }}
-      </div>
+      <p class="fd-intro" :class="{ 'fd-intro--notice': noticeText !== undefined }" :data-testid="noticeTestId" :role="noticeTestId ? 'status' : undefined">
+        {{ noticeText ?? SHELL_INTRO }}
+      </p>
       <div v-if="shareError" class="fd-error" role="alert">{{ shareError }}</div>
       <div v-if="shareLink" class="fd-panel" data-testid="run-only-link">
         <div class="fd-note">Anyone with this link can run automations and scenes until {{ formatTime(shareLink.expiresAt) }}. It cannot change anything else.</div>
