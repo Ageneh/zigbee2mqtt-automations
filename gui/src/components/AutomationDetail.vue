@@ -707,7 +707,7 @@ import { triggerKindOf } from '../definitionModel.js';
 import { blockedSentence, displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
-import { keepFocusAcrossBusy, takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
+import { enterDialog, keepFocusAcrossBusy, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
 
 const props = defineProps({
@@ -1208,7 +1208,9 @@ watch(confirming, async (value) => {
   if (typeof document === 'undefined') return;
   if (value) {
     await nextTick();
-    confirmFocus = takeFocus(confirmRef.value);
+    // The dialog says `aria-modal="true"`, so the page behind it must actually leave reach: the
+    // editor and scene dialogs use `enterDialog` for the same reason, and this one now matches them.
+    confirmFocus = enterDialog(confirmRef.value);
   } else {
     confirmFocus?.restore();
     confirmFocus = undefined;
@@ -1554,7 +1556,7 @@ onMounted(load);
         <div v-else class="fd-feed">
           <div v-for="(event, index) in history.slice().reverse()" :key="`h${index}`" class="fd-feed-item">
             <span class="fd-muted">{{ formatTime(event.at) }}</span>
-            <span class="fd-pill" :class="pill(event.type)">{{ eventTypeLabel(event.type) }}</span>
+            <span class="fd-pill" :class="pill(event.type)">{{ event.type ? eventTypeLabel(event.type) : 'event' }}</span>
             <span class="fd-mono">{{ describeEvent(event, { devices: discovery?.devices, now }) }}</span>
           </div>
         </div>
