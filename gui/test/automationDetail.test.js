@@ -321,6 +321,55 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /data-testid="last-settle"/);
   });
 
+  // F-B: the list says a trigger fired and a condition stopped it; this page read `last_error`
+  // alone, so the same rule looked here like one that had never run. The record is the list's own
+  // sentence, in a live region, so a screen reader hears the rule's state change.
+  it('says a trigger was stopped by a condition, in the list words and in a live region', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'gate',
+      summary: {
+        name: 'gate',
+        active: true,
+        last_blocked: { at: '2026-11-17T11:40:00.000Z', condition_index: 1 },
+      },
+      now: Date.parse('2026-11-17T11:45:00.000Z'),
+    });
+    assert.match(html, /data-testid="last-blocked"/);
+    assert.match(html, /Blocked/);
+    assert.match(html, /Triggered, but condition 2 did not hold, so nothing ran\./);
+    assert.match(html, /role="status"/);
+    assert.doesNotMatch(html, /fd-pill--crit/, 'a block is not a failure');
+  });
+
+  // The same rule the list follows: a real error outranks a block, so a rule that both failed and
+  // was stopped later still shows its error here.
+  it('shows the error, not the block, when the engine published both', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'gate',
+      summary: {
+        name: 'gate',
+        active: true,
+        last_error: { at: '2026-11-17T11:00:00.000Z', kind: 'error', message: 'action[0] #lamp_hall# not found, so this action was skipped' },
+        last_blocked: { at: '2026-11-17T11:40:00.000Z', condition_index: 0 },
+      },
+      now: Date.parse('2026-11-17T11:45:00.000Z'),
+    });
+    assert.match(html, /data-testid="last-error"/);
+    assert.doesNotMatch(html, /data-testid="last-blocked"/);
+  });
+
+  // A rule that never ran keeps reading as one that never ran: nothing the engine has not published
+  // is invented on its page.
+  it('invents no block for a rule that never ran', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'gate',
+      summary: { name: 'gate', active: true },
+      now: Date.parse('2026-11-17T11:45:00.000Z'),
+    });
+    assert.doesNotMatch(html, /data-testid="last-blocked"/);
+    assert.doesNotMatch(html, /did not hold/);
+  });
+
   // The card is visible, but a screen reader only hears the live region, which said nothing was sent
   // and nothing about why. The run's own record is read back there, with the outcome it belongs to.
   it('announces a skipped run with its reason in the run live region', async () => {
