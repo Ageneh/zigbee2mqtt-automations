@@ -682,6 +682,11 @@ class AutomationsExtension {
   private readonly history: AutomationEventRecord[] = [];
   private readonly historyLimit = 200;
   private readonly loadedAt = new Date().toISOString();
+  // The bytes last published on the retained state topic. Every event used to republish the whole
+  // snapshot even when nothing in it had changed; a 40-automation house writes 4.5 kB for one line
+  // of news (F6). An unchanged snapshot is skipped, except on start, reload and reconnect, where
+  // the retained message may have been lost and must be written again.
+  private lastStatePayload: string | undefined;
 
   // Topic names. `mqtt.publish` takes a topic relative to base_topic and prepends it; `subscribe`
   // and inbound message matching take the full topic.
@@ -821,10 +826,68 @@ class AutomationsExtension {
   }
 
   /**
+   * The inclusion cycles in a scenes file, each as the path that closes it (`a -> b -> a`).
+   * A scene that includes another runs that scene's actions by recursion, so a cycle is not a
+   * wrong answer but a run that never ends: the stack overflows and the run is lost.
+   *
+   * @param configScenes the scenes to check
+   * @returns {string[][]} one path per cycle, with the starting scene repeated at the end
+   */
+  private findSceneCycles(configScenes: ConfigScenes): string[][] {
+    const cycles: string[][] = [];
+    const phase = new Map<string, 'visiting' | 'done'>();
+    const stack: string[] = [];
+    const visit = (name: string): void => {
+      const current = phase.get(name);
+      if (current === 'done') return;
+      if (current === 'visiting') {
+        cycles.push([...stack.slice(stack.indexOf(name)), name]);
+        return;
+      }
+      phase.set(name, 'visiting');
+      stack.push(name);
+      for (const entry of toArray(configScenes[name])) {
+        if (entry && typeof entry === 'object' && entry.scene !== undefined && entry.scene !== null) {
+          const target = String(entry.scene);
+          if (configScenes[target] !== undefined) visit(target);
+        }
+      }
+      stack.pop();
+      phase.set(name, 'done');
+    };
+    for (const name of Object.keys(configScenes)) visit(name);
+    return cycles;
+  }
+
+  /**
+   * Refuse every scene that lies on an inclusion cycle, and say which scenes form it. A bad scene
+   * must never stop the extension from loading (T-41), so the rest are installed and the cycle is
+   * reported instead of thrown. A scene that includes a refused one then skips that entry at run
+   * time, the same way it skips a scene that was deleted.
+   *
+   * @param configScenes the scenes to install
+   * @returns {ConfigScenes} the scenes without the ones on a cycle
+   */
+  private installScenes(configScenes: ConfigScenes): ConfigScenes {
+    const cycles = this.findSceneCycles(configScenes);
+    if (cycles.length === 0) return configScenes;
+    const refused = new Set<string>();
+    for (const cycle of cycles) {
+      for (const name of cycle) refused.add(name);
+      this.logger.error(`[Scenes] Config validation error: scene inclusion cycle ${cycle.map((name) => `#${name}#`).join(' -> ')}; the scenes on this cycle were not loaded`);
+    }
+    const kept: ConfigScenes = {};
+    for (const [name, entries] of Object.entries(configScenes)) {
+      if (!refused.has(name)) kept[name] = entries;
+    }
+    return kept;
+  }
+
+  /**
    * Read and install scenes.yaml.
    */
   private loadScenes(): void {
-    this.scenes = this.readScenes();
+    this.scenes = this.installScenes(this.readScenes());
     this.validateScenes(this.scenes);
   }
 
@@ -1500,8 +1563,14 @@ class AutomationsExtension {
    * Publish the retained summary of every automation and scene.
    * Called on every change, at start, and whenever z2m announces `bridge/state` online, so
    * recovery after a broker restart is the extension's job (T-08 Q5, T-09/G13).
+   * The payload stays one whole snapshot because the console and any other subscriber read the
+   * retained topic as a snapshot, not as a delta stream; a change to that shape is not allowed.
+   * Identical bytes are skipped, so an event that changes nothing writes nothing (F6).
+   *
+   * @param force publish even when the snapshot is unchanged, for the paths that restore a lost
+   *   retained message
    */
-  private publishState(): void {
+  private publishState(force = false): void {
     const payload = {
       version: 1,
       loaded_at: this.loadedAt,
@@ -1514,7 +1583,10 @@ class AutomationsExtension {
         .sort()
         .map((name) => this.sceneSummaryFor(name)),
     };
-    this.publish(this.stateTopic, JSON.stringify(payload), true);
+    const serialised = JSON.stringify(payload);
+    if (!force && serialised === this.lastStatePayload) return;
+    this.lastStatePayload = serialised;
+    this.publish(this.stateTopic, serialised, true);
   }
 
   /**
@@ -2070,6 +2142,12 @@ class AutomationsExtension {
       }
     }
     const next: ConfigScenes = { ...this.scenes, [name]: entries as ConfigScenes[string] };
+    // A cycle is refused at load, so it must not be written either: a save that created one would
+    // report success and then recurse until the stack overflows on the next run.
+    const cycle = this.findSceneCycles(next).find((path) => path.includes(name));
+    if (cycle) {
+      throw new RequestError(`scene inclusion cycle ${cycle.map((scene) => `#${scene}#`).join(' -> ')}`, 'invalid_definition');
+    }
     this.writeScenesFile(next);
     this.scenes = next;
     this.publishState();
@@ -2116,8 +2194,8 @@ class AutomationsExtension {
     }
 
     this.clearRegistrations();
-    this.scenes = nextScenes;
-    this.validateScenes(nextScenes);
+    this.scenes = this.installScenes(nextScenes);
+    this.validateScenes(this.scenes);
     this.definitions = {};
     this.installAutomations(nextAutomations);
     const errors: ValidationIssue[] = [];
@@ -2553,7 +2631,7 @@ class AutomationsExtension {
     // A new day can start or end a polar night, so the feed is told once when the absence begins.
     this.guard('Sun events without a time today', '', () => this.announceNoSunToday());
     this.startMidnightTimeout();
-    this.guard('State publication after the reload', '', () => this.publishState());
+    this.guard('State publication after the reload', '', () => this.publishState(true));
   }
 
   private occurrenceOf(at: Date, key: TimeId): string {
@@ -3430,12 +3508,12 @@ class AutomationsExtension {
     this.eventBus.onMQTTMessagePublished(this, (data: { topic: string; payload: string }) => {
       if (data.topic !== `${this.mqttBaseTopic}/bridge/state`) return;
       this.guard('State republish', '', () => {
-        if (data.payload.includes('"online"')) this.publishState();
+        if (data.payload.includes('"online"')) this.publishState(true);
       });
     });
 
     // Publish once now so a GUI that connects before the first change sees the current state.
-    this.publishState();
+    this.publishState(true);
     // A sun event that does not happen today leaves the summary without a next fire; say why once,
     // after the first state, so the feed explains it rather than the console showing a blank.
     this.guard('Sun events without a time today', '', () => this.announceNoSunToday());
