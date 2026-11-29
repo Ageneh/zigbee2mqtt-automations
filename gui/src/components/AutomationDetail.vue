@@ -686,7 +686,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
+import { blockedSentence, displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { keepFocusAcrossBusy, takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';
@@ -1018,16 +1018,23 @@ const describedRun = computed(() => toList(runResult.value?.actions).map((action
 
 /**
  * The last record the engine published about this automation, in the words the list already uses:
- * a failure in the engine's own text, a late or missed trigger in the console's. The page had no
- * surface for it at all, so a run that skipped every action said nothing was sent and nothing about
- * which action or why. The record is read from the published summary, so a manual run shows here as
- * soon as the engine republishes the state.
+ * a failure in the engine's own text, a late or missed trigger in the console's, and a trigger its
+ * conditions stopped in the sentence the list shows. The page had no surface for any of them, so a
+ * run that skipped every action, or one a condition stopped, said nothing was sent and nothing
+ * about why. The record is read from the published summary, so a manual run shows here as soon as
+ * the engine republishes the state.
  *
  * @returns {{label: string, at: string, text: string, kind: string}|undefined} the record, or undefined when the engine has published none
  */
 const lastRecord = computed(() => {
+  // The list gives `last_error` precedence, so an error a later run followed still reads as the
+  // error; the block is the record only when no error was published at all.
   const record = props.summary?.last_error;
-  if (!record) return undefined;
+  if (!record) {
+    const blocked = blockedSentence(props.summary?.last_blocked, { devices: props.discovery?.devices });
+    if (blocked === '') return undefined;
+    return { label: 'Blocked', at: props.summary.last_blocked.at, text: blocked, kind: 'blocked' };
+  }
   const kind = errorKind(record);
   return {
     label: errorLabel(props.summary),
@@ -1037,8 +1044,12 @@ const lastRecord = computed(() => {
   };
 });
 
-// The pill the record wears, by the one rule the list also reads.
-const lastRecordPill = computed(() => (lastRecord.value ? errorPill(props.summary) : ''));
+// The pill the record wears, by the one rule the list also reads. A block is not a failure — the
+// condition did its job — so it wears the neutral pill the list gives it.
+const lastRecordPill = computed(() => {
+  if (!lastRecord.value || lastRecord.value.kind === 'blocked') return '';
+  return errorPill(props.summary);
+});
 
 // Every action this run skipped, in the order the definition holds them. The run carries them beside
 // the ones that ran, so a run that skipped two actions names both rather than the last one the single
@@ -1327,8 +1338,15 @@ onMounted(load);
 
       <!-- The last record the engine published, in the list's words. A run that skipped every action
            records why, and this is where the owner reads it: the Run panel says only that nothing was
-           sent, so without this row the reason had nowhere to appear. -->
-      <div v-if="lastRecord" class="fd-row--entry fd-reg-row" :data-testid="lastRecord.kind === 'error' ? 'last-error' : 'last-settle'">
+           sent, so without this row the reason had nowhere to appear. A rule its conditions stopped
+           used to read here as one that never ran, so that record is the row's too, in a live region
+           so a screen reader hears the rule's state change without hunting for it. -->
+      <div
+        v-if="lastRecord"
+        class="fd-row--entry fd-reg-row"
+        :data-testid="lastRecord.kind === 'error' ? 'last-error' : lastRecord.kind === 'blocked' ? 'last-blocked' : 'last-settle'"
+        :role="lastRecord.kind === 'blocked' ? 'status' : undefined"
+      >
         <span class="fd-entry-label">{{ lastRecord.label }}</span>
         <div class="fd-reg-value">
           <span class="fd-pill" :class="lastRecordPill" :title="formatTime(lastRecord.at, now)">{{ relative(lastRecord.at, now) }}</span>
