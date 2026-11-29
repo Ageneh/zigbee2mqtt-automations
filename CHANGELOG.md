@@ -47,6 +47,32 @@ The console lists a refused automation with the reason and does not claim it use
 
 The sections below are the full detail, one line per change.
 
+### Upgrading from before wave 1
+
+These five waves changed behaviour in ways an existing install can notice. Read this list before you
+upgrade.
+
+- **An automation that names a duplicated device name is refused at load and stops running.** If two
+  devices or groups share a friendly name, every automation that references that name is rejected
+  until it is fixed, because the name alone cannot say which device to switch. The refusal names both
+  candidates (IEEE address and model). Fix it by renaming one device, or by referencing the device by
+  its IEEE address (`0x…`) instead of its name. This is the change that stops rules: one measured
+  house had 46 names shared by 102 entities. Scenes that name a duplicated name are refused the same
+  way.
+- **The end of a `between` span is now excluded.** `08:00:00-20:00:00` and `20:00:00-08:00:00` used
+  to share the boundary second; each now holds its start and not its end, so a day/night pair splits
+  the day with nothing in both. A pair written on the boundary second runs in one rule only.
+- **An `execute_once` automation that ran stays spent across a restart.** Before, a restart re-armed
+  it and it ran again. The spent state is written to `automations-once.yaml`; saving, removing or
+  changing the definition makes it a new one-shot that runs once more.
+- **A sun event that no day of the year has is refused at save.** A `sunrise` at the North Pole used
+  to validate and never fire; it is now refused when saved. An event that is missing today but
+  returns later in the year is still accepted and stays unarmed until then.
+- **An entity condition fails closed on a missing reading.** An `unavailable` or `unknown` entity, or
+  one that does not report the attribute, makes the condition false — including `not_equal`, which
+  used to read as met and run the rule. A rule that now stops on a missing reading is not broken; the
+  reading was never there to compare.
+
 ### Added
 
 - [extension]: **A `webhook` action fires a Home Assistant webhook.** An action can now carry a
@@ -388,7 +414,7 @@ The sections below are the full detail, one line per change.
 ### Changed
 
 - The project is renamed to **z2auto**. It remains a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations) under the Apache-2.0 license.
-- The npm package name is `z2auto` and the extension logs under the `[z2auto]` prefix, except scene loading and scene execution, which log under `[Scenes]`. Filter the frontend event list by `[z2auto]` for automations and by `[Scenes]` for scenes.
+- The npm package name is `z2auto` and the extension logs under the `[z2auto]` prefix, except scene loading, scene validation and the scene MQTT trigger, which log under `[Scenes]`. Scene execution logs under `[z2auto]`: the run's header line goes to the process output, and each entry it sends goes through the zigbee2mqtt logger. In the zigbee2mqtt frontend's 'Filter by text' field, `[z2auto]` matches automation lines and the entries a scene sends; `[Scenes]` matches scene load, validation and trigger lines.
 - README and install instructions name the extension file `automations.js` consistently.
 
 ### Unchanged, on purpose

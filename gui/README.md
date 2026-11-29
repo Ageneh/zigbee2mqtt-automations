@@ -199,15 +199,26 @@ loopback, drives it at 390 px and prints one line per fact:
 2. no table column is clipped or hidden at 390 px without its information appearing somewhere
    visible in the row;
 3. the humanised last error is present on the list at 390 px;
-4. the transient feedback the console has is visible at 390 px, and the reload result covers none of
+4. a keyboard open, an editor close and a back each land focus on a real element;
+5. the Test and Run presses sit inside their own sections at 390 px, each with a painted area;
+6. the transient feedback the console has is visible at 390 px, and the reload result covers none of
    the list's controls: the gate presses Reload and reads the reply, then opens an automation,
-   opens its editor and presses Save so the refusal lands in the editor's error slot.
+   opens its editor and presses Save so the refusal lands in the editor's error slot;
+7. with a twelve-row list the status strip is inside the viewport at 1280, 390 and 320 px, at the
+   top of the list and with it scrolled to the end;
+8. every Discovery "Used by" pill stays inside its container at 390 px and a long automation name is
+   still reachable (wrapped, or carried in `title`);
+9. the reload toast enters on the arrival token, and `prefers-reduced-motion: reduce` collapses that
+   entrance;
+10. at 390×844 and 320×800 the first automation row is inside the top half of the viewport;
+11. the status strip fits its viewport at 390 and 320 px with no horizontal overflow;
+12. every event automation reads one Next fire phrase, whether or not it has run.
 
 Fact 3 reports `PENDING` while the element it measures is not in the console yet, so the gate
-starts enforcing it automatically once that package lands. Fact 4 drives the controls that produce
-its elements, so it always has something to measure and can always fail: a gate fact that can never
-fail is worse than three facts. Any `FAIL` makes the command exit non-zero. It is deliberately not
-part of `npm test`: it opens a browser and is run by hand per wave.
+starts enforcing it automatically once that package lands. The others drive the controls that
+produce their elements, so they always have something to measure and can always fail: a gate fact
+that can never fail is worse than a missing one. Any `FAIL` makes the command exit non-zero. It is
+deliberately not part of `npm test`: it opens a browser and is run by hand per wave.
 
 No dependency is added for it. `playwright` is resolved from this package when present and
 otherwise from the newest `~/.npm/_npx/*` cache entry, and the browser is the installed Google
