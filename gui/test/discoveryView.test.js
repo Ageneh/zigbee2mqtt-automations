@@ -173,6 +173,20 @@ describe('automationsUsing', () => {
     assert.deepEqual(automationsUsing(automations, 'spare_sensor'), []);
   });
 
+  // W5 F6: a rule the extension refused at load never ran, so it reached no device. Listing it as
+  // "used by" would tell a person it switches a bulb it never touched.
+  it('leaves out an automation the extension refused at load', () => {
+    const automations = [
+      { name: 'Hall light on motion', entities: ['lamp_hall'] },
+      {
+        name: 'Duplicated name',
+        entities: ['lamp_hall'],
+        load_error: { path: 'trigger[0]', message: 'entity #lamp_hall# is ambiguous' },
+      },
+    ];
+    assert.deepEqual(automationsUsing(automations, 'lamp_hall'), ['Hall light on motion']);
+  });
+
   // A device whose name is a prefix of another's must not be matched by the shorter one: `Hall`
   // is not `Hall motion`, and an automation reading the latter does not depend on the former.
   it('matches exactly, never by prefix or substring', () => {

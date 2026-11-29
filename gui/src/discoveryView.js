@@ -111,7 +111,11 @@ export function namedScenes(discovery) {
  * against an automation that only reads `Hall motion`. The list is empty when no automation
  * references the device, which the panel says out loud rather than leaving the row blank.
  *
- * @param {Array<{name?: string, entities?: unknown[]}>} automations the automation summaries the shell holds
+ * An automation the extension refused at load is left out: it never ran, so it reached no device.
+ * A rule refused for a duplicated name would otherwise be listed as using both cards, telling a
+ * person it runs on a bulb it never touched.
+ *
+ * @param {Array<{name?: string, entities?: unknown[], load_error?: unknown}>} automations the automation summaries the shell holds
  * @param {unknown} deviceName the device's friendly name
  * @returns {string[]} the names of the automations that reference it, in published order
  */
@@ -121,6 +125,7 @@ export function automationsUsing(automations, deviceName) {
   const names = [];
   for (const automation of automations) {
     if (!automation || typeof automation.name !== 'string' || automation.name === '') continue;
+    if (automation.load_error !== undefined) continue;
     if (!Array.isArray(automation.entities)) continue;
     if (automation.entities.some((entity) => String(entity) === target)) names.push(automation.name);
   }

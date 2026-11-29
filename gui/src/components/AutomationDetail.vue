@@ -166,9 +166,11 @@ function typedValue(text) {
  *
  * The answer carries no map of what it read, only its sentences: a trigger reports
  * `<entity>.<attribute> = <json> <comparator>` and a condition reports
- * `entity #<entity># attribute '<attribute>' is '<value>'`. Reading them back is what lets the panel
- * show, beside each override input, the value the console last saw. A value the console has not read
- * stays absent rather than being guessed.
+ * `entity #<entity># attribute '<attribute>' is '<value>'`. A condition with no reading says so in
+ * words instead — the entity is `unavailable`, or it does not report the attribute — and those
+ * sentences fill the row too, because "nothing was read" is exactly what the person needs to see.
+ * Reading them back is what lets the panel show, beside each override input, the value the console
+ * last saw. A value the console has not read stays absent rather than being guessed.
  *
  * @param {{triggers?: unknown, conditions?: unknown}|undefined} result a Test answer
  * @returns {Map<string, string>} `<entity>.<attribute>` to the value text the engine printed
@@ -185,12 +187,25 @@ export function seenStates(result) {
     }
   }
   const conditionPart = /entity #([^#]+)# attribute '([^']+)' is '([^']*)'/g;
+  // The engine's newer condition sentence quotes no value: it says the entity is unavailable or
+  // that the attribute is absent. Both are what the test read, so both fill the row instead of
+  // leaving it blank beside a `not met` pill.
+  const unreadablePart = /entity #([^#]+)#: it is (unavailable|unknown), so attribute '([^']+)' could not be read/g;
+  const absentPart = /entity #([^#]+)#: it does not report attribute '([^']+)' in its current state/g;
   for (const condition of toList(result?.conditions)) {
     const detail = condition?.detail;
     if (typeof detail !== 'string') continue;
     for (const match of detail.matchAll(conditionPart)) {
       const key = `${match[1]}.${match[2]}`;
       if (!seen.has(key)) seen.set(key, match[3]);
+    }
+    for (const match of detail.matchAll(unreadablePart)) {
+      const key = `${match[1]}.${match[3]}`;
+      if (!seen.has(key)) seen.set(key, match[2]);
+    }
+    for (const match of detail.matchAll(absentPart)) {
+      const key = `${match[1]}.${match[2]}`;
+      if (!seen.has(key)) seen.set(key, 'nothing: the device does not report it in its current state');
     }
   }
   return seen;

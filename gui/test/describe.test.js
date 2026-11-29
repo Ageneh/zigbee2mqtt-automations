@@ -357,7 +357,7 @@ describe('describeEvent', () => {
 
   // W5: a run record that names an unreadable device says so, instead of reading as a plain
   // value mismatch under a `conditions not met` line.
-  it('says an offline entity in a prose condition detail', () => {
+  it('renders the engine’s prose condition detail as written', () => {
     const text = describeEvent(
       {
         type: 'conditions_failed',
@@ -366,8 +366,49 @@ describe('describeEvent', () => {
       { devices },
     );
     assert.match(text, /Condition 1 not met:/);
-    assert.match(text, /“Lamp” is offline/);
-    assert.doesNotMatch(text, /'unavailable'/);
+    assert.match(text, /entity “Lamp” attribute/);
+    assert.match(text, /unavailable/);
+  });
+
+  // W5 F4: the engine puts the why on `condition.reason`, and the feed must say it. Without it the
+  // history says only the definition, and an offline device reads as a wrong value.
+  it('says why a condition with no reading failed, from the published reason', () => {
+    const text = describeEvent(
+      {
+        type: 'conditions_failed',
+        conditions: [
+          {
+            index: 0,
+            result: false,
+            detail: "{ entity: '0x00158d0001a2b3c4', attribute: 'state', state: 'ON' }",
+            reason: "event condition is false for entity #0x00158d0001a2b3c4#: it is unavailable, so attribute 'state' could not be read",
+          },
+        ],
+      },
+      { devices },
+    );
+    assert.equal(
+      text,
+      "Condition 1 not met: event condition is false for entity “Lamp”: it is unavailable, so attribute 'state' could not be read",
+    );
+  });
+
+  it('prefers the engine’s reason to the definition description', () => {
+    const text = describeEvent(
+      {
+        type: 'conditions_failed',
+        conditions: [
+          {
+            index: 0,
+            result: false,
+            detail: "{ entity: 'Lamp', attribute: 'state', state: 'ON' }",
+            reason: "event condition is false for entity #Lamp# attribute 'state' is 'OFF' not 'ON'",
+          },
+        ],
+      },
+      { devices },
+    );
+    assert.equal(text, "Condition 1 not met: event condition is false for entity “Lamp” attribute 'state' is 'OFF' not 'ON'");
   });
 
   it('shows the reason the engine published when a sun event does not happen today', () => {
