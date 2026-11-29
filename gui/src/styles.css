@@ -114,6 +114,15 @@ a {
 }
 
 /* The connection state is a machine state, so it carries a dot as well as its words. */
+.fd-notice-pill {
+  /* The one up-front statement at phone width, where the intro line is hidden. It takes the slot
+     the reload button leaves in a console that cannot reload, so the top bar keeps one line and
+     the first register row stays in the top half. */
+  display: none;
+  flex: none;
+  text-transform: none;
+}
+
 .fd-state {
   display: inline-flex;
   align-items: center;
@@ -412,6 +421,14 @@ a {
 /* The shell's orientation line: what the console is, and what an automation is against a scene. It
    is copy, not a panel, so it carries no surface of its own and sits directly above the screen's
    own heading. */
+/* A run-only or expired link says so in the intro's own line, so the statement costs the list no
+   height. The rule on the left marks it as a state of the page rather than a description. */
+.fd-intro--notice {
+  border-left: 3px solid var(--fd-warn);
+  padding-left: var(--fd-3);
+  color: var(--fd-text);
+}
+
 .fd-intro {
   margin: 0 0 var(--fd-3);
   font-size: var(--fd-size-sm);
@@ -1293,6 +1310,20 @@ a {
   .fd-topbar-help {
     display: none;
   }
+
+  /* A second control on the phone's top bar wraps it onto a second line, which pushes the first
+     row of the register below the fold. Sharing a link is a desk job; the control returns at the
+     width where the bar has room for it. */
+  .fd-topbar .fd-share {
+    display: none;
+  }
+
+  /* The connection state is hidden on a phone; the run-only statement is not, because it is the
+     only place the console can say it before a control is pressed. */
+  .fd-topbar .fd-notice-pill {
+    display: inline-flex;
+  }
+
 
   /* The status bar keeps the broker state and drops the long-form cells rather than wrapping the
      strip into three lines above the content. */

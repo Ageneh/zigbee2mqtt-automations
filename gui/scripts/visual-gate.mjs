@@ -37,6 +37,9 @@
  *  18. With nothing refused, the Migration screen says so in one plain line.
  *  19. At 390 px every interactive control on the Schedule and Migration screens is at least
  *      44 by 44 px.
+ *  20. A handed-over run-only link says it is view-only without costing the list its first row:
+ *      at 320×800 the notice is on screen, the first automation row is still in the top half, and
+ *      the grant is gone from the address bar.
  *
  * Fact 3 reports PENDING when the element it measures is not in the console yet. Every other fact
  * drives the controls that produce its elements, so it always has something to measure and can
@@ -1552,6 +1555,49 @@ async function measurePhoneBudget(page, baseUrl) {
 }
 
 /**
+ * Fact 20: open the console through a run-only grant the administrator minted, and measure what a
+ * person holding that link sees. The notice must be on screen before anything is pressed, the first
+ * row must still be in the top half, and the token must be gone from the address bar.
+ *
+ * @param {import('playwright').Browser} browser launched browser
+ * @param {string} baseUrl the console root
+ * @returns {Promise<{pass: boolean, detail: string}>} the verdict
+ */
+async function measureRunOnlyConsole(browser, baseUrl) {
+  const created = await fetch(`${baseUrl}api/grants`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${GATE_TOKEN}`, 'content-type': 'application/json' },
+    body: '{}',
+  });
+  if (!created.ok) return { pass: false, detail: `the administrator's grant was refused with ${created.status}` };
+  const { token } = await created.json();
+  const page = await browser.newPage({ viewport: { width: 320, height: 800 } });
+  try {
+    await page.goto(`${baseUrl}?grant=${encodeURIComponent(token)}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="run-only-pill"]', { timeout: 15_000 });
+    await page.waitForSelector('[data-testid="automations"] tbody tr', { timeout: 15_000 });
+    const measured = await page.evaluate(() => {
+      const row = document.querySelector('[data-testid="automations"] tbody tr').getBoundingClientRect();
+      const pill = document.querySelector('[data-testid="run-only-pill"]');
+      return {
+        text: `${pill.textContent.trim()} — ${pill.getAttribute('title')}`,
+        rowTop: Math.round(row.top),
+        height: window.innerHeight,
+        address: `${window.location.pathname}${window.location.search}`,
+      };
+    });
+    const keepsToken = measured.address.includes('grant');
+    const placed = measured.rowTop >= 0 && measured.rowTop < measured.height / 2;
+    return {
+      pass: /View only/.test(measured.text) && placed && !keepsToken,
+      detail: `the link reads “${measured.text}”; the first row starts at ${measured.rowTop} px of ${measured.height} at 320×800; the address bar ${keepsToken ? 'still carries' : 'no longer carries'} the grant`,
+    };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+/**
  * Turn the phone-budget measurements into the two gate facts.
  *
  * @param {{rows: Array<{width: number, height: number, rowTop: number, stripScrollW: number, stripClientW: number, statsPresent: boolean}>}} budget measurements
@@ -1736,6 +1782,10 @@ async function main() {
             detail: `${schedule.controls} control(s) on Schedule and ${migration.controls} on Migration all reach 44×44 px`,
           };
         })(),
+      },
+      {
+        name: 'a run-only link states it is view-only without costing the list its first row',
+        result: await measureRunOnlyConsole(browser, baseUrl),
       },
     ];
     process.exitCode = report(facts);

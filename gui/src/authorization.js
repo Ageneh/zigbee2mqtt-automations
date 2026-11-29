@@ -62,7 +62,7 @@ export function runRefusal({ canRun, canMutate, refusal } = {}) {
  */
 export function viewOnlyNotice(capabilities = {}) {
   if (capabilities?.runOnly !== true) return undefined;
-  return 'View only. This link can run automations and scenes; it cannot edit, create, delete, enable, disable, pair or save.';
+  return 'View only. This link can run automations and scenes, and nothing else.';
 }
 
 /**
