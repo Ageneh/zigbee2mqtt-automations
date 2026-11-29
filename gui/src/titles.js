@@ -9,6 +9,7 @@ export const BASE_TITLE = 'z2auto';
 const VIEW_LABELS = {
   automations: 'Rules',
   scenes: 'Scenes',
+  schedule: 'Schedule',
   events: 'Events',
   discovery: 'Discovery',
 };
