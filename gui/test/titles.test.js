@@ -11,16 +11,17 @@ import { BASE_TITLE, viewTitle } from '../src/titles.js';
 // keyboard's way past the lens bar into the content.
 
 describe('viewTitle', () => {
-  it('names each of the five views and the product', () => {
+  it('names each of the views and the product', () => {
     assert.equal(viewTitle('automations'), `Rules · ${BASE_TITLE}`);
     assert.equal(viewTitle('scenes'), `Scenes · ${BASE_TITLE}`);
+    assert.equal(viewTitle('schedule'), `Schedule · ${BASE_TITLE}`);
     assert.equal(viewTitle('events'), `Events · ${BASE_TITLE}`);
     assert.equal(viewTitle('discovery'), `Discovery · ${BASE_TITLE}`);
     assert.equal(viewTitle('automations', true), `New automation · ${BASE_TITLE}`);
   });
 
   it('gives every view a title of its own, so two open tabs can be told apart', () => {
-    const titles = ['automations', 'scenes', 'events', 'discovery'].map((view) => viewTitle(view));
+    const titles = ['automations', 'scenes', 'schedule', 'events', 'discovery'].map((view) => viewTitle(view));
     assert.equal(new Set(titles).size, titles.length);
   });
 

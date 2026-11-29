@@ -10,6 +10,7 @@ import DiscoveryPanel from './components/DiscoveryPanel.vue';
 import EventFeed from './components/EventFeed.vue';
 import ReloadResult from './components/ReloadResult.vue';
 import SceneList from './components/SceneList.vue';
+import SchedulePanel from './components/SchedulePanel.vue';
 import {
   listState as computeListState,
   listStateText,
@@ -18,6 +19,7 @@ import {
   startShell,
   viewChangeClears,
 } from './shellState.js';
+import { scheduleView } from './scheduleView.js';
 import { applyTheme, nextTheme, readStoredTheme, storeTheme } from './theme.js';
 import { BASE_TITLE, viewTitle } from './titles.js';
 
@@ -129,6 +131,12 @@ const brokerTone = computed(() => (connected.value === true ? 'ok' : connected.v
 const baseTopicText = computed(() => discovery.value?.base_topic ?? 'not published');
 const deviceCountText = computed(() => (discovery.value === undefined ? '—' : String(devices.value.length)));
 const automationCountText = computed(() => (loaded.value ? String(automations.value.length) : '—'));
+// What the Schedule lens counts: the rules that screen puts on its timeline, read from the same
+// function that builds it. A rule that waits for an event, or one the extension is not arming, has
+// no next fire there, so counting automations here would promise rows the screen does not have.
+const scheduledCountText = computed(() =>
+  loaded.value ? String(scheduleView(automations.value, { now: now.value }).fires.length) : '—',
+);
 const sceneCountText = computed(() => (loaded.value ? String(scenes.value.length) : '—'));
 const stateText = computed(() => {
   if (!loaded.value) return 'not published';
@@ -261,7 +269,7 @@ watch(view, clearTransientOnViewChange);
 
 // A screen switch replaces the whole page under the person's finger; the new heading is not a live
 // change, so the shell says which screen arrived.
-const SCREEN_LABELS = { automations: 'Rules', scenes: 'Scenes', events: 'Events', discovery: 'Discovery' };
+const SCREEN_LABELS = { automations: 'Rules', scenes: 'Scenes', schedule: 'Schedule', events: 'Events', discovery: 'Discovery' };
 watch(view, (next) => {
   if (SCREEN_LABELS[next]) announce(`${SCREEN_LABELS[next]} screen.`);
 });
@@ -403,8 +411,8 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- The lens bar: the register's one navigation. A lens changes what the same page is ordered
-         by, and never leaves the page — Rules, Scenes and Events are three readings of one register.
-         Discovery is the device-shaped surface beside it. -->
+         by, and never leaves the page — Rules, Scenes, Schedule and Events are four readings of one
+         register. Discovery is the device-shaped surface beside it. -->
     <nav class="fd-side" aria-label="Screens">
       <div class="fd-lens">
         <button class="fd-nav" :aria-current="view === 'automations'" @click="(view = 'automations'), back()">
@@ -412,6 +420,9 @@ onBeforeUnmount(() => {
         </button>
         <button class="fd-nav" :aria-current="view === 'scenes'" @click="(view = 'scenes'), back()">
           Scenes <span class="fd-count">{{ sceneCountText }}</span>
+        </button>
+        <button class="fd-nav" :aria-current="view === 'schedule'" @click="(view = 'schedule'), back()">
+          Schedule <span class="fd-count">{{ scheduledCountText }}</span>
         </button>
         <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">
           Events <span class="fd-count">{{ events.length }}</span>
@@ -501,6 +512,17 @@ onBeforeUnmount(() => {
         :can-mutate="capabilities?.canMutate"
         :refusal="capabilities?.refusal"
         @changed="loadState"
+      />
+      <!-- The schedule is a reading of the same register, so it takes the same state the list
+           does and nothing else: no definitions are read, and no time is derived here. -->
+      <SchedulePanel
+        v-else-if="view === 'schedule'"
+        :automations="automations"
+        :devices="devices"
+        :now="now"
+        :loaded="loaded"
+        :stale="isStaleListState(listState)"
+        :has-connected="hasConnected"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" :automations="automations" @changed="loadDiscovery" />
       <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
