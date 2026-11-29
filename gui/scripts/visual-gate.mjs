@@ -71,7 +71,9 @@ const PREFIX = `${BASE_TOPIC}/automations`;
 // name that names two devices, and a name carrying punctuation and non-ASCII text. Both travel into
 // every surface the console builds from a name — the Discovery register, the entity label, the
 // `#entity#` marker in a humanised error — so a name-based lookup is ambiguous here as it is at home.
-const DEVICES = [
+// Exported so a product test can assert against the same facts the gate drives, instead of a copy
+// that drifts from it.
+export const DEVICES = [
   {
     ieee_address: '0x00158d0000000001',
     friendly_name: 'lamp_hall',
@@ -131,7 +133,7 @@ const LONG_AUTOMATION_NAME =
 
 // Plausible retained state: one row per fact the list can show, including the last error the
 // humanisation check reads.
-const STATE = {
+export const STATE = {
   automations: [
     {
       name: 'Hall light on motion',
@@ -252,7 +254,7 @@ const STATE = {
 
 // The stub's answers, by operation. Everything the gate drives is listed; the rest is a bare `ok`
 // so an unvisited route cannot fail the gate by timeout.
-const ANSWERS = {
+export const ANSWERS = {
   reload: { status: 'ok', data: { automations: STATE.automations.length, scenes: STATE.scenes.length, errors: [] } },
   read: { status: 'ok', data: { hash: 'hash-evening-scene', definition: DEFINITION } },
   // The history op answers with the list itself, not a wrapper: the detail page assigns it straight
@@ -264,15 +266,20 @@ const ANSWERS = {
   // own; the Test answer is the one surface where a real entity's state reaches it, so the real
   // house's four missing facts land here too: an entity `unavailable`, one `unknown`, and a light
   // whose `brightness` is absent because it is off — an attribute that exists only in one state.
+  //
+  // The sentences are the engine's own at HEAD, copied from `evaluateEntityCondition` and
+  // `evaluateTrigger` rather than paraphrased: a lane that tests against this fixture must test the
+  // product's words, not a fixture's idea of them. The trigger detail carries its comparator
+  // (`= "ON"`), and each condition says why it could not read the value.
   test: {
     status: 'ok',
     data: {
       trigger_match: false,
-      triggers: [{ index: 0, kind: 'event', detail: 'lamp_hall.state = "unavailable" ' }],
+      triggers: [{ index: 0, kind: 'event', detail: 'lamp_hall.state = "unavailable" = "ON"' }],
       conditions: [
-        { index: 0, result: false, detail: "entity #lamp_hall# attribute 'state' is 'unavailable'" },
-        { index: 1, result: false, detail: "entity #motion_hall# attribute 'occupancy' is 'unknown'" },
-        { index: 2, result: false, detail: "entity #Küche & Flur (Licht)# attribute 'brightness' is ''" },
+        { index: 0, result: false, detail: "event condition is false for entity #lamp_hall#: it is unavailable, so attribute 'state' could not be read" },
+        { index: 1, result: false, detail: "event condition is false for entity #motion_hall#: it is unknown, so attribute 'occupancy' could not be read" },
+        { index: 2, result: false, detail: "event condition is false for entity #Küche & Flur (Licht)#: it does not report attribute 'brightness' in its current state" },
       ],
     },
   },
@@ -1346,7 +1353,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`visual-gate: ${error.message}`);
-  process.exitCode = 2;
-});
+// Run only as a script. A product test imports the fixture above to assert against the same facts,
+// and importing this module must not start a browser.
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`visual-gate: ${error.message}`);
+    process.exitCode = 2;
+  });
+}

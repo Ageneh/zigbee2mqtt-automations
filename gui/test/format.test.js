@@ -450,9 +450,10 @@ describe('staleWriteRefusal', () => {
     assert.equal(staleWriteRefusal(undefined), false);
   });
 
-  it('names the file and the control that re-reads it', () => {
-    assert.match(STALE_WRITE_SENTENCE, /automations\.yaml/);
+  it('names the rule and the control that re-reads it, without the file name', () => {
+    assert.match(STALE_WRITE_SENTENCE, /edited elsewhere/);
     assert.match(STALE_WRITE_SENTENCE, /Reload/);
     assert.match(STALE_WRITE_SENTENCE, /^Not changed:/);
+    assert.doesNotMatch(STALE_WRITE_SENTENCE, /\.yaml/);
   });
 });

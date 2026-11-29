@@ -843,7 +843,7 @@ describe('a toggle carries the row hash and refuses a stale one (F4)', () => {
     await toggle({ name: 'night light', active: false, definition_hash: 'stale' });
     assert.deepEqual(state.errors['night light'], {
       kind: 'failure',
-      message: 'Not changed: automations.yaml changed since this page read the rule. Reload, then try again.',
+      message: 'Not changed: the rule was edited elsewhere since this page loaded it. Reload, then try again.',
     });
   });
 });
