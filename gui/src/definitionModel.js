@@ -799,17 +799,99 @@ export function rowsChanged({ triggers, conditions = [], actions, executeOnce = 
 }
 
 /**
+ * The keys the scene editor owns. Everything else an entry carries is copied back as written, so a
+ * hand-authored `description` (or any key this editor has no control for) survives a save.
+ */
+const SCENE_ROW_KEYS = new Set(['entity', 'scene', 'webhook', 'payload', 'method', 'timeout', 'turn_off_after', 'logger']);
+
+/**
+ * The shape one scene entry takes.
+ *
+ * The engine accepts exactly three shapes — a device action, a nested scene and a webhook — and
+ * refuses an entry that names more than one of them. A webhook is read first, as the engine does,
+ * so an entry that names two is opened as the one the person has to fix.
+ *
+ * @param {Record<string, unknown>|undefined} entry one scene entry as the extension returns it
+ * @returns {'entity'|'scene'|'webhook'|undefined} its shape, or undefined when it names nothing
+ */
+export function sceneEntryKind(entry) {
+  if (entry === null || typeof entry !== 'object') return undefined;
+  const named = (value) => value !== undefined && value !== null && String(value).trim() !== '';
+  if (named(entry.webhook)) return 'webhook';
+  if (named(entry.scene)) return 'scene';
+  if (named(entry.entity)) return 'entity';
+  return undefined;
+}
+
+/**
  * @param {Record<string, unknown>} entries one scene's entries, as the extension returns them
- * @returns {Array<{entity: string, payload: string}>} editor rows; an absent scene yields no rows
+ * @returns {Array<Record<string, any>>} editor rows, one per entry; an absent scene yields no rows
  */
 export function sceneRows(entries) {
   // A scene's entries are an array or a single object; anything else means the scene's entries
   // never arrived, and one empty row is not a scene.
   const list = Array.isArray(entries) ? entries : entries && typeof entries === 'object' && Object.keys(entries).length > 0 ? [entries] : [];
-  return list.map((entry) => ({
-    entity: entry?.entity ?? '',
-    payload: payloadText(entry) === '' ? 'turn_on' : payloadText(entry),
-  }));
+  return list.map((entry) => {
+    const source = entry !== null && typeof entry === 'object' ? entry : {};
+    const payload = payloadText(source);
+    return {
+      // An entry that names nothing has no shape of its own. It opens as a device entry with an
+      // empty entity, so the save refuses it by name instead of writing it back unchanged.
+      kind: sceneEntryKind(source) ?? 'entity',
+      entity: shownText(source.entity),
+      payload: payload === '' ? 'turn_on' : payload,
+      scene: shownText(source.scene),
+      webhook: shownText(source.webhook),
+      method: shownText(source.method) || 'POST',
+      timeout: shownText(source.timeout),
+      turnOffAfter: shownText(source.turn_off_after),
+      logger: shownText(source.logger),
+      // The entry the row was opened from, so a save can carry the keys this editor never showed.
+      source,
+    };
+  });
+}
+
+/**
+ * The entry a scene row saves.
+ *
+ * Each shape writes only what the engine accepts for it, so switching a row's kind cannot leave a
+ * second naming key behind. Keys the editor owns are written from the row and nowhere else, which
+ * is what makes a cleared field really clear; every other key the entry arrived with is copied as
+ * written, so an entry a person did not author survives the save unchanged.
+ *
+ * @param {Record<string, any>} row one editor row
+ * @param {unknown} payload the row's payload, already parsed (see `parsePayload`)
+ * @returns {Record<string, unknown>} the scene entry
+ */
+export function buildSceneEntry(row, payload) {
+  const kind = row?.kind ?? 'entity';
+  const entry = {};
+  if (kind === 'scene') {
+    entry.scene = String(row.scene ?? '').trim();
+  } else if (kind === 'webhook') {
+    entry.webhook = String(row.webhook ?? '').trim();
+    const method = String(row.method ?? '').trim();
+    // The engine calls `POST` when no method is given, so that default is not written back.
+    if (method !== '' && method !== 'POST') entry.method = method;
+    const timeout = String(row.timeout ?? '').trim();
+    if (timeout !== '') entry.timeout = Number(timeout);
+  } else {
+    entry.entity = String(row.entity ?? '').trim();
+    if (payload !== undefined) entry.payload = payload;
+    const turnOffAfter = String(row.turnOffAfter ?? '').trim();
+    if (turnOffAfter !== '') entry.turn_off_after = Number(turnOffAfter);
+    const logger = String(row.logger ?? '').trim();
+    if (logger !== '') entry.logger = logger;
+  }
+  const source = row?.source;
+  if (source !== null && typeof source === 'object') {
+    for (const key of Object.keys(source)) {
+      if (SCENE_ROW_KEYS.has(key)) continue;
+      entry[key] = source[key];
+    }
+  }
+  return entry;
 }
 
 /**
