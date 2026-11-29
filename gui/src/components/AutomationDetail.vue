@@ -1044,8 +1044,12 @@ const describedTriggers = computed(() =>
 const describedConditions = computed(() =>
   conditions.value.map((condition) => describeCondition(condition, { devices: props.discovery?.devices })),
 );
-const describedActions = computed(() => actions.value.map((action) => describeAction(action)));
-const describedRun = computed(() => toList(runResult.value?.actions).map((action) => describeAction(action)));
+const describedActions = computed(() =>
+  actions.value.map((action) => describeAction(action, { devices: props.discovery?.devices })),
+);
+const describedRun = computed(() =>
+  toList(runResult.value?.actions).map((action) => describeAction(action, { devices: props.discovery?.devices })),
+);
 
 /**
  * The last record the engine published about this automation, in the words the list already uses:

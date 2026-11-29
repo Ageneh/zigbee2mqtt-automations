@@ -552,6 +552,22 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(region, /was skipped/, 'a run with no skip record announces only its outcome');
   });
 
+  // The run result lists the same actions the definition does, so a device named by its friendly
+  // name in the definition must read the same way here rather than as its raw identifier.
+  it('names a run action by its friendly name when discovery knows the device', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: '0x00158d0001a2b3c4' }], action: [{ entity: '0x00158d0001a2b3c4', payload: 'toggle' }] },
+      discovery: { devices: [{ friendly_name: 'Hall Lamp', ieee_address: '0x00158d0001a2b3c4' }] },
+      runResult: { ran: true, actions: [{ entity: '0x00158d0001a2b3c4', payload: { state: 'ON' } }] },
+      summary: { name: 'Hall', active: true, last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'ran' } },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    const region = runRegion(html);
+    assert.match(region, /Hall Lamp/);
+    assert.doesNotMatch(region, /0x00158d0001a2b3c4/);
+  });
+
   // WP-06: the history sits two panels below a feed that colours the same four event types, so it
   // has to use the feed's pills: an error reads red and unmet conditions read amber.
   it('colours history rows with the event feed pill vocabulary', async () => {
