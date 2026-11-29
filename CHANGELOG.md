@@ -2,12 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
-This file tracks the project version, `3.0.1` in `package.json`. The extension and the Home Assistant
+This file tracks the project version, `4.0.0` in `package.json`. The extension and the Home Assistant
 add-on (`config.yaml`) carry that version, so the Supervisor shows the same version the extension
 does. The console package (`gui/package.json`) is not deployed on its own and still carries its own
 `0.1.0`. Each section names the component it belongs to.
 
-## [Unreleased]
+## [4.0.0] - 2026-11-29
+
+A major version, because one change in this release stops rules that work today, and one narrows a
+time span at its end. Every other change is additive or a fix.
+
+### Read this before you upgrade
+
+**An automation that names a device whose friendly name two devices share is refused when it loads.**
+Zigbee2MQTT lets two devices share a name, and an automation stores the name alone, so such a rule
+used to drive whichever device Zigbee2MQTT resolved first: the wrong bulb could switch, with nothing
+saying so. The refusal names both candidates by IEEE address and model, and the rule does not run
+until it is fixed. A measured house had 46 names shared by 102 entities, so this can stop many rules
+at once. Two ways out:
+
+1. Rename one of the two devices in Zigbee2MQTT, or
+2. Reference the device by its IEEE address (`0x…`) instead of its friendly name.
+
+The console lists a refused automation with the reason and does not claim it uses either device.
+
+### The release in a minute
+
+- **There is a web console.** A separate service, with a Home Assistant add-on, that lists your
+  automations, scenes and devices as registers, opens a rule in place, edits every trigger, condition
+  and action the engine runs, and shows a live event feed. It writes, tests and runs automations; it
+  does not switch devices — Home Assistant does that.
+- **A `webhook` action.** An automation can call a Home Assistant webhook with an optional JSON
+  payload, method and timeout. The README carries a guest-mode recipe for both halves.
+- **Sun conditions are authored and read in the householder's words.** "From 30 minutes before
+  sunset", with the day boundary stated rather than hidden. A sun event that no day of the year has
+  is refused at save.
+- **An `execute_once` automation that ran stays spent across a restart**, written to
+  `automations-once.yaml` with the hash of the definition it belongs to.
+- **A `between` span now excludes its end.** `08:00:00-20:00:00` and `20:00:00-08:00:00` no longer
+  share the boundary second, so a day and a night automation split the day with nothing in both.
+- **A trigger the clock carried past says which case it is.** `last_error` carries a `kind` —
+  `error`, `late` or `missed` — so a late fire is no longer read as a failure.
+- **Discovery says which automations read each device**, and a device nothing reads says so.
+
+The sections below are the full detail, one line per change.
 
 ### Added
 
@@ -50,8 +88,8 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
   `repository.yaml` declares that URL, so anyone can add it as a custom repository (Settings →
   Add-ons → Add-on store → ⋮ → Repositories) and install the add-on from the store. `ADDON.md` gives
   the steps and states that a live Supervisor has not run them yet. The add-on version follows the
-  project: `config.yaml` carries the project version (`3.0.1`, from `package.json`) instead of its own
-  `0.1.0`, so the Supervisor shows the same version the extension does. A test keeps the two equal.
+  project: `config.yaml` carries the project version from `package.json` instead of its own `0.1.0`,
+  so the Supervisor shows the same version the extension does. A test keeps the two equal.
 - [extension]: **The end of a `between` span is excluded.** `08:00:00-20:00:00` and
   `20:00:00-08:00:00` used to share the second 20:00:00 and the second 08:00:00, so a pair of
   automations written as day and night both ran on the boundary second. Each span now holds its start

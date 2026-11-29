@@ -2,12 +2,14 @@ name: z2auto console
 # The add-on follows the project version in package.json instead of carrying its own line, so the
 # Supervisor shows the same version the extension does. A test in gui/test/addon.test.js holds the
 # two equal.
-version: '3.0.1'
+version: '4.0.0'
 slug: z2auto_console
 description: >-
-  Web console for the z2auto automations and scenes extension. Apache-2.0; a fork of
-  Luligu/zigbee2mqtt-automations, all credit for the original extension to its author.
-url: https://github.com/Luligu/zigbee2mqtt-automations
+  Web console for the z2auto automations and scenes extension: a register of your automations,
+  scenes and devices, an editor for every trigger, condition and action the engine runs, a live
+  event feed, and discovery. Apache-2.0; a fork of Luligu/zigbee2mqtt-automations, all credit for
+  the original extension to its author.
+url: https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations
 arch:
   - amd64
   - aarch64
