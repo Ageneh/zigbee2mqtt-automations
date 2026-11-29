@@ -8,6 +8,7 @@ import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
 import EventFeed from './components/EventFeed.vue';
+import MigrationPanel from './components/MigrationPanel.vue';
 import ReloadResult from './components/ReloadResult.vue';
 import SceneList from './components/SceneList.vue';
 import SchedulePanel from './components/SchedulePanel.vue';
@@ -19,6 +20,7 @@ import {
   startShell,
   viewChangeClears,
 } from './shellState.js';
+import { migrationView } from './migrationView.js';
 import { scheduleView } from './scheduleView.js';
 import { applyTheme, nextTheme, readStoredTheme, storeTheme } from './theme.js';
 import { BASE_TITLE, viewTitle } from './titles.js';
@@ -138,6 +140,11 @@ const scheduledCountText = computed(() =>
   loaded.value ? String(scheduleView(automations.value, { now: now.value }).fires.length) : '—',
 );
 const sceneCountText = computed(() => (loaded.value ? String(scenes.value.length) : '—'));
+// What the Migration lens counts: every automation and scene the extension refused at load, read
+// from the same function that builds the screen, so the badge and the list cannot disagree.
+const migrationCountText = computed(() =>
+  loaded.value ? String(migrationView(automations.value, sceneSummaries.value).total) : '—',
+);
 const stateText = computed(() => {
   if (!loaded.value) return 'not published';
   return discovery.value?.state_stale === true ? 'last known' : 'live';
@@ -269,7 +276,7 @@ watch(view, clearTransientOnViewChange);
 
 // A screen switch replaces the whole page under the person's finger; the new heading is not a live
 // change, so the shell says which screen arrived.
-const SCREEN_LABELS = { automations: 'Rules', scenes: 'Scenes', schedule: 'Schedule', events: 'Events', discovery: 'Discovery' };
+const SCREEN_LABELS = { automations: 'Rules', scenes: 'Scenes', schedule: 'Schedule', events: 'Events', migration: 'Migration', discovery: 'Discovery' };
 watch(view, (next) => {
   if (SCREEN_LABELS[next]) announce(`${SCREEN_LABELS[next]} screen.`);
 });
@@ -278,7 +285,11 @@ watch(view, (next) => {
 // be told apart. The title follows the view and the create page, and the base title comes back when
 // the console unmounts so it does not outlive the screen that set it.
 function applyTitle() {
-  if (typeof document !== 'undefined') document.title = viewTitle(view.value, creating.value);
+  if (typeof document === 'undefined') return;
+  document.title = viewTitle(view.value, creating.value);
+  // `titles.js` names every screen the lens bar had; the Migration screen is newer than that map,
+  // so its title is set here rather than left as the bare product name.
+  if (view.value === 'migration') document.title = `Migration · ${BASE_TITLE}`;
 }
 watch([view, creating], applyTitle);
 
@@ -427,6 +438,13 @@ onBeforeUnmount(() => {
         <button class="fd-nav" :aria-current="view === 'events'" @click="(view = 'events'), back()">
           Events <span class="fd-count">{{ events.length }}</span>
         </button>
+        <!-- The one screen that answers "how much is broken": every rule and scene the extension
+             refused, grouped by the name that refused it. It sits beside the register readings
+             rather than inside them, because it is the screen a person comes to when something
+             they wrote does not run. -->
+        <button class="fd-nav" :aria-current="view === 'migration'" @click="(view = 'migration'), back()">
+          Migration <span class="fd-count">{{ migrationCountText }}</span>
+        </button>
         <button class="fd-nav" :aria-current="view === 'discovery'" @click="(view = 'discovery'), back()">
           Discovery <span class="fd-count">{{ deviceCountText }}</span>
         </button>
@@ -523,6 +541,14 @@ onBeforeUnmount(() => {
         :loaded="loaded"
         :stale="isStaleListState(listState)"
         :has-connected="hasConnected"
+      />
+      <!-- The refused register: one list, grouped by the name that refused each rule, so a person
+           can tell whether ten rules need fixing or a hundred, and fix a name instead of a rule. -->
+      <MigrationPanel
+        v-else-if="view === 'migration'"
+        :automations="automations"
+        :scenes="sceneSummaries"
+        :loaded="loaded"
       />
       <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" :automations="automations" @changed="loadDiscovery" />
       <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
