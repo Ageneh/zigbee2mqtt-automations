@@ -49,13 +49,13 @@ export const CONDITION_FIELDS = [
  *
  * The engine's keys are fixed (`sun`, `offset`, `after`); these are the words the console puts on
  * them. The help states the day boundary rather than hiding it: a sun condition carries no date, so
- * "after" holds from the event until midnight and "before" holds from midnight until the event. The
- * coordinates come from the condition or from a sun trigger in the same automation; without either,
- * the engine cannot say when the sun event happens and refuses the rule.
+ * "after" holds from the event until midnight and "before" holds from midnight until the event. It
+ * also says where the place comes from, so a householder is not asked for coordinates they have no
+ * way to know: the automation's own sun trigger supplies them.
  */
 export const SUN_CONDITION_LABEL = 'Sun';
 export const SUN_CONDITION_HELP =
-  'Sunset and sunrise happen once a day, and a day runs from midnight to midnight. “After” holds from the sun event until midnight, and “before” holds from midnight until the sun event. A negative offset moves the moment earlier. The place comes from these coordinates, or from a sun trigger in the same automation.';
+  'Sunset and sunrise happen once a day, and a day runs from midnight to midnight. “After” holds from the sun event until midnight, and “before” holds from midnight until the sun event. A negative offset moves the moment earlier. The place comes from a sun trigger in the same automation, so an automation that already runs at sunrise or sunset needs no coordinates here.';
 export const SUN_CONDITION_EVENTS = [
   { value: 'sunrise', label: 'Sunrise' },
   { value: 'sunset', label: 'Sunset' },

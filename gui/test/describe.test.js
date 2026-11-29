@@ -230,6 +230,12 @@ describe('sun condition vocabulary', () => {
     assert.match(SUN_CONDITION_HELP, /midnight/);
     assert.match(SUN_CONDITION_HELP, /negative offset/);
   });
+
+  // The help says where the place comes from instead of asking for coordinates nobody has.
+  it('names the sun trigger as the source of the place, not the coordinates', () => {
+    assert.match(SUN_CONDITION_HELP, /sun trigger/);
+    assert.doesNotMatch(SUN_CONDITION_HELP, /these coordinates/);
+  });
 });
 
 describe('describeAction', () => {

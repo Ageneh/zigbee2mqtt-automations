@@ -26,6 +26,14 @@ export const DISPLAY_PLACEHOLDER = '\ufffd';
 // Group 3 is the value the engine read, and everything after it is the comparison it failed.
 const CONDITION_SENTENCE = /^(?:event condition is (?:false|true) for )?entity #([^#]+)# attribute '([^']*)' is '([^']*)'/;
 
+// The engine's newer condition sentences say why a value could not be read, instead of quoting it:
+// `… for entity #lamp_hall#: it is unavailable, so attribute 'state' could not be read`, and
+// `… for entity #kitchen#: it does not report attribute 'brightness' in its current state`. They
+// are folded back into the quoted shape `CONDITION_SENTENCE` reads, so one set of rewrites covers
+// both. Group 1 is the entity, group 2 the value (`undefined` for an absent attribute).
+const UNREADABLE_CONDITION_SENTENCE = /^event condition is (?:false|true) for entity #([^#]+)#: it is (unavailable|unknown), so attribute '[^']*' could not be read$/;
+const ABSENT_ATTRIBUTE_SENTENCE = /^event condition is (?:false|true) for entity #([^#]+)#: it does not report attribute '([^']*)' in its current state$/;
+
 // A trigger detail: `<entity>.<attribute> = <json value> <comparator>`.
 const TRIGGER_SENTENCE = /^([^;]+?)\.([A-Za-z0-9_]+) = (.*)$/;
 
@@ -213,11 +221,12 @@ export function staleWriteRefusal(message) {
 }
 
 /**
- * The sentence a refused toggle shows when the definition moved under the page. It names the file
- * the person can edit and the control that re-reads it, and it says nothing was applied.
+ * The sentence a refused toggle shows when the definition moved under the page. It names the rule
+ * being edited elsewhere and the control that re-reads it, in the householder's words rather than
+ * the file name, and it says nothing was applied.
  */
 export const STALE_WRITE_SENTENCE =
-  'Not changed: automations.yaml changed since this page read the rule. Reload, then try again.';
+  'Not changed: the rule was edited elsewhere since this page loaded it. Reload, then try again.';
 
 /**
  * The sentence for a rule whose trigger fired and was stopped by a condition, so no action ran. The
@@ -688,7 +697,16 @@ export function engineDetailText(text, { devices = [] } = {}) {
   const names = deviceNames(devices);
   const nameOf = (inner) => names.get(String(inner).trim().toLowerCase()) ?? String(inner).trim();
   const segments = text.split('; ').map((segment) => {
-    const condition = CONDITION_SENTENCE.exec(segment);
+    // Fold the engine's "could not be read" sentences into the quoted shape the rewrites below
+    // already handle, so both engine generations read as one householder sentence.
+    const unreadable = UNREADABLE_CONDITION_SENTENCE.exec(segment);
+    const absent = ABSENT_ATTRIBUTE_SENTENCE.exec(segment);
+    const normalised = unreadable
+      ? `entity #${unreadable[1]}# attribute 'state' is '${unreadable[2]}'`
+      : absent
+        ? `entity #${absent[1]}# attribute '${absent[2]}' is 'undefined'`
+        : segment;
+    const condition = CONDITION_SENTENCE.exec(normalised);
     if (condition) {
       const [, entity, attribute, value] = condition;
       const name = `“${nameOf(entity)}”`;
