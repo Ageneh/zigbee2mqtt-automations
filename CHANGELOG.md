@@ -396,8 +396,8 @@ upgrade.
 - [console]: The automation page names that zone when it differs from the browser's.
 - [docs]: **The README shows the console.** Five captures of a running console sit under the Web
   console chapter: the automations list, one automation in full, the scenes page, a discovery view
-  whose zigbee2mqtt has paired nothing yet, and the list at a phone's width. The PNGs live in
-  `docs/screenshots/`, and the section says which state each one was taken in.
+  of eight paired devices with the automations that use them, and the list at a phone's width. The
+  PNGs live in `docs/screenshots/`, and the section says which state each one was taken in.
 
 ## [0.1.0] - 2026-11-16
 
