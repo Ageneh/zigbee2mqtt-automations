@@ -214,6 +214,14 @@ export const STALE_WRITE_SENTENCE =
   'Not changed: the rule was edited elsewhere since this page loaded it. Reload, then try again.';
 
 /**
+ * The sentence a refused scene write shows when scenes.yaml moved under the page. The engine names
+ * the file and the button; the console says the same in the words a householder reads, and says
+ * plainly that nothing was written, so a hand edit in the file is not mistaken for a failed save.
+ */
+export const SCENE_STALE_WRITE_SENTENCE =
+  'Not changed: scenes.yaml changed underneath this console since it last read it. Reload, then try again; nothing was written.';
+
+/**
  * The sentence for a rule whose trigger fired and was stopped by a condition, so no action ran. The
  * framing is the console's; the why is the engine's own sentence when it published one, because
  * only the engine knows whether the value was wrong, unreadable or absent.

@@ -34,7 +34,7 @@
 
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { readlinkSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 
 import type Zigbee from 'zigbee2mqtt/dist/zigbee.d.ts';
 import type MQTT from 'zigbee2mqtt/dist/mqtt.d.ts';
@@ -682,6 +682,11 @@ class AutomationsExtension {
   private readonly automationsTopicRegex: RegExp;
   private readonly scenesTopicRegex: RegExp;
   private scenes: ConfigScenes = {};
+  // The digest of scenes.yaml as this extension last read or wrote it. A scene write compares the
+  // file with this first: a hand edit made since the load would otherwise be replaced by the copy in
+  // memory, refused scenes and all. `undefined` means the file was absent or unreadable at that
+  // moment, and the guard stays off rather than refusing every write.
+  private scenesFileHash: string | undefined;
   // Scenes refused at load: on an inclusion cycle, or naming a friendly name two devices share.
   // They are not runnable, but they are still in scenes.yaml and every scene write must keep them
   // there: a refusal at load must never become a deletion at the next save (F-A, wave-4 critic).
@@ -964,6 +969,7 @@ class AutomationsExtension {
     this.refusedScenes = installed.refused;
     this.sceneLoadErrors = installed.errors;
     this.validateScenes(this.scenes);
+    this.scenesFileHash = this.scenesFileDigest();
   }
 
   /**
@@ -1839,6 +1845,34 @@ class AutomationsExtension {
     } catch (error) {
       throw new RequestError(`could not write scenes.yaml: ${error instanceof Error ? error.message : String(error)}`, 'write_failed');
     }
+    this.scenesFileHash = this.scenesFileDigest();
+  }
+
+  /**
+   * The digest of scenes.yaml as it is on disk right now, or undefined when the file is absent or
+   * cannot be read.
+   *
+   * @returns {string | undefined} the digest, or undefined
+   */
+  private scenesFileDigest(): string | undefined {
+    try {
+      return createHash('sha256').update(readFileSync(joinPath('scenes.yaml'))).digest('hex').slice(0, 16);
+    } catch (_error) {
+      return undefined;
+    }
+  }
+
+  /**
+   * Refuse a scene write when scenes.yaml changed since this extension read it. The file is truth
+   * only at load, so the copy in memory may be older than a hand edit; writing it would replace that
+   * edit, refused scenes and all. Nothing is written on refusal, and Reload is the way to accept the
+   * file's version.
+   */
+  private assertScenesFileUnchanged(): void {
+    if (this.scenesFileHash === undefined) return;
+    if (this.scenesFileDigest() !== this.scenesFileHash) {
+      throw new RequestError('scenes.yaml changed since it was read; press Reload and try again', 'hash_mismatch');
+    }
   }
 
   /**
@@ -2344,6 +2378,9 @@ class AutomationsExtension {
         throw new RequestError(`entry ${index} turn_off_after #${action.turn_off_after}# is not a number of seconds`, 'invalid_definition');
       }
     }
+    // A hand edit made since the load is the file's version, not this copy: refuse before anything
+    // is written, so the refused scenes are not put back and the edit survives until Reload.
+    this.assertScenesFileUnchanged();
     const next: ConfigScenes = { ...this.scenes, [name]: entries as ConfigScenes[string] };
     // A cycle is refused at load, so it must not be written either: a save that created one would
     // report success and then recurse until the stack overflows on the next run.
@@ -2368,6 +2405,8 @@ class AutomationsExtension {
   private opSceneRemove(payload: Record<string, unknown>): unknown {
     const name = this.requireName(payload);
     if (!this.scenes[name]) throw new RequestError(`unknown scene ${name}`, 'not_found');
+    // A remove writes the whole file back too, so it carries the same guard as a save.
+    this.assertScenesFileUnchanged();
     const next: ConfigScenes = { ...this.scenes };
     delete next[name];
     // Keep the refused scenes in the file: a remove of an unrelated scene must not erase them.
@@ -2411,6 +2450,9 @@ class AutomationsExtension {
       this.armTimeTriggers();
       throw new RequestError('automations.yaml could not be read', 'load_failed');
     }
+    // The reload is the moment the file's version becomes the one this extension holds, so a write
+    // after it is compared against these bytes.
+    this.scenesFileHash = this.scenesFileDigest();
 
     this.clearRegistrations();
     const installed = this.installScenes(nextScenes);

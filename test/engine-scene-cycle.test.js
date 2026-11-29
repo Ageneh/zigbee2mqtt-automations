@@ -153,6 +153,37 @@ describe('F5 a scene cannot include itself or form a ring', () => {
     }
   });
 
+  // F8: the file is truth only at load, so a hand fix made without a reload used to be replaced by
+  // the copy in memory on the next unrelated write, refused scenes and all.
+  it('refuses a write when scenes.yaml was hand-edited since the load, and keeps the edit', async () => {
+    const loop = [{ scene: 'loop' }];
+    const fixed = [{ entity: 'lamp', payload: 'turn_on' }];
+    const fixture = setup({ ordinary: LAMP_ON, loop });
+    try {
+      await fixture.extension.start();
+      writeConfig('scenes.yaml', { ordinary: LAMP_ON, loop: fixed });
+      const response = request(fixture.host, 'scene_save', { name: 'unrelated', entries: LAMP_ON });
+      assert.equal(response.status, 'error', JSON.stringify(response));
+      assert.match(response.error, /scenes\.yaml changed since it was read/);
+      assert.deepEqual(readConfig('scenes.yaml').loop, fixed, 'the hand fix is still in the file');
+
+      // Reload accepts the file's version, and the same write then goes through.
+      assert.equal(request(fixture.host, 'reload').status, 'ok');
+      assert.equal(request(fixture.host, 'scene_save', { name: 'unrelated', entries: LAMP_ON }).status, 'ok');
+      const file = readConfig('scenes.yaml');
+      assert.deepEqual(file.loop, fixed, 'the fixed scene survives the save');
+      assert.deepEqual(file.unrelated, LAMP_ON, 'the saved scene was written');
+
+      // A remove writes the file back too, so it carries the same guard.
+      writeConfig('scenes.yaml', { ...file, ordinary: [{ entity: 'desk', payload: 'turn_on' }] });
+      const removal = request(fixture.host, 'scene_remove', { name: 'unrelated' });
+      assert.equal(removal.status, 'error', JSON.stringify(removal));
+      assert.match(removal.error, /scenes\.yaml changed since it was read/);
+    } finally {
+      teardown(fixture);
+    }
+  });
+
   it('keeps a scene refused at load in the file when an unrelated scene is removed', async () => {
     const loop = [{ scene: 'loop' }];
     const fixture = setup({ ordinary: LAMP_ON, loop });

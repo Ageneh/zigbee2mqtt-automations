@@ -1,6 +1,6 @@
 <script>
 import { describeAction } from '../describe.js';
-import { displayText, errorIsCurrent, errorKind, humanise, recordFollowsPress } from '../format.js';
+import { displayText, errorIsCurrent, errorKind, humanise, recordFollowsPress, SCENE_STALE_WRITE_SENTENCE, staleWriteRefusal } from '../format.js';
 import { decideRemove, mutationRefusal, REMOVE_REFUSAL } from '../authorization.js';
 import { parsePayload } from '../definitionModel.js';
 
@@ -88,6 +88,18 @@ export function entriesNote(state, slow = false) {
   if (state === 'failed') return ENTRIES_FAILED_TEXT;
   if (state !== 'loading') return undefined;
   return slow ? ENTRIES_SLOW_TEXT : 'Loading entries…';
+}
+
+/**
+ * The sentence a failed scene save or remove shows. A stale-file refusal is the engine's own phrase
+ * and names the file; the console says what happened and which control accepts the file's version,
+ * in the same words the automation rows use. Anything else is the engine's sentence as it is.
+ *
+ * @param {unknown} message the failure's message, as the request layer reported it
+ * @returns {string} the sentence to show
+ */
+export function sceneWriteErrorSentence(message) {
+  return staleWriteRefusal(message) ? SCENE_STALE_WRITE_SENTENCE : message;
 }
 </script>
 
@@ -310,8 +322,9 @@ async function act(label, work) {
     error.value = undefined;
   } catch (failure) {
     // The engine's sentence is the whole message: its structured detail is an engine key, and
-    // printing it after the sentence reads like a stack trace on the screen.
-    error.value = failure.message;
+    // printing it after the sentence reads like a stack trace on the screen. A stale-file refusal
+    // is the one whose engine wording names a file instead of what to press, so it is said here.
+    error.value = sceneWriteErrorSentence(failure.message);
   } finally {
     busy.value = undefined;
   }
@@ -488,8 +501,8 @@ async function saveEditor() {
     error.value = undefined;
   } catch (failure) {
     // The engine's own sentence, without its structured detail: the detail is an engine key and
-    // reads like a stack trace on a screen.
-    editorError.value = failure.message;
+    // reads like a stack trace on a screen. A stale-file refusal is restated in the console's words.
+    editorError.value = sceneWriteErrorSentence(failure.message);
   } finally {
     busy.value = undefined;
   }
