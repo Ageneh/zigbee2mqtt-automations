@@ -43,6 +43,47 @@ export const CONDITION_FIELDS = [
   { key: 'weekday', label: 'On these days', type: 'text' },
 ];
 
+/**
+ * The condition a person picks to say "after sunset": its label, the help sentence beside it, the
+ * sun events the editor offers, and the two field labels it shows.
+ *
+ * The engine's keys are fixed (`sun`, `offset`, `after`); these are the words the console puts on
+ * them. The help states the day boundary rather than hiding it: a sun condition carries no date, so
+ * "after" holds from the event until midnight and "before" holds from midnight until the event. The
+ * coordinates come from the condition or from a sun trigger in the same automation; without either,
+ * the engine cannot say when the sun event happens and refuses the rule.
+ */
+export const SUN_CONDITION_LABEL = 'Sun';
+export const SUN_CONDITION_HELP =
+  'Sunset and sunrise happen once a day, and a day runs from midnight to midnight. “After” holds from the sun event until midnight, and “before” holds from midnight until the sun event. A negative offset moves the moment earlier. The place comes from these coordinates, or from a sun trigger in the same automation.';
+export const SUN_CONDITION_EVENTS = [
+  { value: 'sunrise', label: 'Sunrise' },
+  { value: 'sunset', label: 'Sunset' },
+];
+export const SUN_CONDITION_OFFSET_LABEL = 'Minutes before or after';
+export const SUN_CONDITION_AFTER_LABEL = 'After or before it';
+
+/**
+ * The fields a sun condition carries. It is a kind of its own because `after` means something else
+ * here: a sun condition's `after` is a true/false flag, while a time condition's `after` is a clock
+ * time, so the two kinds cannot share one field descriptor.
+ */
+export const SUN_CONDITION_FIELDS = [
+  { key: 'sun', label: 'Sun event', type: 'text' },
+  { key: 'offset', label: SUN_CONDITION_OFFSET_LABEL, type: 'number', step: 'any' },
+  { key: 'after', label: SUN_CONDITION_AFTER_LABEL, type: 'text' },
+  { key: 'latitude', label: 'Latitude', type: 'number', step: 'any' },
+  { key: 'longitude', label: 'Longitude', type: 'number', step: 'any' },
+  { key: 'elevation', label: 'Elevation', type: 'number', step: 'any' },
+];
+
+// Every field a condition can carry across its kinds. The union is what "Show all fields" reveals
+// and what a save may read back, so a sun key is not mistaken for a hand-written unknown key.
+const ALL_CONDITION_FIELDS = [
+  ...CONDITION_FIELDS,
+  ...SUN_CONDITION_FIELDS.filter((field) => !CONDITION_FIELDS.some((existing) => existing.key === field.key)),
+];
+
 export const ACTION_FIELDS = [
   { key: 'entity', label: 'Entity', type: 'entity' },
   { key: 'scene', label: 'Scene', type: 'scene' },
@@ -162,6 +203,7 @@ export const TRIGGER_KIND_FIELDS = {
 export const CONDITION_KIND_FIELDS = {
   entity: fieldsFor(CONDITION_FIELDS, ['entity', 'attribute', 'state', 'equal', 'not_equal', 'above', 'below']),
   time: fieldsFor(CONDITION_FIELDS, ['after', 'before', 'between', 'weekday']),
+  sun: SUN_CONDITION_FIELDS,
 };
 
 export const ACTION_KIND_FIELDS = {
@@ -182,9 +224,13 @@ export function triggerKindOf(row) {
 
 /**
  * @param {Record<string, unknown>|undefined} row a condition row's fields
- * @returns {'entity'|'time'} the kind the engine would report for it
+ * @returns {'entity'|'time'|'sun'} the kind the engine would report for it
  */
 export function conditionKindOf(row) {
+  // `sun` is checked first: a sun condition also carries `after`, but as a true/false flag, and the
+  // time test below would read that flag as a clock time.
+  const sun = row?.sun;
+  if (sun !== undefined && sun !== null && String(sun).trim() !== '') return 'sun';
   return ['after', 'before', 'between', 'weekday'].some((key) => {
     const value = row?.[key];
     return value !== undefined && value !== null && String(value).trim() !== '';
@@ -214,7 +260,7 @@ const KIND_FIELDS = {
 
 const ALL_KEYS = {
   trigger: TRIGGER_FIELDS.map((field) => field.key),
-  condition: CONDITION_FIELDS.map((field) => field.key),
+  condition: ALL_CONDITION_FIELDS.map((field) => field.key),
   action: ACTION_FIELDS.map((field) => field.key),
 };
 
@@ -232,7 +278,7 @@ export function rowKind(row, scope) {
 
 const ALL_FIELDS = {
   trigger: TRIGGER_FIELDS,
-  condition: CONDITION_FIELDS,
+  condition: ALL_CONDITION_FIELDS,
   action: ACTION_FIELDS,
 };
 
@@ -269,7 +315,7 @@ export function rowKeys(row, scope) {
   return [...new Set([...fields.map((field) => field.key), ...carried])];
 }
 
-export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'timeout', 'latitude', 'longitude', 'elevation']);
+export const NUMBER_KEYS = new Set(['above', 'below', 'for', 'turn_off_after', 'timeout', 'offset', 'latitude', 'longitude', 'elevation']);
 
 // A comparison value is matched by identity against what the device publishes (`src/automations.ts`
 // compares with `===`), and zigbee2mqtt publishes a numeric attribute as a JSON number. So a value
@@ -377,7 +423,7 @@ export function unknownKeys(row, scope) {
 export const LIST_KEYS = new Set(['entity', 'state', 'action', 'weekday']);
 
 const TRIGGER_KEYS = TRIGGER_FIELDS.map((field) => field.key);
-const CONDITION_KEYS = CONDITION_FIELDS.map((field) => field.key);
+const CONDITION_KEYS = ALL_CONDITION_FIELDS.map((field) => field.key);
 const ACTION_KEYS = ACTION_FIELDS.map((field) => field.key);
 
 /**

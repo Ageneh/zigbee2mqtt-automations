@@ -189,23 +189,16 @@ export function describeTrigger(trigger, { devices = [] } = {}) {
   return { identifier: identifierOf(trigger.entity, namesByDevice(devices)), parts };
 }
 
-/**
- * The condition a person picks to say "after sunset": its label, the help sentence beside it, the
- * sun events the editor offers, and the two field labels it shows.
- *
- * The engine's keys are fixed (`sun`, `offset`, `after`); these are the words the console puts on
- * them. The help states the day boundary rather than hiding it: a sun condition carries no date, so
- * "after" holds from the event until midnight and "before" holds from midnight until the event.
- */
-export const SUN_CONDITION_LABEL = 'Sun';
-export const SUN_CONDITION_HELP =
-  'Sunset and sunrise happen once a day, and a day runs from midnight to midnight. “After” holds from the sun event until midnight, and “before” holds from midnight until the sun event. A negative offset moves the moment earlier.';
-export const SUN_CONDITION_EVENTS = [
-  { value: 'sunrise', label: 'Sunrise' },
-  { value: 'sunset', label: 'Sunset' },
-];
-export const SUN_CONDITION_OFFSET_LABEL = 'Minutes before or after';
-export const SUN_CONDITION_AFTER_LABEL = 'After or before it';
+// The sun condition's words live with its field descriptors in `definitionModel.js`, because the
+// editor builds its card from them. They are re-exported here so the module that describes a
+// condition is still the one place a caller reads them from.
+export {
+  SUN_CONDITION_AFTER_LABEL,
+  SUN_CONDITION_EVENTS,
+  SUN_CONDITION_HELP,
+  SUN_CONDITION_LABEL,
+  SUN_CONDITION_OFFSET_LABEL,
+} from './definitionModel.js';
 
 /**
  * The moment a sun condition points at, in words.

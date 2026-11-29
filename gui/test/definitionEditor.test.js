@@ -211,6 +211,49 @@ describe('DefinitionEditor — only the fields that matter (WP-07)', () => {
     assert.match(html, /placeholder="20:00-08:00 or 20:00:00-08:00:00"/);
   });
 
+  // F1: the engine has accepted a sun condition since wave 1, and the editor had no shape for it.
+  it('offers Sun as a condition kind (F1)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], condition: [{ entity: 'lamp', state: 'ON' }], action: LAMP },
+    });
+    const conditionCard = html.slice(html.indexOf('Condition 1'), html.indexOf('Actions'));
+    assert.match(conditionCard, /<option value="sun">Sun<\/option>/);
+  });
+
+  it('renders a sun condition as sun controls, not as a Device or Time card (F1)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: {
+        trigger: [{ time: 'sunset', latitude: 52.5, longitude: 13.4 }],
+        condition: [{ sun: 'sunset', offset: -30, after: false }],
+        action: LAMP,
+      },
+    });
+    const conditionCard = html.slice(html.indexOf('Condition 1'), html.indexOf('Actions'));
+    // A server render puts the chosen value on the <select>, not on an <option>.
+    assert.match(conditionCard, /<select class="fd-select" value="sun">/);
+    // The sun event is a select of the two values the engine accepts, with the stored one chosen.
+    assert.match(conditionCard, /<select class="fd-select" value="sunset">/);
+    assert.match(conditionCard, /<option value="sunrise">Sunrise<\/option>/);
+    // `after: false` reads as Before, and the offset keeps its sign.
+    assert.match(conditionCard, /<select class="fd-select" value="false">/);
+    assert.match(conditionCard, /value="-30"/);
+    assert.match(conditionCard, /data-testid="sun-condition-help"/);
+    // The sun keys are fields now, so the card no longer calls them keys kept as written.
+    assert.doesNotMatch(conditionCard, /Kept as written/);
+  });
+
+  it('keeps a time condition’s After as a clock field (F1)', async () => {
+    const html = await render(components.DefinitionEditor, {
+      name: 'x',
+      definition: { trigger: [{ entity: 'lamp' }], condition: [{ after: '20:00' }], action: LAMP },
+    });
+    const conditionCard = html.slice(html.indexOf('Condition 1'), html.indexOf('Actions'));
+    assert.match(conditionCard, /placeholder="07:30 or 07:30:00"/);
+    assert.doesNotMatch(conditionCard, /data-testid="sun-condition-help"/);
+  });
+
   it('says the automation itself keeps keys with no field (W3 fix 2)', async () => {
     const html = await render(components.DefinitionEditor, {
       name: 'x',

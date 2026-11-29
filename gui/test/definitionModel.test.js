@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   ACTION_FIELDS,
   CONDITION_FIELDS,
+  CONDITION_KIND_FIELDS,
   LIST_KEYS,
   NUMBER_KEYS,
   SUN_CALC_VALUES,
@@ -112,20 +113,21 @@ describe('a number typed into a number field', () => {
     ['elevation', 'trigger'],
     ['above', 'trigger'],
     ['below', 'trigger'],
+    ['offset', 'condition'],
     ['turn_off_after', 'action'],
     ['timeout', 'action'],
   ];
 
   /**
    * @param {string} key the number field being typed into
-   * @param {'trigger'|'action'} place the list the editor renders it in
+   * @param {'trigger'|'condition'|'action'} place the list the editor renders it in
    * @param {number} value the typed value
    * @returns {Record<string, unknown>} the editor state holding that one row
    */
   function typedState(key, place, value) {
     // The row carries the kind the card is showing, so the save knows which fields to write. The
     // coordinates belong to a time trigger, so the row needs one; `for`/`above`/`below` belong to
-    // an event trigger.
+    // an event trigger. `offset` belongs to a sun condition.
     const isTime = ['latitude', 'longitude', 'elevation'].includes(key);
     const action = {
       fields: { entity: 'lamp' },
@@ -142,7 +144,9 @@ describe('a number typed into a number field', () => {
           sourceKeys: [],
         },
       ],
-      conditions: [],
+      // `offset` is a sun condition's field, so its card has to be the sun kind for the save to
+      // write it; the other places need no condition row at all.
+      conditions: place === 'condition' ? [{ fields: { sun: 'sunset', [key]: value }, kind: 'sun', sourceKeys: ['sun'] }] : [],
       // `timeout` is a webhook field, so its card has to be the webhook kind for the save to write it.
       actions: [place === 'action' ? { ...action, fields: { [key]: value }, kind: key === 'timeout' ? 'webhook' : 'entity' } : action],
     };
@@ -155,7 +159,7 @@ describe('a number typed into a number field', () => {
   for (const [key, place] of PLACEMENT) {
     it(`keeps the number typed into ${key}`, () => {
       const saved = buildDefinition(typedState(key, place, 30));
-      const entry = place === 'trigger' ? saved.trigger[0] : saved.action[0];
+      const entry = place === 'trigger' ? saved.trigger[0] : place === 'condition' ? saved.condition[0] : saved.action[0];
       assert.equal(entry[key], 30);
       assert.equal(typeof entry[key], 'number');
     });
@@ -434,6 +438,26 @@ describe('kinds (WP-07)', () => {
     }
   });
 
+  it('reads a sun condition by its sun key, ahead of its after flag', () => {
+    assert.equal(conditionKindOf({ sun: 'sunset' }), 'sun');
+    // A sun condition's `after` is a true/false flag; the time test must not claim it.
+    assert.equal(conditionKindOf({ sun: 'sunset', after: true }), 'sun');
+    assert.equal(conditionKindOf({ sun: 'sunrise', offset: -30, after: false }), 'sun');
+    assert.equal(conditionKindOf({ sun: '' }), 'entity');
+  });
+
+  it('offers the sun condition its own fields', () => {
+    const keys = (kind) => CONDITION_KIND_FIELDS[kind].map((field) => field.key);
+    assert.deepEqual(keys('sun'), ['sun', 'offset', 'after', 'latitude', 'longitude', 'elevation']);
+    assert.deepEqual(keys('time'), ['after', 'before', 'between', 'weekday']);
+    // A sun card and a time card both carry `after`, and it means two different things, so the two
+    // descriptors must not be the same object.
+    const sunAfter = CONDITION_KIND_FIELDS.sun.find((field) => field.key === 'after');
+    const timeAfter = CONDITION_KIND_FIELDS.time.find((field) => field.key === 'after');
+    assert.notEqual(sunAfter, timeAfter);
+    assert.notEqual(sunAfter.label, timeAfter.label);
+  });
+
   it('reads an action by whether it names a scene', () => {
     assert.equal(actionKindOf({ entity: 'lamp' }), 'entity');
     assert.equal(actionKindOf({ scene: 'evening' }), 'scene');
@@ -460,6 +484,56 @@ describe('kinds (WP-07)', () => {
       fieldsForRow({ ...time, showAll: true }, 'trigger').map((field) => field.key),
       TRIGGER_FIELDS.map((field) => field.key),
     );
+  });
+});
+
+describe('a sun condition (F1)', () => {
+  const TRIGGER = { entity: 'sensor' };
+  const ACTION = { entity: 'lamp_hall', payload: 'turn_on' };
+
+  /**
+   * @param {Record<string, unknown>} condition one condition as it sits in the file
+   * @param {Record<string, string>} edits the field values the person sets, by key
+   * @returns {Record<string, unknown>} the condition as the save writes it
+   */
+  function saveCondition(condition, edits = {}) {
+    const rows = definitionRows({ trigger: [TRIGGER], condition: [condition], action: [ACTION] });
+    Object.assign(rows.conditions[0].fields, edits);
+    return buildDefinition({ triggers: rows.triggers, conditions: rows.conditions, actions: rows.actions }).condition[0];
+  }
+
+  it('seeds a sun condition as a sun card with its values shown', () => {
+    const [row] = definitionRows({ condition: [{ sun: 'sunset', offset: -30, after: false }] }).conditions;
+    assert.equal(row.kind, 'sun');
+    assert.equal(row.fields.sun, 'sunset');
+    assert.equal(row.fields.offset, '-30');
+    assert.equal(row.fields.after, 'false');
+  });
+
+  it('writes nothing when a sun condition is opened and saved untouched', () => {
+    const source = { trigger: TRIGGER, condition: { sun: 'sunset', offset: -30, after: true }, action: ACTION };
+    const rows = definitionRows(source);
+    const saved = buildDefinition({ ...rows, source });
+    assert.deepEqual(saved.condition, { sun: 'sunset', offset: -30, after: true });
+    assert.equal(rowsChanged({ ...rows, source }), false);
+  });
+
+  it('writes the fields a person sets from the controls', () => {
+    const saved = saveCondition({ sun: 'sunset' }, { sun: 'sunrise', offset: '-30', after: 'false' });
+    assert.deepEqual(saved, { sun: 'sunrise', offset: -30, after: false });
+  });
+
+  it('keeps after as the flag the engine validates, never as a clock text', () => {
+    assert.equal(saveCondition({ sun: 'sunset', after: true }).after, true);
+    assert.equal(saveCondition({ sun: 'sunset', after: false }).after, false);
+    // Picking "After" from the select writes the boolean, not the string.
+    assert.equal(saveCondition({ sun: 'sunset' }, { after: 'true' }).after, true);
+  });
+
+  it('carries coordinates typed on the condition', () => {
+    const saved = saveCondition({ sun: 'sunset' }, { latitude: '52.5', longitude: '13.4' });
+    assert.equal(saved.latitude, 52.5);
+    assert.equal(saved.longitude, 13.4);
   });
 });
 
