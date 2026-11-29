@@ -111,6 +111,11 @@ export const DEVICES = [
   },
 ];
 
+// The retained bridge info the console reads. `permit_join` is not decoration: the server answers
+// the Discovery panel's permit window from it, and without the key the panel can only report that
+// pairing cannot be read. Exported so a lane serves the same facts the gate serves.
+export const BRIDGE_INFO = { version: '2.0.0', permit_join: false };
+
 const LAST_ERROR_MESSAGE = 'config validation error: action[0] payload_off is not a valid payload for #lamp_hall#';
 
 // The definition the editor opens for a row. Only its shape matters: the stub answers validation
@@ -249,14 +254,21 @@ export const STATE = {
       entities: ['motion_hall', 'lamp_hall'],
     },
   ],
-  scenes: [{ name: 'Evening', entries: [] }],
+  // The state topic carries one summary per scene (`sceneSummaryFor`), not a card with entries.
+  scenes: [{ name: 'Evening' }],
 };
+
+// The engine's `scenes` op answers a map of name to entries (`opScenes`). It is a different shape
+// from the state topic above, and a lane that saves a scene reads it back through this one.
+export const SCENES = { Evening: [] };
 
 // The stub's answers, by operation. Everything the gate drives is listed; the rest is a bare `ok`
 // so an unvisited route cannot fail the gate by timeout.
 export const ANSWERS = {
   reload: { status: 'ok', data: { automations: STATE.automations.length, scenes: STATE.scenes.length, errors: [] } },
   read: { status: 'ok', data: { hash: 'hash-evening-scene', definition: DEFINITION } },
+  // The engine's own answer for the op, so a lane can read back the scene it saved.
+  scenes: { status: 'ok', data: SCENES },
   // The history op answers with the list itself, not a wrapper: the detail page assigns it straight
   // to the array it renders.
   history: { status: 'ok', data: [] },
@@ -445,7 +457,7 @@ async function startStubBroker() {
   await publish(`${PREFIX}/state`, STATE);
   await publish(`${BASE_TOPIC}/bridge/devices`, DEVICES);
   await publish(`${BASE_TOPIC}/bridge/groups`, []);
-  await publish(`${BASE_TOPIC}/bridge/info`, { version: '2.0.0', permit_join: false });
+  await publish(`${BASE_TOPIC}/bridge/info`, BRIDGE_INFO);
   await publish(`${BASE_TOPIC}/bridge/state`, { state: 'online' });
 
   // Fact 4 presses the controls that produce transient feedback, so the stub answers the requests

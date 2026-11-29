@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { ANSWERS, DEVICES } from '../scripts/visual-gate.mjs';
+import { ANSWERS, BRIDGE_INFO, DEVICES, STATE } from '../scripts/visual-gate.mjs';
 import { engineSentence, entityLabel } from '../src/format.js';
 
 // The gate's fixture carries the four facts the live house check found — a duplicate name, an
@@ -71,5 +71,28 @@ describe('an attribute absent in one state', () => {
 describe('a punctuated, non-ASCII name', () => {
   it('resolves to the name the person knows, unaltered', () => {
     assert.equal(entityLabel('Küche & Flur (Licht)', DEVICES), 'Küche & Flur (Licht)');
+  });
+});
+
+// The three fixture facts a lane had to add for itself before it could test what it came for.
+describe('the fixture answers in the shapes the engine uses', () => {
+  it('names every device by IEEE address, so an ambiguity test can name one', () => {
+    for (const device of DEVICES) assert.match(device.ieee_address, /^0x[0-9a-f]{16}$/);
+    assert.ok(DEVICES.some((left, index) => DEVICES.some((right, other) => other !== index && right.friendly_name === left.friendly_name)));
+  });
+
+  it('answers the scenes op as a map of name to entries, as `opScenes` does', () => {
+    const scenes = ANSWERS.scenes.data;
+    assert.ok(!Array.isArray(scenes));
+    assert.ok(Array.isArray(scenes.Evening));
+    assert.equal(ANSWERS.reload.data.scenes, STATE.scenes.length);
+  });
+
+  it('carries the state topic’s scene summaries, not the op’s map', () => {
+    for (const scene of STATE.scenes) assert.equal(typeof scene.name, 'string');
+  });
+
+  it('carries the bridge info’s permit_join, which the discovery panel reads', () => {
+    assert.equal(typeof BRIDGE_INFO.permit_join, 'boolean');
   });
 });
