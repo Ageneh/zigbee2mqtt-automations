@@ -7,6 +7,7 @@ import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { createApp } from '../server/app.js';
 import { AutomationsBridge } from '../server/bridge.js';
+import { NOT_CONNECTED_CODE } from '../server/config.js';
 import { TEST_TOKEN, withAdminToken } from './adminAccess.js';
 
 // Every request in this file is an authorized caller's unless it says otherwise.
@@ -425,7 +426,34 @@ describe('extension state freshness', () => {
         body: JSON.stringify({ time: 240 }),
       });
       assert.equal(response.status, 409);
-      assert.equal((await response.json()).error, "The console isn't connected to the broker, so pairing can't be opened.");
+      const body = await response.json();
+      assert.equal(body.error, "The console isn't connected to the broker, so pairing can't be opened.");
+      assert.equal(body.code, NOT_CONNECTED_CODE, 'the refusal carries the machine code the console clears by');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await bridge.stop();
+    }
+  });
+
+  // The console clears a banner by this code, so a request refusal has to carry it on the wire too,
+  // not only the pairing refusal. Without it the banner outlives the condition it names.
+  it('carries the not-connected code on a refused request, and on no other failure', async () => {
+    const bridge = new AutomationsBridge({ mqtt: { url: 'mqtt://127.0.0.1:1', baseTopic: BASE_TOPIC }, requestTimeoutMs: 300 }).start();
+    bridge.on('error', () => {});
+    bridge.on('connection-error', () => {});
+    const server = createApp({ config: { basePath: '', requestTimeoutMs: 300, token: TEST_TOKEN }, bridge, distDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      await assert.rejects(
+        () => bridge.request('save', {}),
+        (error) => error.code === NOT_CONNECTED_CODE,
+        'the refusal the bridge raises carries the code',
+      );
+
+      const refused = await fetch(`${origin}/api/reload`, { method: 'POST', body: '{}' });
+      assert.equal(refused.status, 502);
+      assert.equal((await refused.json()).code, NOT_CONNECTED_CODE);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       await bridge.stop();

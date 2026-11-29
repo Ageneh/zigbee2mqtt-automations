@@ -17,6 +17,9 @@ async function call(path, options = {}) {
   if (!response.ok) {
     const error = new Error(body?.error ?? `request failed with ${response.status}`);
     error.status = response.status;
+    // The stable machine code a refusal carries, when it carries one. The shell clears a banner by
+    // this code, never by the sentence, so a reconnect can only end the condition it names.
+    error.code = body?.code;
     error.details = body?.details;
     throw error;
   }

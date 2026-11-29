@@ -77,6 +77,9 @@ const hasConnected = ref(false);
 // view that asked for it and must not follow the person to the next one; a stopped live stream is a
 // condition of the page and stays until it clears.
 const error = ref(undefined);
+// The code that came with the failure, so the shell can tell the one banner a reconnect ends (the
+// not-connected refusal) from a banner it cannot fix.
+const errorCode = ref(undefined);
 const liveError = ref(undefined);
 const busy = ref(false);
 // Dark is the default, and it is what a server render shows. The stored choice is applied on mount,
@@ -203,8 +206,10 @@ async function reload() {
     reloadToken.value += 1;
     await loadState();
     error.value = undefined;
+    errorCode.value = undefined;
   } catch (failure) {
     error.value = failure.message;
+    errorCode.value = failure.code;
   } finally {
     busy.value = false;
   }
@@ -220,7 +225,10 @@ function dismissReload() {
 function clearTransientOnViewChange() {
   const clears = viewChangeClears({ reloadErrors: reloadErrors.value });
   if (clears.dismissReload) dismissReload();
-  if (clears.clearRequestError) error.value = undefined;
+  if (clears.clearRequestError) {
+    error.value = undefined;
+    errorCode.value = undefined;
+  }
   if (clears.clearLiveError) liveError.value = undefined;
 }
 
@@ -359,6 +367,7 @@ onMounted(() => {
     connected,
     hasConnected,
     error,
+    errorCode,
     liveError,
     capabilities,
     api,

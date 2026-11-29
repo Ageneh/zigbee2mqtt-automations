@@ -38,6 +38,16 @@ export const RECONNECTING_TEXT = 'Live updates stopped. The console is reconnect
 export const FEED_LIMIT = 200;
 
 /**
+ * The code the service attaches to a refusal that says the console has no broker link. A banner
+ * carrying it states a condition the connection's return ends, so it is the one request failure the
+ * shell clears on recovery. Any other failure is left for the person: a reconnect cannot fix it.
+ *
+ * It is repeated from the service's `gui/server/config.js`, because the console is a browser bundle
+ * and cannot import the server module.
+ */
+export const NOT_CONNECTED_CODE = 'not_connected';
+
+/**
  * Which of the six honest things the console can say about the automation list.
  *
  * The order is the order of certainty: a cached copy that has gone stale is the most specific
@@ -149,6 +159,7 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
  * @param {{value: boolean|undefined}} shell.connected whether the live stream is connected, `undefined` until heard
  * @param {{value: boolean}} shell.hasConnected whether a connection frame has ever reported a connection
  * @param {{value: string|undefined}} shell.error the current request failure
+ * @param {{value: string|undefined}} [shell.errorCode] the refusal code that came with it
  * @param {{value: string|undefined}} shell.liveError a stopped live stream
  * @param {{value: {canMutate?: boolean}|undefined}} shell.capabilities what this browser may change
  * @param {{state: () => Promise<unknown>, discovery: () => Promise<unknown>, history: (name: string|undefined, limit: number) => Promise<Array<unknown>>, capabilities?: () => Promise<{canMutate?: boolean}>}} shell.api the console's requests
@@ -167,6 +178,7 @@ export function startShell({
   connected,
   hasConnected,
   error,
+  errorCode,
   liveError,
   capabilities,
   api,
@@ -188,6 +200,19 @@ export function startShell({
   function settleOffline() {
     if (connected.value === undefined) connected.value = false;
   }
+
+  // A banner is its sentence and the code that came with it. They are written together, because a
+  // banner cleared by its code while the code still said otherwise would be a lie the next failure
+  // inherits.
+  function recordFailure(failure) {
+    error.value = failure.message;
+    if (errorCode) errorCode.value = failure.code;
+  }
+
+  function clearRequestError() {
+    error.value = undefined;
+    if (errorCode) errorCode.value = undefined;
+  }
   const graceTimer = setTimeout(settleOffline, graceMs);
   graceTimer.unref?.();
 
@@ -196,11 +221,11 @@ export function startShell({
     try {
       const next = await api.state();
       if (frames === stateFrames) state.value = next;
-      error.value = undefined;
+      clearRequestError();
     } catch (failure) {
       // 503 means the extension has not published yet: not an error worth a red banner. The list
       // state says so in words instead.
-      if (failure.status !== 503) error.value = failure.message;
+      if (failure.status !== 503) recordFailure(failure);
       // A request that never reached the console's own service is a real failure; an answer, even a
       // 503, shows the service is there and the stream frame is only late.
       if (failure.status === undefined) settleOffline();
@@ -214,7 +239,7 @@ export function startShell({
       if (frames === discoveryFrames) discovery.value = next;
     } catch (failure) {
       // The discovery endpoint degrades to a config-file model, so a failure here is only a note.
-      error.value = failure.message;
+      recordFailure(failure);
       if (failure.status === undefined) settleOffline();
     }
   }
@@ -296,9 +321,12 @@ export function startShell({
       // Remembered across a later drop: the stale sentence may only say "since its connection
       // dropped" when a connection was actually established.
       if (status.connected === true) hasConnected.value = true;
-      // The banners state a condition, so they go away when the condition does.
+      // The banners state a condition, so they go away when the condition does. A request failure
+      // only goes away for the one condition a connection ends: the not-connected refusal. A banner
+      // for an unrelated failure — a definition that changed under the person, a service fault —
+      // stays, because reconnecting fixed nothing about it.
       if (status.connected) {
-        error.value = undefined;
+        if (errorCode?.value === NOT_CONNECTED_CODE) clearRequestError();
         liveError.value = undefined;
       }
     },

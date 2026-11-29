@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listState, listStateText, mergeHistory, startShell } from '../src/shellState.js';
+import { NOT_CONNECTED_CODE, listState, listStateText, mergeHistory, startShell } from '../src/shellState.js';
 
 // The shell's mount order, exercised through the function App.vue's `onMounted` calls. The bug this
 // guards was an ordering bug, so a unit test of `listState` alone cannot catch it: what matters is
@@ -282,9 +282,44 @@ function makeShellRefs() {
     connected: { value: false },
     hasConnected: { value: false },
     error: { value: undefined },
+    errorCode: { value: undefined },
     liveError: { value: undefined },
   };
 }
+
+describe('a request banner ends only when its own condition does', () => {
+  it('clears the not-connected refusal when the connection returns, with no further action', async () => {
+    const failure = Object.assign(new Error("The console isn't connected to the broker, so nothing was sent."), {
+      status: 502,
+      code: NOT_CONNECTED_CODE,
+    });
+    const { api, subscribe, stream } = makeShell({ state: Promise.reject(failure) });
+    const refs = makeShellRefs();
+    refs.connected.value = false;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+    assert.equal(refs.error.value, failure.message, 'the refusal is on screen while the broker is down');
+    assert.equal(refs.errorCode.value, NOT_CONNECTED_CODE);
+
+    stream.handlers.onConnection({ connected: true });
+    assert.equal(refs.error.value, undefined, 'the banner does not outlive the connection it named');
+    assert.equal(refs.errorCode.value, undefined);
+    dispose();
+  });
+
+  it('keeps a banner for a failure a reconnect cannot fix', async () => {
+    const failure = Object.assign(new Error('definition changed since it was read'), { status: 409 });
+    const { api, subscribe, stream } = makeShell({ state: Promise.reject(failure) });
+    const refs = makeShellRefs();
+    refs.connected.value = false;
+    const { ready, dispose } = startShell({ ...refs, api, subscribe, mergeEvents: mergeHistory });
+    await ready;
+
+    stream.handlers.onConnection({ connected: true });
+    assert.equal(refs.error.value, 'definition changed since it was read', 'an unrelated failure is not cleared by a reconnect');
+    dispose();
+  });
+});
 
 describe('startShell: what this browser may change is read on load and after a reconnect', () => {
   /**

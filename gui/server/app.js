@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { DEFAULT_INGRESS_PEERS, normalizeBasePath, stripPrefix } from './config.js';
+import { DEFAULT_INGRESS_PEERS, NOT_CONNECTED_CODE, normalizeBasePath, stripPrefix } from './config.js';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -326,7 +326,7 @@ export function createApp({ config, bridge, distDir }) {
     }
     if (segments.length === 2 && segments[1] === 'permit_join' && method === 'POST') {
       if (!bridge.connected) {
-        sendJson(response, 409, { error: "The console isn't connected to the broker, so pairing can't be opened." });
+        sendJson(response, 409, { error: "The console isn't connected to the broker, so pairing can't be opened.", code: NOT_CONNECTED_CODE });
         return;
       }
       const body = await readJsonBody(request);
@@ -706,6 +706,9 @@ function refusalStatus(error) {
 function sendBridgeError(response, error) {
   const message = error instanceof Error ? error.message : String(error);
   const body = { error: message };
+  // Only the code this service owns is forwarded: an MQTT error carries a `code` of its own (an
+  // `ECONNREFUSED`, say), and that is not a code the console is meant to read.
+  if (error && typeof error === 'object' && error.code === NOT_CONNECTED_CODE) body.code = NOT_CONNECTED_CODE;
   if (error && typeof error === 'object' && 'data' in error && error.data !== undefined) body.details = error.data;
   let status = 502;
   if (error && typeof error === 'object' && 'timeout' in error && error.timeout) status = 504;
