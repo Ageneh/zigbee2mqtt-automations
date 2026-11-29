@@ -209,7 +209,9 @@ function usersOf(device) {
       </div>
     </div>
 
-    <div class="fd-panel fd-stack">
+    <!-- The devices are the register under another lens: one sheet of rows, each device a row with
+         its name and facts on the head line and what uses it on a labelled line beneath. -->
+    <div class="fd-stack">
       <div class="fd-panel__head">
         <div>
           <h2 class="fd-panel__title">
@@ -222,61 +224,71 @@ function usersOf(device) {
       <div v-if="!discovery?.devices?.length" class="fd-note">
         {{ reachable ? 'Zigbee2MQTT reports no devices.' : 'No live devices; see the config-file names below.' }}
       </div>
-      <div v-for="device in discovery?.devices ?? []" :key="device.ieee_address" class="fd-card fd-stack">
-        <div class="fd-row fd-row-wrap">
-          <strong>{{ displayText(device.friendly_name) }}</strong>
-          <span class="fd-mono fd-muted">{{ displayText(device.ieee_address) }}</span>
-          <span v-if="device.model" class="fd-tag">{{ displayText(device.model) }}</span>
-          <span v-if="device.supported === false" class="fd-pill fd-pill--warn" data-testid="device-unsupported">
-            not supported by Zigbee2MQTT
-          </span>
-          <span v-if="device.disabled === true" class="fd-pill" data-testid="device-disabled">disabled</span>
-        </div>
-        <div class="fd-row fd-row-wrap">
-          <span v-for="capability in capabilityList(device)" :key="capability" class="fd-pill">{{ capability }}</span>
-        </div>
-        <!-- What depends on this device, from the automations' own published entities. An empty
-             answer is stated, so "nothing references it" is a fact and not a rendering gap. -->
-        <div class="fd-row fd-row-wrap" data-testid="device-automations">
-          <span class="fd-label">Used by</span>
-          <template v-if="usersOf(device).length">
-            <span
-              v-for="name in usersOf(device)"
-              :key="name"
-              class="fd-pill fd-pill--truncate"
-              data-testid="device-automation"
-              :title="displayText(name)"
-            >
-              {{ displayText(name) }}
+      <div v-else class="fd-register">
+        <div v-for="device in discovery.devices" :key="device.ieee_address" class="fd-reg-item">
+          <div class="fd-reg-item__head">
+            <strong class="fd-reg-item__name">{{ displayText(device.friendly_name) }}</strong>
+            <span class="fd-mono fd-muted">{{ displayText(device.ieee_address) }}</span>
+            <span v-if="device.model" class="fd-tag">{{ displayText(device.model) }}</span>
+            <span v-if="device.supported === false" class="fd-pill fd-pill--warn" data-testid="device-unsupported">
+              not supported by Zigbee2MQTT
             </span>
-          </template>
-          <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+            <span v-if="device.disabled === true" class="fd-pill" data-testid="device-disabled">disabled</span>
+          </div>
+          <div v-if="capabilityList(device).length" class="fd-reg-row fd-reg-value">
+            <span v-for="capability in capabilityList(device)" :key="capability" class="fd-pill">{{ capability }}</span>
+          </div>
+          <!-- What depends on this device, from the automations' own published entities. An empty
+               answer is stated, so "nothing references it" is a fact and not a rendering gap. -->
+          <div class="fd-reg-line" data-testid="device-automations">
+            <span class="fd-entry-label">Used by</span>
+            <div class="fd-reg-value">
+              <template v-if="usersOf(device).length">
+                <span
+                  v-for="name in usersOf(device)"
+                  :key="name"
+                  class="fd-pill fd-pill--truncate"
+                  data-testid="device-automation"
+                  :title="displayText(name)"
+                >
+                  {{ displayText(name) }}
+                </span>
+              </template>
+              <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+            </div>
+          </div>
         </div>
       </div>
       <div v-if="!reachable && discovery?.config_devices?.length" class="fd-stack">
         <div class="fd-label">From the config file (not live)</div>
-        <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-card fd-stack">
-          <div class="fd-mono">{{ displayText(entry.friendly_name) }}</div>
-          <div class="fd-row fd-row-wrap" data-testid="device-automations">
-            <span class="fd-label">Used by</span>
-            <template v-if="usersOf(entry).length">
-              <span
-                v-for="name in usersOf(entry)"
-                :key="name"
-                class="fd-pill fd-pill--truncate"
-                data-testid="device-automation"
-                :title="displayText(name)"
-              >
-                {{ displayText(name) }}
-              </span>
-            </template>
-            <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+        <div class="fd-register">
+          <div v-for="entry in discovery.config_devices" :key="entry.friendly_name" class="fd-reg-item">
+            <div class="fd-reg-item__head">
+              <strong class="fd-reg-item__name fd-mono">{{ displayText(entry.friendly_name) }}</strong>
+            </div>
+            <div class="fd-reg-line" data-testid="device-automations">
+              <span class="fd-entry-label">Used by</span>
+              <div class="fd-reg-value">
+                <template v-if="usersOf(entry).length">
+                  <span
+                    v-for="name in usersOf(entry)"
+                    :key="name"
+                    class="fd-pill fd-pill--truncate"
+                    data-testid="device-automation"
+                    :title="displayText(name)"
+                  >
+                    {{ displayText(name) }}
+                  </span>
+                </template>
+                <span v-else class="fd-muted" data-testid="device-unused">not used by any automation</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="fd-panel fd-stack">
+    <div class="fd-stack">
       <div class="fd-panel__head">
         <div>
           <h2 class="fd-panel__title">Groups <span class="fd-pill">{{ discovery?.groups?.length ?? 0 }}</span></h2>
@@ -286,16 +298,18 @@ function usersOf(device) {
       <div v-if="!discovery?.groups?.length" class="fd-note">
         {{ reachable ? 'No groups reported.' : 'No groups read from Zigbee2MQTT yet.' }}
       </div>
-      <div v-for="group in discovery?.groups ?? []" :key="group.id" class="fd-card fd-stack">
-        <div class="fd-row fd-row-wrap">
-          <strong>{{ displayText(group.friendly_name) }}</strong>
-          <span class="fd-mono fd-muted">id {{ displayText(group.id) }}</span>
-          <span class="fd-pill">{{ memberCount(group.members.length) }}</span>
+      <div v-else class="fd-register">
+        <div v-for="group in discovery.groups" :key="group.id" class="fd-reg-item">
+          <div class="fd-reg-item__head">
+            <strong class="fd-reg-item__name">{{ displayText(group.friendly_name) }}</strong>
+            <span class="fd-mono fd-muted">id {{ displayText(group.id) }}</span>
+            <span class="fd-pill">{{ memberCount(group.members.length) }}</span>
+          </div>
         </div>
       </div>
     </div>
 
-    <div class="fd-panel fd-stack">
+    <div class="fd-stack">
       <!-- M3: these are zigbee2mqtt's own device and group scenes, not the scenes.yaml entries the
            Scenes page lists and the engine validates. Same word, different list; the title says so. -->
       <div class="fd-panel__head">
@@ -310,10 +324,14 @@ function usersOf(device) {
       <div v-if="!scenes.length" class="fd-note">
         {{ reachable ? 'No scenes reported by Zigbee2MQTT.' : 'No scenes read from Zigbee2MQTT yet.' }}
       </div>
-      <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-card fd-row fd-row-wrap">
-        <strong>{{ displayText(scene.name) }}</strong>
-        <span class="fd-pill">{{ displayText(scene.source) }}</span>
-        <span v-if="scene.owner" class="fd-muted">{{ displayText(scene.owner) }}</span>
+      <div v-else class="fd-register">
+        <div v-for="(scene, index) in scenes" :key="`${scene.name}-${index}`" class="fd-reg-item">
+          <div class="fd-reg-item__head">
+            <strong class="fd-reg-item__name">{{ displayText(scene.name) }}</strong>
+            <span class="fd-pill">{{ displayText(scene.source) }}</span>
+            <span v-if="scene.owner" class="fd-muted">{{ displayText(scene.owner) }}</span>
+          </div>
+        </div>
       </div>
     </div>
   </section>
