@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { blockedSentence, DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, engineDetailText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative, staleWriteRefusal, STALE_WRITE_SENTENCE } from '../src/format.js';
+import { blockedSentence, DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, engineSentence, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative, staleWriteRefusal, STALE_WRITE_SENTENCE } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -365,43 +365,63 @@ describe('failureText and lastErrorSentence', () => {
   });
 });
 
-// W5: an entity Zigbee2MQTT cannot read is not a value that did not match. The engine prints its
-// word (`unavailable`, `unknown`, or an empty attribute) inside a `not met` row; the console says
-// what the householder is actually looking at.
-describe('engineDetailText', () => {
+// W5: the engine's own sentence is the fact, so the console renders it, with the log syntax it
+// writes made readable. A sentence the console used to paraphrase must not change the engine's
+// words, and a friendly name must not be re-spelled.
+describe('engineSentence', () => {
   const devices = [{ friendly_name: 'lamp_hall', ieee_address: '0x00158d0000000001' }];
 
-  it('says an unavailable entity is offline, not merely not met', () => {
-    const text = engineDetailText("entity #lamp_hall# attribute 'state' is 'unavailable'", { devices });
-    assert.match(text, /“lamp_hall” is offline/);
-    assert.doesNotMatch(text, /'unavailable'/);
+  it('resolves a marker to the friendly name and keeps the engine’s words', () => {
+    const text = engineSentence("entity #lamp_hall# attribute 'state' is 'unavailable'", { devices });
+    assert.equal(text, "entity “lamp_hall” attribute 'state' is 'unavailable'");
   });
 
-  it('says an unknown entity is not reporting a value', () => {
-    const text = engineDetailText("entity #lamp_hall# attribute 'occupancy' is 'unknown'", { devices });
-    assert.match(text, /“lamp_hall” is not reporting a value/);
-    assert.doesNotMatch(text, /'unknown'/);
+  it('renders the engine’s unreadable-value sentence as written', () => {
+    const text = engineSentence("event condition is false for entity #lamp_hall#: it is unavailable, so attribute 'state' could not be read", { devices });
+    assert.equal(text, "event condition is false for entity “lamp_hall”: it is unavailable, so attribute 'state' could not be read");
   });
 
-  // The three-fact distinction: a missing attribute is not a missing entity.
-  it('distinguishes an absent attribute from a missing entity', () => {
-    for (const value of ["''", "'undefined'", "'null'"]) {
-      const text = engineDetailText(`entity #lamp_hall# attribute 'brightness' is ${value}`, { devices });
-      assert.match(text, /has no brightness right now/);
-      assert.match(text, /not the same as the device being missing/);
-    }
+  it('renders the engine’s absent-attribute sentence as written', () => {
+    const text = engineSentence("event condition is false for entity #lamp_hall#: it does not report attribute 'brightness' in its current state", { devices });
+    assert.match(text, /does not report attribute 'brightness' in its current state/);
   });
 
-  it('rewrites a trigger detail that read an unreadable state', () => {
-    const text = engineDetailText('lamp_hall.state = "unavailable" = "on"', { devices });
-    assert.match(text, /“lamp_hall” is offline/);
-    assert.match(text, /cannot be compared/);
+  // W5 F7: a trigger that names `unavailable` compared and matched. The engine's own line says so,
+  // and the console must not add a claim that it cannot be compared.
+  it('keeps a trigger that asks for the unreadable value comparable', () => {
+    const text = engineSentence('lamp_hall.state = "unavailable" = "unavailable"', { devices });
+    assert.equal(text, 'lamp_hall.state = "unavailable" = "unavailable"');
+    assert.doesNotMatch(text, /cannot be compared/);
   });
 
-  it('leaves an ordinary value mismatch to the shared humaniser', () => {
-    const text = "entity #lamp_hall# attribute 'state' is 'OFF' not 'ON'";
-    assert.equal(engineDetailText(text, { devices }), humanise(text, { devices }));
-    assert.match(engineDetailText(text, { devices }), /'OFF' not 'ON'/);
+  it('keeps the comparator the engine printed on a refused unreadable value', () => {
+    const text = engineSentence('lamp_hall.state = "unavailable" = "ON"', { devices });
+    assert.equal(text, 'lamp_hall.state = "unavailable" = "ON"');
+  });
+
+  it('turns an engine path into the console’s words for the same place', () => {
+    const text = engineSentence('config validation error: entity #lamp_hall# not found at action[0]', { devices });
+    assert.equal(text, 'entity “lamp_hall” not found at Action 1');
+  });
+
+  it('never un-snakes a friendly name that carries an underscore', () => {
+    const text = engineSentence('entity #lamp_hall# not found', { devices });
+    assert.match(text, /“lamp_hall”/);
+    assert.doesNotMatch(text, /lamp hall/);
+  });
+
+  it('keeps the engine’s comparison words for a value that simply did not match', () => {
+    const text = engineSentence("entity #lamp_hall# attribute 'state' is 'OFF' not 'ON'", { devices });
+    assert.equal(text, "entity “lamp_hall” attribute 'state' is 'OFF' not 'ON'");
+  });
+});
+
+// A log line the console must print but cannot restate — an error, a skip reason — keeps the
+// humaniser, which turns `action[0]` and `payload_off` into words.
+describe('a log line the console has to print', () => {
+  it('renders an engine message with its log syntax made readable', () => {
+    const text = humanise('action[0]: action entity #Missing# not found, payload_off ignored');
+    assert.equal(text, 'Action 1: action entity “Missing” not found, payload off ignored');
   });
 });
 
@@ -434,7 +454,23 @@ describe('blockedSentence', () => {
       { devices },
     );
     assert.match(sentence, /^Triggered, but condition 1 did not hold, so nothing ran\./);
-    assert.match(sentence, /“lamp_hall” is offline/);
+    assert.match(sentence, /Entity “lamp_hall” attribute/);
+    assert.match(sentence, /unavailable/);
+  });
+
+  // W5 F3: the engine's own sentence follows a full stop, so it must not begin lowercase.
+  it('capitalises an engine sentence the console appends', () => {
+    const devices = [{ friendly_name: 'lamp_hall', ieee_address: '0x00158d0000000001' }];
+    const sentence = blockedSentence(
+      {
+        at: '2026-11-17T11:40:00.000Z',
+        condition_index: 0,
+        reason: "event condition is false for entity #lamp_hall#: it is unavailable, so attribute 'state' could not be read",
+      },
+      { devices },
+    );
+    assert.match(sentence, /nothing ran\. Event condition is false for entity “lamp_hall”: it is unavailable/);
+    assert.doesNotMatch(sentence, /nothing ran\. event/);
   });
 });
 

@@ -5,7 +5,7 @@
 // The caller decides how to lay the parts out; this module decides what they say.
 
 import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
-import { displayText, durationText, engineDetailText, formatTime, humanise } from './format.js';
+import { displayText, durationText, engineSentence, formatTime, humanise } from './format.js';
 
 /**
  * The ids a device list knows, and the names it knows them by.
@@ -497,6 +497,11 @@ export function parseEngineObject(text) {
  * @returns {string} the condition described, or an empty string when the engine recorded no detail
  */
 function conditionText(condition, devices) {
+  // The engine publishes its own sentence saying why the condition failed, and that is the fact the
+  // feed owes the reader: it names an offline device, an absent attribute, or the value that did not
+  // match. An older record carries only the definition, and the console describes that instead.
+  const reason = condition?.reason;
+  if (typeof reason === 'string' && reason.trim() !== '') return engineSentence(reason, { devices });
   const detail = condition?.detail;
   if (typeof detail !== 'string') return '';
   const parsed = parseEngineObject(detail);
@@ -504,9 +509,8 @@ function conditionText(condition, devices) {
     const said = line(describeCondition(parsed, { devices }));
     if (said) return said;
   }
-  // A prose detail is an evaluated value, so a state the device cannot report is said in the
-  // householder's words rather than printed as the engine's word beside a `not met` pill.
-  return engineDetailText(detail, { devices });
+  // A prose detail is the engine's own sentence about the value it read.
+  return engineSentence(detail, { devices });
 }
 
 /**
@@ -524,7 +528,7 @@ export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
     // action and an outcome class, and a URL it might have quoted never reaches the screen. Every
     // surface that shows an event also shows the automation's name beside this line.
     const message = typeof event.error === 'string' ? event.error : '';
-    return engineDetailText(webhookFailureText(message) ?? message, { devices });
+    return humanise(webhookFailureText(message) ?? message, { devices });
   }
   if (event.type === 'ran') {
     const actions = Array.isArray(event.actions) ? event.actions : [];

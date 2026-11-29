@@ -793,7 +793,7 @@ describe('the row says what the extension refused and why a block did not hold',
     assert.match(html, /names 0x00158d0000000001 and 0x00158d0000000003/);
   });
 
-  it('shows why a blocked rule did not hold, in the householder words', async () => {
+  it('shows why a blocked rule did not hold, in the engine’s own words', async () => {
     const html = await render(components.AutomationList, {
       automations: [
         {
@@ -814,7 +814,8 @@ describe('the row says what the extension refused and why a block did not hold',
     });
     assert.match(html, /data-testid="last-blocked"/);
     assert.match(html, /condition 1 did not hold/);
-    assert.match(html, /“Kitchen Plug” is offline/);
+    assert.match(html, /Entity “Kitchen Plug” attribute/);
+    assert.match(html, /unavailable/);
   });
 });
 

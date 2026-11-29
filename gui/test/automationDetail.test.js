@@ -1553,6 +1553,46 @@ describe('AutomationDetail — the Test panel lists the state it can be given', 
     assert.doesNotMatch(html, /not read yet/);
   });
 
+  // W5 F5: the engine's newer condition sentence quotes no value, and the row must still say what
+  // was seen — including that nothing was read.
+  it('shows an unreadable value the last answer saw', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: READING,
+      testResult: {
+        trigger_match: true,
+        triggers: [{ index: 0, kind: 'event', detail: 'contact_terrace.contact = true = true' }],
+        conditions: [
+          {
+            index: 0,
+            result: false,
+            detail: "event condition is false for entity #motion_hall#: it is unavailable, so attribute 'occupancy' could not be read",
+          },
+        ],
+      },
+    });
+    assert.match(html, /saw unavailable/);
+  });
+
+  it('says nothing was read for an absent attribute', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: READING,
+      testResult: {
+        trigger_match: true,
+        triggers: [],
+        conditions: [
+          {
+            index: 0,
+            result: false,
+            detail: "event condition is false for entity #motion_hall#: it does not report attribute 'occupancy' in its current state",
+          },
+        ],
+      },
+    });
+    assert.match(html, /saw nothing: the device does not report it in its current state/);
+  });
+
   it('withholds the rows with the definition rows when the copy is not the live version', async () => {
     // An override for an entity the extension no longer reads would be ignored, so the panel must
     // not offer one from a copy the card has already called out of date.

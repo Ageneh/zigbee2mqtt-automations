@@ -23,6 +23,16 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Changed
 
+- [extension]: **An automation that names a duplicated device name is refused at load.** Zigbee2MQTT
+  allows two devices to share a friendly name, and an automation stores the name alone, so it used
+  to run against whichever device Zigbee2MQTT resolved first: the wrong bulb could switch, with
+  nothing saying so. Such an automation is now rejected when it loads, with both candidates named
+  (their IEEE addresses and models) in the refusal, and it does not run until it is fixed. This is
+  disruptive at house scale: one measured house had 46 names shared by 102 entities, so every
+  automation referencing one of those names stops on upgrade. There are two ways out: rename one of
+  the two devices in Zigbee2MQTT, or reference the device by its IEEE address (`0x…`) instead of its
+  friendly name. The console lists a refused automation with the reason and does not claim it uses
+  either device.
 - [extension]: **A trigger the clock carried past says which case it is.** The summary's `last_error`
   record now carries a `kind` — `error`, `late` or `missed` — and, for the two trigger cases, the
   trigger's `time`, the instant it was `due_at` and, when it ran, its `late_ms`. Before, the record

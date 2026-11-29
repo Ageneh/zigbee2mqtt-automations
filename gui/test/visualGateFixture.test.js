@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { ANSWERS, DEVICES } from '../scripts/visual-gate.mjs';
-import { engineDetailText, entityLabel } from '../src/format.js';
+import { engineSentence, entityLabel } from '../src/format.js';
 
 // The gate's fixture carries the four facts the live house check found — a duplicate name, an
 // unavailable entity, an unknown entity and an attribute absent in one state — plus a punctuated
@@ -39,31 +39,32 @@ describe('a name two devices share', () => {
 });
 
 describe('an entity Zigbee2MQTT cannot read', () => {
-  it('says an unavailable entity is offline, not merely not met', () => {
-    const text = engineDetailText(conditionDetail(0), { devices: DEVICES });
-    assert.match(text, /“lamp_hall” is offline/);
-    assert.doesNotMatch(text, /could not be read/);
+  it('renders the engine’s unreadable-value sentence with the device named', () => {
+    const text = engineSentence(conditionDetail(0), { devices: DEVICES });
+    assert.equal(text, "event condition is false for entity “lamp_hall”: it is unavailable, so attribute 'state' could not be read");
   });
 
-  it('says an unknown entity is not reporting a value', () => {
-    const text = engineDetailText(conditionDetail(1), { devices: DEVICES });
-    assert.match(text, /“motion_hall” is not reporting a value/);
-    assert.doesNotMatch(text, /could not be read/);
+  it('renders an unknown value the same way', () => {
+    const text = engineSentence(conditionDetail(1), { devices: DEVICES });
+    assert.match(text, /entity “motion_hall”: it is unknown/);
   });
 
-  it('rewrites a trigger that read an unreadable state', () => {
-    const text = engineDetailText(test.triggers[0].detail, { devices: DEVICES });
-    assert.match(text, /“lamp_hall” is offline/);
-    assert.match(text, /cannot be compared/);
+  it('keeps the comparator a trigger read against an unreadable state', () => {
+    // The comparator here names `ON`, not the unreadable value, so the engine refused it. The line
+    // shows that comparison, and never claims the state cannot be compared.
+    const text = engineSentence(test.triggers[0].detail, { devices: DEVICES });
+    assert.equal(text, 'lamp_hall.state = "unavailable" = "ON"');
+    assert.doesNotMatch(text, /cannot be compared/);
   });
 });
 
 describe('an attribute absent in one state', () => {
-  it('says the device has no such attribute now, and it is not the same as missing', () => {
-    const text = engineDetailText(conditionDetail(2), { devices: DEVICES });
-    assert.match(text, /“Küche & Flur \(Licht\)” has no brightness right now/);
-    assert.match(text, /not the same as the device being missing/);
-    assert.doesNotMatch(text, /does not report attribute/);
+  it('renders the engine’s absent-attribute sentence with the device named', () => {
+    const text = engineSentence(conditionDetail(2), { devices: DEVICES });
+    assert.equal(
+      text,
+      "event condition is false for entity “Küche & Flur (Licht)”: it does not report attribute 'brightness' in its current state",
+    );
   });
 });
 

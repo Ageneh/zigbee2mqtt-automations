@@ -22,21 +22,6 @@ const UNSAFE_DISPLAY = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 
 export const DISPLAY_PLACEHOLDER = '\ufffd';
 
-// The engine's full condition sentence, with or without its `event condition is false for` prefix.
-// Group 3 is the value the engine read, and everything after it is the comparison it failed.
-const CONDITION_SENTENCE = /^(?:event condition is (?:false|true) for )?entity #([^#]+)# attribute '([^']*)' is '([^']*)'/;
-
-// The engine's newer condition sentences say why a value could not be read, instead of quoting it:
-// `… for entity #lamp_hall#: it is unavailable, so attribute 'state' could not be read`, and
-// `… for entity #kitchen#: it does not report attribute 'brightness' in its current state`. They
-// are folded back into the quoted shape `CONDITION_SENTENCE` reads, so one set of rewrites covers
-// both. Group 1 is the entity, group 2 the value (`undefined` for an absent attribute).
-const UNREADABLE_CONDITION_SENTENCE = /^event condition is (?:false|true) for entity #([^#]+)#: it is (unavailable|unknown), so attribute '[^']*' could not be read$/;
-const ABSENT_ATTRIBUTE_SENTENCE = /^event condition is (?:false|true) for entity #([^#]+)#: it does not report attribute '([^']*)' in its current state$/;
-
-// A trigger detail: `<entity>.<attribute> = <json value> <comparator>`.
-const TRIGGER_SENTENCE = /^([^;]+?)\.([A-Za-z0-9_]+) = (.*)$/;
-
 /**
  * Text as a person should see it: engine-supplied strings with the control and bidi characters that
  * could hide or reorder it replaced by a visible placeholder.
@@ -230,8 +215,8 @@ export const STALE_WRITE_SENTENCE =
 
 /**
  * The sentence for a rule whose trigger fired and was stopped by a condition, so no action ran. The
- * engine publishes only the condition's position; the words are the console's, because the engine's
- * own detail is a log line with definition keys in it.
+ * framing is the console's; the why is the engine's own sentence when it published one, because
+ * only the engine knows whether the value was wrong, unreadable or absent.
  *
  * @param {{at?: string, condition_index?: number, reason?: string}|undefined} lastBlocked one summary's block record
  * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices, so a
@@ -244,8 +229,12 @@ export function blockedSentence(lastBlocked, { devices = [] } = {}) {
   const which = Number.isInteger(index) && index >= 0 ? `condition ${index + 1}` : 'a condition';
   // A block can name why it did not hold: a device that is offline is a different fact from a value
   // that simply did not match, and the row must not hide it behind "condition did not hold".
-  const reason = typeof lastBlocked.reason === 'string' ? engineDetailText(lastBlocked.reason, { devices }) : '';
-  const because = reason === '' ? '' : ` ${reason.replace(/[.!?]$/, '')}.`;
+  const reason = typeof lastBlocked.reason === 'string' ? engineSentence(lastBlocked.reason, { devices }) : '';
+  // The reason follows a full stop, so it starts a sentence of its own and must not begin with the
+  // engine's lowercase `event`. A sentence that already begins with a quoted name or a capital is
+  // left alone.
+  const clause = reason.replace(/[.!?]$/, '');
+  const because = clause === '' ? '' : ` ${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
   return `Triggered, but ${which} did not hold, so nothing ran.${because}`;
 }
 
@@ -363,7 +352,7 @@ export function lastErrorSentence(summary, { devices = [] } = {}) {
  * @returns {string} the sentence to print
  */
 export function failureText(message, { devices = [] } = {}) {
-  return redactWebhookUrls(engineDetailText(webhookFailureText(message) ?? message, { devices }));
+  return redactWebhookUrls(humanise(webhookFailureText(message) ?? message, { devices }));
 }
 
 /**
@@ -678,65 +667,41 @@ export function humanise(text, { devices = [] } = {}) {
 }
 
 /**
- * The engine's evaluation text as a person reads it, including what a state the device cannot report
- * means.
+ * The engine's own sentence, with the log syntax it writes for a machine made readable.
  *
- * The engine prints a condition as `entity #lamp_hall# attribute 'state' is 'unavailable'` and a
- * trigger as `lamp_hall.state = "unavailable" <comparator>`. Read plainly, both say the same thing a
- * wrong value says: `not met`. But `unavailable` and `unknown` are not values from the room, they are
- * Zigbee2MQTT saying it cannot reach the device, and an attribute missing from the state (`''` or
- * `undefined`) is not the same as an entity the extension cannot find. This rewrites exactly those
- * two shapes into the householder's words and leaves every other engine message to `humanise`.
+ * The console used to paraphrase two shapes of engine text into its own words. Every sentence the
+ * engine did not print in those exact shapes therefore read as raw log grammar, and each new engine
+ * wording silently fell through the paraphrase. The engine's sentence is the fact, so it is shown as
+ * it was written, with three things done to it: `#name#` markers become the quoted friendly name, a
+ * `trigger[0]`-style path becomes `Trigger 1`, and the control characters that could hide or reorder
+ * the text are replaced. Nothing is re-worded, and a friendly name is never un-snaked: an underscore
+ * in a name is part of the name.
  *
- * @param {string|undefined} text engine text, as a Test answer or a run record carries it
+ * @param {string|undefined} text an engine sentence, as a block record or a condition reason carries it
  * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
- * @returns {string} the same text, readable
+ * @returns {string} the same sentence, readable
  */
-export function engineDetailText(text, { devices = [] } = {}) {
+export function engineSentence(text, { devices = [] } = {}) {
   if (typeof text !== 'string' || text.length === 0) return '';
   const names = deviceNames(devices);
-  const nameOf = (inner) => names.get(String(inner).trim().toLowerCase()) ?? String(inner).trim();
-  const segments = text.split('; ').map((segment) => {
-    // Fold the engine's "could not be read" sentences into the quoted shape the rewrites below
-    // already handle, so both engine generations read as one householder sentence.
-    const unreadable = UNREADABLE_CONDITION_SENTENCE.exec(segment);
-    const absent = ABSENT_ATTRIBUTE_SENTENCE.exec(segment);
-    const normalised = unreadable
-      ? `entity #${unreadable[1]}# attribute 'state' is '${unreadable[2]}'`
-      : absent
-        ? `entity #${absent[1]}# attribute '${absent[2]}' is 'undefined'`
-        : segment;
-    const condition = CONDITION_SENTENCE.exec(normalised);
-    if (condition) {
-      const [, entity, attribute, value] = condition;
-      const name = `“${nameOf(entity)}”`;
-      if (value === 'unavailable') {
-        return `${name} is offline (Zigbee2MQTT reports it as unavailable), so this condition cannot hold while it stays offline`;
+  // Split on the markers so a resolved name is inserted after the plain runs are rendered, never
+  // re-processed by anything that would re-spell it.
+  const rendered = text
+    .split(/#([^#]+)#/)
+    .map((part, index) => {
+      if (index % 2 === 0) {
+        return part.replace(/\b(trigger|condition|action)\[(\d+)\]/g, (_, word, number) => {
+          return `${word[0].toUpperCase()}${word.slice(1)} ${Number(number) + 1}`;
+        });
       }
-      if (value === 'unknown') {
-        return `${name} is not reporting a value (Zigbee2MQTT reports unknown), so this condition cannot hold right now`;
-      }
-      if (value === '' || value === 'undefined' || value === 'null') {
-        return `${name} has no ${attribute} right now: the device is not reporting that attribute, which is not the same as the device being missing`;
-      }
-      return humanise(segment, { devices });
-    }
-    const trigger = TRIGGER_SENTENCE.exec(segment);
-    if (trigger) {
-      const [, entity, , rest] = trigger;
-      const quoted = /^"(unavailable|unknown)"/.exec(rest);
-      if (quoted) {
-        const name = `“${nameOf(entity)}”`;
-        return quoted[1] === 'unavailable'
-          ? `${name} is offline (Zigbee2MQTT reports it as unavailable), so its state cannot be compared`
-          : `${name} is not reporting a value (Zigbee2MQTT reports unknown), so its state cannot be compared`;
-      }
-    }
-    return humanise(segment, { devices });
-  });
-  // Each rewritten sentence already names the device, so it skips the un-snaking `humanise` applies:
-  // a friendly name may carry an underscore, and rewriting it into two words would invent a name.
-  return displayText(segments.join('; '));
+      const raw = part.trim();
+      const name = names.get(raw.toLowerCase());
+      if (name !== undefined) return `“${name}”`;
+      if (raw === 'undefined' || raw === 'null') return 'an empty value';
+      return `“${raw}”`;
+    })
+    .join('');
+  return displayText(rendered.replace(/^config validation error:\s*/, ''));
 }
 
 /**
