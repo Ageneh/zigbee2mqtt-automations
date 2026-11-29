@@ -568,6 +568,18 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /fd-tag/);
   });
 
+  // F6: the feed says "event" for a record with no type after the user test found "undefined"
+  // there; the detail page's history pill was left unguarded and rendered a blank pill.
+  it('names an event with no type on the history pill, as the feed does', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      definition: { trigger: [{ entity: 'lamp_hall' }], action: [{ entity: 'lamp_hall', payload: 'toggle' }] },
+      history: [{ at: '2026-11-16T10:00:00.000Z' }],
+    });
+    assert.match(html, /class="fd-pill[^"]*"[^>]*>\s*event\s*</);
+    assert.doesNotMatch(html, /undefined/);
+  });
+
   // WP-06: an inactive automation is not registered, so Run now used to answer "not registered" —
   // a dead end. The button is disabled instead, and still offered on an active automation.
   it('disables Run now on an inactive automation and only then', async () => {
@@ -907,6 +919,21 @@ describe('AutomationDetail — a caller who cannot remove is refused where they 
       refusedRemoval: 'You cannot change anything from this console.',
     });
     assert.doesNotMatch(html, /data-testid="remove-refusal"/);
+  });
+});
+
+describe('AutomationDetail — the remove dialog makes the page behind it unreachable (F3)', () => {
+  // The dialog says `aria-modal="true"`, which claims the rest of the page is out of reach. The
+  // editor and scene dialogs enforce that with `enterDialog` (it sets every background sibling
+  // inert); the remove dialog used `takeFocus` alone, so a screen reader could walk out of a dialog
+  // that said it was modal. The fix is the same `enterDialog` call the other dialogs make.
+  it('enters the confirm dialog through enterDialog, which sets the background inert', async () => {
+    const source = await (await import('node:fs/promises')).readFile(
+      new URL('../src/components/AutomationDetail.vue', import.meta.url),
+      'utf8',
+    );
+    assert.match(source, /enterDialog\(confirmRef\.value\)/, 'the confirm dialog clears the background');
+    assert.doesNotMatch(source, /takeFocus\(confirmRef\.value\)/, 'a modal that leaves the page reachable is not modal');
   });
 });
 

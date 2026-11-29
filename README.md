@@ -12,7 +12,7 @@ add-on that installs it.
 
 z2auto is a fork of [Luligu/zigbee2mqtt-automations](https://github.com/Luligu/zigbee2mqtt-automations), distributed under the Apache-2.0 license. All credit for the original extension goes to its author.
 
-The Home Assistant add-on for the web console is public: add `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git` as a custom repository in the Home Assistant add-on store and install it from there. [ADDON.md](ADDON.md) records the exact steps, the options table and what `/data` holds.
+The Home Assistant add-on for the web console is published on the author's home network, at `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`. That is a `.lan` address that resolves only inside that network, so installing the add-on from anywhere else is not supported. On that network, add it as a custom repository in the Home Assistant add-on store and install it from there. [ADDON.md](ADDON.md) records the exact steps, the options table and what `/data` holds.
 
 # Features
 

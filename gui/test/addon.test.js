@@ -263,3 +263,42 @@ describe('add-on options file', () => {
     assert.equal(result.stderr.trim(), '');
   });
 });
+
+describe('add-on install claim is honest about reachability (F1)', () => {
+  // The add-on's only address is a `.lan` name that resolves only on the author's home network.
+  // Three docs and two configs used to call it public and installable by anyone, which a person
+  // outside that network would follow and find broken. The record now says where it is published
+  // and that installing from outside that network is not supported.
+  const docs = ['ADDON.md', 'README.md', 'gui/README.md'];
+
+  it('never calls the add-on public or installable by anyone', async () => {
+    for (const file of docs) {
+      const text = await fs.readFile(path.join(repoRoot, file), 'utf8');
+      assert.doesNotMatch(text, /is public, and anyone can install/i, `${file} still claims anyone can install`);
+      assert.doesNotMatch(text, /add-on is public/i, `${file} still calls the add-on public`);
+    }
+  });
+
+  it('says the address resolves only on the home network and outside install is unsupported', async () => {
+    for (const file of docs) {
+      const text = await fs.readFile(path.join(repoRoot, file), 'utf8');
+      assert.match(text, /\.lan/, `${file} names the .lan address`);
+      assert.match(text, /(only inside that network|only there|only on the author's home network|from anywhere else is not supported|outside that network is not supported)/i, `${file} states the reachability limit`);
+    }
+  });
+
+  it('keeps the LAN install instructions rather than removing them', async () => {
+    const text = await fs.readFile(path.join(repoRoot, 'ADDON.md'), 'utf8');
+    assert.match(text, /forgejo\.bugglez\.lan\/Henock\/zigbee2mqtt-automations\.git/);
+    assert.match(text, /Add-on store/);
+  });
+
+  it('marks the config URL fields as LAN-only in their own comments', async () => {
+    for (const file of ['config.yaml', 'repository.yaml']) {
+      const text = await fs.readFile(path.join(repoRoot, file), 'utf8');
+      assert.match(text, /\.lan/i, `${file} names the .lan address`);
+      assert.match(text, /resolves only/i, `${file} comment states where the name resolves`);
+      assert.match(text, /not supported|no public installation path/i, `${file} comment states the limit`);
+    }
+  });
+});
