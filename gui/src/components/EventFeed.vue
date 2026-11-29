@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
+import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { announce } from '../announce.js';
 import { clock, dayLabel, displayText, formatTime } from '../format.js';
 import { describeEvent, EVENT_TYPES, eventTypeLabel } from '../describe.js';
 import { anchorScrollTop, eventRowKey } from '../shellState.js';
@@ -26,6 +27,12 @@ const feedEl = ref(null);
 // The type options carry the same label a row's pill shows, so the select and the rows speak one
 // vocabulary rather than two.
 const typeOptions = EVENT_TYPES.map((type) => ({ value: type, label: eventTypeLabel(type) }));
+
+// The select narrows the list without moving focus, so a screen reader gets no answer to the
+// change. The shell's live region says which kind is now showing.
+watch(typeFilter, (type) => {
+  announce(type === '' ? 'Showing every event type.' : `Showing ${eventTypeLabel(type)} events.`);
+});
 
 // Both filters narrow the same list: a row shows only when it matches the chosen automation (or none
 // is chosen) and the chosen type (or none is chosen).

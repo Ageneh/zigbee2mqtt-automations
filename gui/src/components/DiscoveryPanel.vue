@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api.js';
+import { announce } from '../announce.js';
+import { keepFocusAcrossBusy } from '../dialogFocus.js';
 import { clock, displayText, formatTime } from '../format.js';
 import {
   automationsUsing,
@@ -27,6 +29,9 @@ const emit = defineEmits(['changed']);
 
 const now = ref(Date.now());
 const busy = ref(false);
+// A pairing button disables itself while the request runs, which drops the keyboard to `<body>`;
+// the watcher puts focus back on the button that pressed once it is enabled again.
+keepFocusAcrossBusy(computed(() => Boolean(busy.value)));
 const error = ref(undefined);
 let ticker;
 
@@ -99,6 +104,17 @@ async function act(label, work) {
   }
 }
 
+/**
+ * Ask the shell for a fresh device list, and say so in the live region: the button's own label does
+ * not change, so a press would otherwise be silent until the list arrives.
+ *
+ * @returns {void}
+ */
+function refresh() {
+  announce('Refreshing the device list.');
+  emit('changed');
+}
+
 function openPairing() {
   act('open', async () => {
     await api.permitJoin(240);
@@ -136,7 +152,7 @@ function usersOf(device) {
       </span>
       <span class="fd-mono fd-muted" data-testid="bridge-state">Zigbee2MQTT: {{ discovery?.bridge_state ?? 'unknown' }}</span>
       <span class="fd-spacer" />
-      <button class="fd-btn fd-btn--sm" :disabled="busy" @click="emit('changed')">Refresh</button>
+      <button class="fd-btn fd-btn--sm" :disabled="busy" @click="refresh">Refresh</button>
     </div>
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>

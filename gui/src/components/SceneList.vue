@@ -98,7 +98,7 @@ import EntityPicker from './EntityPicker.vue';
 import { errorLabel, errorPill, lastErrorSentence, outcomeText, relative } from '../format.js';
 import { entityGroups } from '../discoveryOptions.js';
 import { buildSceneEntry, parsePayload, sceneNameTaken, sceneRows, toPayload } from '../definitionModel.js';
-import { enterDialog, trapTab as trapTabIn } from '../dialogFocus.js';
+import { enterDialog, keepFocusAcrossBusy, trapTab as trapTabIn } from '../dialogFocus.js';
 import { listStateText, plural } from '../shellState.js';
 
 const props = defineProps({
@@ -239,6 +239,10 @@ let entriesTimer;
 const error = ref(undefined);
 const editorError = ref(undefined);
 const busy = ref(undefined);
+// A card's Run and the editor's Save disable their own button while the request runs, which drops
+// the keyboard to `<body>`; the watcher puts focus back on the control that pressed once it is
+// enabled again, the same way Reload is kept.
+keepFocusAcrossBusy(computed(() => busy.value !== undefined));
 const confirming = ref(props.confirmName === '' ? undefined : { name: props.confirmName });
 // Which scene's removal was refused. The refusal stands until an answer allows the change; an
 // unanswered re-check is not an answer, so a capabilities read that fails while the add-on restarts
@@ -305,7 +309,9 @@ async function act(label, work) {
     emit('changed');
     error.value = undefined;
   } catch (failure) {
-    error.value = failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+    // The engine's sentence is the whole message: its structured detail is an engine key, and
+    // printing it after the sentence reads like a stack trace on the screen.
+    error.value = failure.message;
   } finally {
     busy.value = undefined;
   }
@@ -481,7 +487,9 @@ async function saveEditor() {
     emit('changed');
     error.value = undefined;
   } catch (failure) {
-    editorError.value = failure.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : failure.message;
+    // The engine's own sentence, without its structured detail: the detail is an engine key and
+    // reads like a stack trace on a screen.
+    editorError.value = failure.message;
   } finally {
     busy.value = undefined;
   }
@@ -773,7 +781,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
-        <button class="fd-btn fd-btn--sm" @click="editor.rows.push(blankRow())">Add entry</button>
+        <button class="fd-btn fd-btn--sm fd-add-entry" @click="editor.rows.push(blankRow())">Add entry</button>
         <div class="fd-row">
           <span class="fd-spacer" />
           <button class="fd-btn" @click="editor = undefined">Cancel</button>
