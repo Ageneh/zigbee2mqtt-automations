@@ -345,7 +345,9 @@ export function createDetailActions({ api, props, state }) {
     // the same change a second time.
     emit('toggle-requested', { name: props.name, active: !turningOff });
     try {
-      await (turningOff ? api.disable(props.name) : api.enable(props.name));
+      // The version of the copy this page read: if the definition moved since, the extension
+      // refuses rather than writing a definition this page never saw.
+      await (turningOff ? api.disable(props.name, loadedHash.value) : api.enable(props.name, loadedHash.value));
       await load();
       emit('changed');
       error.value = undefined;
@@ -356,11 +358,14 @@ export function createDetailActions({ api, props, state }) {
         text: turningOff ? `“${props.name}” is now disabled.` : `“${props.name}” is now active.`,
       };
     } catch (failure) {
+      // A stale hash gets the console's own sentence and the way out; every other failure keeps the
+      // engine's message after the verb, as it always has.
+      const stale = staleWriteRefusal(failure.message);
       result.value = {
         control: 'toggle',
         place: 'header',
         kind: 'failed',
-        text: `Could not change “${props.name}”: ${failure.message}`,
+        text: stale ? STALE_WRITE_SENTENCE : `Could not change “${props.name}”: ${failure.message}`,
       };
     } finally {
       busy.value = undefined;
@@ -681,7 +686,7 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { keepFocusAcrossBusy, takeFocus, trapTab as trapTabIn } from '../dialogFocus.js';

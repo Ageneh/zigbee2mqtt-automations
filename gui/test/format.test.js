@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative } from '../src/format.js';
+import { blockedSentence, DISPLAY_PLACEHOLDER, clock, definitionStaleNote, definitionStaleness, displayText, errorPill, failureText, formatTime, humanise, kindLabel, lastErrorSentence, loadErrorSentence, recordFollowsPress, relative, staleWriteRefusal, STALE_WRITE_SENTENCE } from '../src/format.js';
 
 // The console has one vocabulary for time: a table wants a clock time, a tooltip the absolute
 // stamp, a feed row "12 min ago". Every case below is a string a person reads.
@@ -362,5 +362,46 @@ describe('failureText and lastErrorSentence', () => {
 
   it('still says a late or missed trigger in the console words', () => {
     assert.equal(lastErrorSentence({ last_error: { kind: 'missed' } }), 'The trigger did not run: it was skipped as missed.');
+  });
+});
+
+// F8: the sentence a blocked rule shows, from the position the engine publishes and no engine key.
+describe('blockedSentence', () => {
+  it('names the condition by its place in the definition, one-based', () => {
+    assert.equal(
+      blockedSentence({ at: '2026-11-17T11:40:00.000Z', condition_index: 1 }),
+      'Triggered, but condition 2 did not hold, so nothing ran.',
+    );
+  });
+
+  it('says a condition without inventing a number when the position is absent', () => {
+    assert.equal(
+      blockedSentence({ at: '2026-11-17T11:40:00.000Z' }),
+      'Triggered, but a condition did not hold, so nothing ran.',
+    );
+  });
+
+  it('says nothing for a summary with no block', () => {
+    assert.equal(blockedSentence(undefined), '');
+    assert.equal(blockedSentence({}), '');
+  });
+});
+
+// F4: the one engine sentence a toggle turns into the console's own, so a stale write says what
+// changed and what to do instead of printing the extension's wording.
+describe('staleWriteRefusal', () => {
+  it('recognises the refusal the extension sends for a hash it has moved past', () => {
+    assert.equal(staleWriteRefusal('definition changed since it was read'), true);
+  });
+
+  it('leaves every other failure to its own wording', () => {
+    assert.equal(staleWriteRefusal('unknown automation gate'), false);
+    assert.equal(staleWriteRefusal(undefined), false);
+  });
+
+  it('names the file and the control that re-reads it', () => {
+    assert.match(STALE_WRITE_SENTENCE, /automations\.yaml/);
+    assert.match(STALE_WRITE_SENTENCE, /Reload/);
+    assert.match(STALE_WRITE_SENTENCE, /^Not changed:/);
   });
 });
