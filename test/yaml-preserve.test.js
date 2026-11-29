@@ -218,6 +218,33 @@ describe('H4 a console write keeps the person’s comments', () => {
     }
   });
 
+  it('a rename loses the renamed block’s own comments and nothing else', async () => {
+    // A rename is not one write: the console refuses a save under another name, and the path it
+    // names is create-then-remove. This pins what that leaves on disk.
+    const fixture = setup({ 'automations.yaml': AUTOMATIONS_TEXT });
+    try {
+      await fixture.extension.start();
+      const old = fixture.extension.definitions['Garden pump every morning'];
+      const saved = request(fixture.host, 'save', { name: 'Garden pump at dawn', definition: old });
+      assert.equal(saved.status, 'ok', JSON.stringify(saved));
+      const removed = request(fixture.host, 'remove', { name: 'Garden pump every morning' });
+      assert.equal(removed.status, 'ok', JSON.stringify(removed));
+
+      const after = fixture.text('automations.yaml');
+      assert.ok(!after.includes('Skipped on rainy days'), 'the old block’s own comment is gone with it');
+      assert.ok(after.startsWith('# House automations.'), 'the file-level comment is still first');
+      assert.ok(after.includes("  # Fires from the PIR in the hallway; 60 s is the PIR's own retrigger window."), 'the other automation keeps its comment');
+
+      // The blank line that separated the removed block went with it; the new block is appended.
+      const kept = AUTOMATIONS_TEXT.slice(0, AUTOMATIONS_TEXT.indexOf('Garden pump every morning:')).trimEnd();
+      const expected = `${kept}\nGarden pump at dawn:\n  trigger:\n    time: 06:30:00\n  action:\n    entity: Garden pump\n    payload: turn_on\n`;
+      assert.equal(after, expected, 'the renamed rule is a new block at the end; the rest of the file is byte-identical');
+      assert.deepEqual(parse(after)['Garden pump at dawn'], old, 'the definition itself survives the rename');
+    } finally {
+      teardown(fixture);
+    }
+  });
+
   it('a scene save keeps the comments in scenes.yaml', async () => {
     const fixture = setup({ 'scenes.yaml': SCENES_TEXT });
     try {
