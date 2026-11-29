@@ -92,6 +92,13 @@ describe('listStateText', () => {
     assert.match(listStateText('waiting'), /The automations extension has not published on zigbee2mqtt\/automations yet\./);
   });
 
+  it('says the files are read on start and on a reload, not when they change', () => {
+    const text = listStateText('waiting');
+    // The extension has no file watcher: a hand edit is only seen after Reload from disk.
+    assert.doesNotMatch(text, /when its files change|when they change/);
+    assert.match(text, /on start and after a reload from disk/);
+  });
+
   it('says which half is missing: Zigbee2MQTT answers, the extension does not', () => {
     const text = listStateText('waiting', { baseTopic: 'zigbee2mqtt', reachable: true, deviceCount: 3 });
     assert.match(text, /Zigbee2MQTT is answering \(3 devices\)/);

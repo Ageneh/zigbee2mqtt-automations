@@ -101,7 +101,9 @@ export function listStateText(state, { baseTopic = DEFAULT_BASE_TOPIC, reachable
     if (reachable === false) {
       return `${first} Zigbee2MQTT is not answering either, so check that it is running and that the extension is installed.`;
     }
-    return `${first} It publishes on start and when its files change. Check that the extension is installed.`;
+    // The extension reads its files at start and on a reload; it does not watch them, so a hand
+    // edit is only picked up by pressing Reload from disk (or restarting zigbee2mqtt).
+    return `${first} It publishes on start and after a reload from disk. Check that the extension is installed.`;
   }
   if (state === 'loading' && heard === false) {
     // Nothing has answered yet and nothing has failed: the console cannot say the broker is

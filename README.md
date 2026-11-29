@@ -76,7 +76,10 @@ Don't modify configuration.yaml.
 
 # How to reload the automations when the file automations.yaml has been modified
 
-In the frontend go to Extensions. Select automations.js and save. The extension is reloaded and the automations.yaml and scenes.yaml are reloaded too.
+The extension reads `automations.yaml` and `scenes.yaml` when it starts and when it is reloaded. It does not watch the files, so editing one by hand while zigbee2mqtt runs has no effect until you reload:
+
+- In the web console, press **Reload from disk**. It re-reads both files without restarting the extension; definitions that no longer validate are dropped and listed.
+- Or in the zigbee2mqtt frontend go to Extensions, select automations.js and save. The extension is reloaded and the automations.yaml and scenes.yaml are reloaded too.
 
 # How to execute an automations publishing a command to mqtt
 
