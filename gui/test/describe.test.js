@@ -281,6 +281,26 @@ describe('describeAction', () => {
     assert.deepEqual(describeAction({ scene: 'Movie' }), { identifier: 'Movie', parts: [] });
   });
 
+  // An action row sits beside the trigger and condition rows, which already name a device by its
+  // friendly name. The action printed the raw identifier, so the same lamp read two ways on one page.
+  it('names the device by its friendly name when the devices are known', () => {
+    const described = describeAction(
+      { entity: '0x00158d0001a2b3c4', payload: { brightness: 180 } },
+      { devices },
+    );
+    assert.equal(described.identifier, 'Lamp');
+  });
+
+  // The lookup is an answer about what is known, never a guess: an unknown id stays the id, and no
+  // devices passed keeps the old behaviour for every caller that has none.
+  it('keeps the raw identifier when no devices are passed or the device is unknown', () => {
+    assert.equal(describeAction({ entity: '0x00158d0001a2b3c4' }).identifier, '0x00158d0001a2b3c4');
+    assert.equal(
+      describeAction({ entity: '0xffffffffffffffff' }, { devices }).identifier,
+      '0xffffffffffffffff',
+    );
+  });
+
   it('says nothing for a missing action', () => {
     assert.deepEqual(describeAction(undefined), { identifier: '', parts: [] });
   });
@@ -331,6 +351,18 @@ describe('describeEvent', () => {
 
   it('says a run with nothing executed did nothing', () => {
     assert.equal(describeEvent({ type: 'ran', actions: [] }), 'nothing to do');
+  });
+
+  // The feed lists the actions a run executed, so it owes the reader the same device names the
+  // trigger line beside it uses.
+  it('names each executed action by its friendly name when the devices are known', () => {
+    assert.equal(
+      describeEvent(
+        { type: 'ran', actions: [{ entity: '0x00158d0001a2b3c4', payload: { brightness: 180 } }] },
+        { devices },
+      ),
+      'Lamp — brightness 180',
+    );
   });
 
   it('describes a condition from the text the engine records', () => {

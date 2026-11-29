@@ -42,7 +42,7 @@ export function sceneButtonLabel(verb, name) {
  * @param {Record<string, unknown>|undefined} entry one scene entry as the extension returns it
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described entry
  */
-export function describeEntry(entry) {
+export function describeEntry(entry, { devices = [] } = {}) {
   // An entry that names none of the three things a scene entry can be is not runnable, and it used
   // to render as `no detail`: describe it as what it is, in the same words the extension's own
   // reason uses. A blank YAML value arrives as null, and a blank list item as no entry at all.
@@ -55,7 +55,7 @@ export function describeEntry(entry) {
   if (namesNothing) {
     return { identifier: '', parts: [{ key: '', value: 'neither an entity, a scene nor a webhook' }] };
   }
-  const described = describeAction(entry);
+  const described = describeAction(entry, { devices });
   // A log level is the one thing a scene entry can carry that `describeAction` does not say, and
   // the editor can set it, so the card says it too rather than leaving it invisible.
   const logger = entry.logger;
@@ -224,7 +224,7 @@ const runReasons = computed(() => {
 function describedEntries(name) {
   const list = entries.value[name];
   const items = Array.isArray(list) ? list : list && typeof list === 'object' ? [list] : [];
-  return items.map((entry) => describeEntry(entry));
+  return items.map((entry) => describeEntry(entry, { devices: props.discovery?.devices }));
 }
 
 /**

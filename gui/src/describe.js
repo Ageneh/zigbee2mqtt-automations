@@ -299,9 +299,10 @@ export function redactWebhookUrls(text) {
  * it calls, never the whole URL, and a run record says the request was sent without waiting.
  *
  * @param {Record<string, any>|undefined} action action as the definition or a run record has it
+ * @param {{devices?: Array<{friendly_name?: string, ieee_address?: string}>}} [options] known devices
  * @returns {{identifier: string, parts: Array<{key: string, value: string}>}} the described action
  */
-export function describeAction(action) {
+export function describeAction(action, { devices = [] } = {}) {
   if (!action || typeof action !== 'object') return { identifier: '', parts: [] };
   if (action.webhook !== undefined) return describeWebhookAction(action);
   if (action.entity === undefined && action.payload === undefined && action.scene !== undefined) {
@@ -314,7 +315,7 @@ export function describeAction(action) {
   if (action.turn_off_after !== undefined) {
     parts.push({ key: 'turn off after', value: `${valueText(action.turn_off_after)} s` });
   }
-  return { identifier: identifierOf(action.entity ?? action.scene), parts };
+  return { identifier: identifierOf(action.entity ?? action.scene, namesByDevice(devices)), parts };
 }
 
 /**
@@ -533,7 +534,7 @@ export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
   if (event.type === 'ran') {
     const actions = Array.isArray(event.actions) ? event.actions : [];
     if (actions.length === 0) return 'nothing to do';
-    return actions.map((action) => line(describeAction(action))).join('; ');
+    return actions.map((action) => line(describeAction(action, { devices }))).join('; ');
   }
   if (event.type === 'conditions_failed') {
     // The engine lists every condition it evaluated with its own `result`; the ones that said
