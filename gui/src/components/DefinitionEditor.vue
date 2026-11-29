@@ -375,15 +375,20 @@ onBeforeUnmount(() => {
   focusHandle?.restore();
 });
 
+const rowNote = ref('');
+
 function addTrigger() {
   triggers.value.push(...definitionRows({ trigger: [{}] }).triggers);
+  rowNote.value = `Trigger ${triggers.value.length} added.`;
 }
 function addCondition() {
   conditions.value.push(...definitionRows({ condition: [{}] }).conditions);
+  rowNote.value = `Condition ${conditions.value.length} added.`;
 }
 function addAction() {
   const [action] = definitionRows({ action: [{ payload: 'turn_on' }] }).actions;
   actions.value.push(action);
+  rowNote.value = `Action ${actions.value.length} added.`;
 }
 
 /**
@@ -467,6 +472,9 @@ function save() {
         {{ creating ? 'New automation' : `Edit “${displayText(name)}”` }}
       </h2>
       <div v-if="errorText" ref="errorRef" class="fd-error" role="alert">{{ errorText }}</div>
+      <!-- Adding a row grows the form and moves nothing the person can hear; this says which row
+           arrived. Mounted with the dialog, so the first Add is a change to an existing region. -->
+      <span class="fd-sr-only" role="status" data-testid="editor-announcement">{{ rowNote }}</span>
       <div v-if="conflict" class="fd-row" data-testid="conflict-actions">
         <span class="fd-spacer" />
         <button class="fd-btn fd-btn--sm" @click="emit('reload')">Load the saved version</button>

@@ -66,16 +66,19 @@ describe('execute_once says what the engine keeps (objection 4)', () => {
     });
     assert.match(
       text(html),
-      /next fire Last ran at 7:00:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed\. Saving it, or changing its definition, arms it again\./,
+      /next fire Last ran at 7:00:00 AM\. The definition this page loaded is set to run once, then stop until re-armed\. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed\. Saving it, or changing its definition, arms it again\./,
     );
     assert.doesNotMatch(html, /will not fire again/);
+    // W2-2: the engine's key is not a word a householder reads; the editor's own wording is.
+    assert.doesNotMatch(text(html), /execute_once/);
+    assert.match(text(html), /run once, then stop until re-armed/);
   });
 
   it('is the same sentence from the view, with a cell word that does not claim it is over', () => {
     const view = nextFireView(SPENT, NOW, { executeOnce: true });
     assert.equal(
       view.reason,
-      'Last ran at 7:00:00 AM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.',
+      'Last ran at 7:00:00 AM. The definition this page loaded is set to run once, then stop until re-armed. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.',
     );
     assert.equal(view.short, 'may be spent');
   });

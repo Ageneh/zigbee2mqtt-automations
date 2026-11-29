@@ -57,15 +57,20 @@ export function activeStates(automations = []) {
  *
  * @param {Map<string, boolean>} previous the states held before this publish
  * @param {Array<{name?: string, active?: boolean}>} automations the automations just published
+ * @param {Map<string, boolean>} [localWrites] the state this console itself is writing, by name, so
+ *   a change it made is answered where it was pressed rather than spoken again here
  * @returns {Array<string>} one sentence per automation that flipped
  */
-export function activeChangeSentences(previous, automations = []) {
+export function activeChangeSentences(previous, automations = [], localWrites = new Map()) {
   const sentences = [];
   for (const automation of automations) {
     const name = automation?.name;
     if (typeof name !== 'string' || !previous.has(name)) continue;
     const active = automation.active === true;
     if (active === previous.get(name)) continue;
+    // The row that pressed this already said what it did; the shell speaks only for a change
+    // nobody made on this screen.
+    if (localWrites.get(name) === active) continue;
     sentences.push(`${displayText(name)} is now ${active ? 'active' : 'inactive'}.`);
   }
   return sentences;

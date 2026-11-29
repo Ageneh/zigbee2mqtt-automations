@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { activeChangeSentences, activeStates, announce, announcement, sceneRunKey, sceneRunSentence } from './announce.js';
 import { api, subscribe } from './api.js';
 import { keepFocusAcrossBusy } from './dialogFocus.js';
-import { engineZone, isStaleListState } from './format.js';
+import { displayText, engineZone, isStaleListState } from './format.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
@@ -160,6 +160,8 @@ function toggleTheme() {
   theme.value = nextTheme(theme.value);
   if (typeof document !== 'undefined') applyTheme(document.documentElement, theme.value);
   storeTheme(storageOrUndefined(), theme.value);
+  // `aria-pressed` flips, but a flip is not a sentence: say which theme is now on.
+  announce(theme.value === 'light' ? 'Light theme.' : 'Dark theme.');
 }
 
 // The mount sequence lives in shellState.js so its ordering can be tested without a browser. A
@@ -226,6 +228,9 @@ function duplicate(seed) {
   creating.value = true;
   createSeed.value = seed;
   expandName.value = undefined;
+  // The create page replaces the rule the person was reading, seeded with a copy; say so, because
+  // the new heading alone is not a live change.
+  announce(`Copy opened for editing${seed?.name ? ` as “${displayText(seed.name)}”` : ''}.`);
 }
 
 function created(name) {
@@ -253,6 +258,13 @@ function refreshClockWhenVisible() {
 
 watch(view, clearTransientOnViewChange);
 
+// A screen switch replaces the whole page under the person's finger; the new heading is not a live
+// change, so the shell says which screen arrived.
+const SCREEN_LABELS = { automations: 'Rules', scenes: 'Scenes', events: 'Events', discovery: 'Discovery' };
+watch(view, (next) => {
+  if (SCREEN_LABELS[next]) announce(`${SCREEN_LABELS[next]} screen.`);
+});
+
 // Reload disables its own button while the request runs, which drops the keyboard to `<body>`; the
 // watcher in `dialogFocus.js` puts it back when the button is enabled again.
 keepFocusAcrossBusy(busy);
@@ -262,13 +274,29 @@ keepFocusAcrossBusy(busy);
 // the first state the console reads. Bookkeeping, not rendering, so both are plain Maps.
 const seenActive = new Map();
 let seenRuns = new Map();
+// The state this console itself is writing, by automation name, so the publish that carries its own
+// toggle is not announced twice: the row already answered where the person pressed.
+const localActiveWrites = new Map();
+
+/**
+ * Record a toggle this console just sent, so the shell's watcher can skip its own change.
+ *
+ * @param {{name?: string, active?: boolean}} write the automation and the state it was set to
+ * @returns {void}
+ */
+function noteLocalToggle(write) {
+  if (typeof write?.name === 'string') localActiveWrites.set(write.name, write.active === true);
+}
 
 // One publish carries both kinds of change, so both are read from one watch and said in one
 // sentence: two `announce` calls in one task would leave only the second spoken.
 watch(state, (next) => {
   const list = next?.automations ?? [];
   const summaries = (next?.scenes ?? []).map((scene) => (typeof scene === 'string' ? { name: scene } : scene));
-  const sentences = activeChangeSentences(seenActive, list);
+  const sentences = activeChangeSentences(seenActive, list, localActiveWrites);
+  // One publish answers a write once; a write that failed never appears in a publish, so the entry
+  // is dropped here rather than left to suppress a later change nobody here made.
+  localActiveWrites.clear();
 
   const runs = new Map();
   for (const summary of summaries) {
@@ -438,6 +466,7 @@ onBeforeUnmount(() => {
           @changed="loadState"
           @created="created"
           @duplicate="duplicate"
+          @toggle-requested="noteLocalToggle"
           @expanded="expandName = undefined"
         />
       </template>

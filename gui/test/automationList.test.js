@@ -117,6 +117,18 @@ describe('AutomationList', () => {
     assert.match(loading, /class="fd-empty" role="status"/);
   });
 
+  // W2-6: Clear empties the field and changes only the count, which a screen reader does not speak.
+  // The region is mounted with the list so the first Clear is a change to an existing region.
+  it('mounts a live region for a cleared filter', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', active: true, kind: 'event' }],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /<span class="fd-sr-only" role="status" data-testid="filter-announcement">/);
+  });
+
   it('opens an automation from a real button (FIX-30)', async () => {
     const html = await render(components.AutomationList, {
       automations: [{ name: 'evening lights', active: true, kind: 'event' }],

@@ -283,7 +283,7 @@ describe('a completed run says what it did (objection 8)', () => {
       definition: { execute_once: true, trigger: [{ time: '07:30:00' }], action: [LAMP] },
       now: NOW,
     });
-    assert.match(text(html), /next fire Last ran at 7:30:00 AM\. The definition this page loaded has execute_once on\. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed\. Saving it, or changing its definition, arms it again\./);
+    assert.match(text(html), /next fire Last ran at 7:30:00 AM\. The definition this page loaded is set to run once, then stop until re-armed\. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed\. Saving it, or changing its definition, arms it again\./);
     assert.doesNotMatch(html, /has not published a next fire/);
   });
 });

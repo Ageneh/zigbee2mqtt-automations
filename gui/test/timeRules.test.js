@@ -121,7 +121,7 @@ describe('an execute_once automation the engine says is spent', () => {
   it('says it ran, that a restart does not run it again, and what arms it', () => {
     const view = nextFireView(SPENT, Date.parse('2026-06-16T06:00:00Z'));
     assert.equal(view.short, 'ran once, spent');
-    assert.match(view.reason, /^Already ran at .+ and will not run again: it is execute_once, and the extension remembers that across a restart and a Reload\. Saving it, or changing its definition, arms it again\.$/);
+    assert.match(view.reason, /^Already ran at .+ and will not run again: it is set to run once, then stop until re-armed, and the extension remembers that across a restart and a Reload\. Saving it, or changing its definition, arms it again\.$/);
     assert.equal(view.at, undefined, 'and invents no next fire');
   });
 

@@ -97,6 +97,21 @@ describe('activeChangeSentences', () => {
     const [sentence] = activeChangeSentences(before, [{ name: 'safe ‮evil‬', active: false }]);
     assert.doesNotMatch(sentence, /[‪-‮⁦-⁩]/);
   });
+
+  it('skips a change this console itself wrote, so the row is the only one that speaks', () => {
+    const before = activeStates([{ name: 'Hall light on motion', active: true }]);
+    const written = new Map([['Hall light on motion', false]]);
+    assert.deepEqual(activeChangeSentences(before, [{ name: 'Hall light on motion', active: false }], written), []);
+  });
+
+  it('still speaks a change nobody here wrote', () => {
+    const before = activeStates([{ name: 'Hall light on motion', active: false }]);
+    // The console wrote "off"; the publish says "on" — someone else made that change.
+    const written = new Map([['Hall light on motion', false]]);
+    assert.deepEqual(activeChangeSentences(before, [{ name: 'Hall light on motion', active: true }], written), [
+      'Hall light on motion is now active.',
+    ]);
+  });
 });
 
 describe('sceneRunKey', () => {

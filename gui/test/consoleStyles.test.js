@@ -302,6 +302,15 @@ describe('narrow screens (FIX-33)', () => {
     assert.match(narrow, /\.fd-side\s*\{[^}]*flex-direction: row/);
   });
 
+  // W2-5: four 44 px lenses measure wider than a 390 px phone, and a clipped "Discovery" is a
+  // screen the person may never find. The strip wraps inside the lens rather than scrolling.
+  it('wraps the lens at phone width instead of clipping the last screen', () => {
+    const narrow = mediaBlock(720);
+    assert.match(narrow, /\.fd-lens\s*\{[^}]*flex-wrap: wrap/);
+    assert.match(narrow, /\.fd-lens \.fd-nav\s*\{[^}]*flex: 1 1 auto/);
+    assert.doesNotMatch(narrow, /\.fd-side\s*\{[^}]*flex-wrap: nowrap/);
+  });
+
   it('scrolls a wide table inside its own panel', () => {
     assert.match(rule('.fd-table-scroll'), /overflow: auto/);
   });

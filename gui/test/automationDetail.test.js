@@ -249,6 +249,30 @@ describe('AutomationDetail', () => {
     assert.doesNotMatch(html, /#lamp_hall#/, 'the record is shown as words, not as the engine log line');
   });
 
+  // W2-1: the engine's webhook failure quotes the URL it called, and that URL is the capability the
+  // console promises never to print. The page's last-error line reads the one redacting sentence.
+  it('never prints a webhook URL from a failed run', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Guest mode',
+      definition: { trigger: [{ entity: 'button_guest' }], action: [{ entity: 'lamp_hall', payload: 'turn_on' }] },
+      summary: {
+        name: 'Guest mode',
+        active: true,
+        last_run: { at: '2026-11-18T10:00:00.000Z', outcome: 'error' },
+        last_error: {
+          at: '2026-11-18T10:00:00.000Z',
+          kind: 'error',
+          message: 'action[1] webhook failed: HTTP 500 while calling http://homeassistant.local:8123/api/webhook/guest-mode-7f3a9c1e',
+        },
+      },
+      now: Date.parse('2026-11-18T10:00:05.000Z'),
+    });
+    assert.match(html, /data-testid="last-error"/);
+    assert.match(html, /the webhook did not answer \(HTTP 500\)/);
+    assert.doesNotMatch(html, /guest-mode-7f3a9c1e/);
+    assert.doesNotMatch(html, /homeassistant\.local/);
+  });
+
   // The record's class decides its wording, exactly as in the list: a missed trigger is a note, not
   // a failure, and the console writes its own sentence rather than reprinting the engine's log line.
   it('shows a late or missed record in the console own sentence, not as a failure', async () => {
@@ -1240,6 +1264,19 @@ describe('AutomationDetail — the actions the buttons call', () => {
       assert.equal(state.result.value.text, '“evening” is now active.');
     });
 
+    // W2-3: the page's own live region answers the press; the shell must not speak it again. The
+    // press announces the state it is writing before the request goes out.
+    it('tells the shell which state it is writing, before the request', async () => {
+      const api = {
+        disable: async () => {},
+        read: async () => ({ definition: { ...DEFINITION, active: false }, hash: 'v2' }),
+        history: async () => [],
+      };
+      const { actions, emitted } = harness({ api });
+      await actions.toggle();
+      assert.deepEqual(emitted[0], ['toggle-requested', { name: 'evening', active: false }]);
+    });
+
     it('refuses a toggle beside the button, before any request, for a caller who may not change', async () => {
       const calls = [];
       const { actions, state } = harness({ canMutate: false, api: { disable: () => calls.push('disable'), enable: () => calls.push('enable') } });
@@ -1346,6 +1383,22 @@ describe('AutomationDetail — the actions the buttons call', () => {
       assert.equal(state.result.value.kind, 'failed');
       assert.equal(state.result.value.text, 'Run did not go through: the extension timed out');
       assert.equal(state.error.value, undefined, 'the page banner is not used for a write');
+    });
+
+    // W2-1: the same rule as the last-error line. The engine's webhook failure quotes the URL it
+    // called; the Run button's own message must not become a copy of that capability.
+    it('never prints the webhook URL in the Run button message', async () => {
+      const api = {
+        run: async () => {
+          throw new Error(
+            'action[1] webhook failed: HTTP 500 while calling http://homeassistant.local:8123/api/webhook/guest-mode-7f3a9c1e',
+          );
+        },
+      };
+      const { actions, state } = harness({ api });
+      await actions.run('panel');
+      assert.equal(state.result.value.text, 'Run did not go through: Action 2: the webhook did not answer (HTTP 500)');
+      assert.doesNotMatch(state.result.value.text, /guest-mode-7f3a9c1e|homeassistant\.local/);
     });
 
     it('says an edit was saved, with the state it was saved in', async () => {

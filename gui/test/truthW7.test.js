@@ -61,7 +61,7 @@ const SPENT_SUN_ONCE = {
 const SUN_DEFINITION = { execute_once: true, trigger: [{ time: 'sunset', latitude: 52.5, longitude: 13.4 }], action: [LAMP] };
 
 const ONE_SHOT_SENTENCE =
-  'Last ran at 9:32:01 PM. The definition this page loaded has execute_once on. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.';
+  'Last ran at 9:32:01 PM. The definition this page loaded is set to run once, then stop until re-armed. If the extension still has it on, it dropped the trigger that ran and remembers that across a restart and a Reload, and it does not publish whether another trigger of this automation is still armed. Saving it, or changing its definition, arms it again.';
 
 describe('objection 4: a spent one-shot is not a sun event that does not occur', () => {
   it('says the automation already ran, not that the sun does not reach sunset', async () => {
@@ -125,7 +125,7 @@ describe('objection 5: the one-shot sentence says what the console knows, not wh
     assert.match(html, /<span class="fd-muted">on event<\/span>/);
     assert.match(
       html,
-      /title="It has no scheduled time\. It runs when its event happens, unless it is execute_once and already ran; the extension does not publish whether it is spent\."/,
+      /title="It has no scheduled time\. It runs when its event happens, unless it is set to run once, then stop until re-armed, and already ran; the extension does not publish whether it is spent\."/,
     );
     assert.doesNotMatch(html, /when triggered|It fires when its event happens/);
   });
@@ -233,7 +233,7 @@ describe('objection 11: Run now does not promise nothing is spent', () => {
     });
     assert.match(
       text(html),
-      /Runs the actions now, without waiting for the trigger\. It is execute_once, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved\./,
+      /Runs the actions now, without waiting for the trigger\. It is set to run once, then stop until re-armed, so a run spends it until zigbee2mqtt restarts or it is reloaded, disabled and enabled, or saved\./,
     );
   });
 
