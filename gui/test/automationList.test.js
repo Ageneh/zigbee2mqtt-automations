@@ -660,6 +660,37 @@ describe('turning an automation on or off from its row', () => {
     assert.deepEqual(results, { 'night light': { message: 'Enabled “night light”.' } });
   });
 
+  // F10: the extension refuses this rule at load, so it stays unarmed whatever the file says. The
+  // press still records the owner's wish, and the row says plainly that nothing will fire yet.
+  it('says a refused rule will not fire, and repeats the reason, when it is enabled', async () => {
+    const refused = {
+      name: 'hall light',
+      active: false,
+      kind: 'event',
+      load_error: { path: 'trigger[0]', message: 'entity #lamp_hall# is ambiguous: 2 devices share that name' },
+    };
+    const { api, calls } = recordingApi();
+    const { toggle, errors, results } = actions(api);
+    await toggle(refused);
+    assert.deepEqual(calls, [['enable', 'hall light']]);
+    assert.deepEqual(errors, {}, 'the press is not filed as an error');
+    const { message } = results['hall light'];
+    assert.match(message, /^Enabled “hall light”, but it will not fire until the refusal is fixed\./);
+    assert.match(message, /Trigger 1/, 'the reason is in the console’s words');
+    assert.match(message, /lamp hall/, 'the refused name is named');
+
+    // It reaches the person in the row's live region, like every other press result.
+    const html = await render(components.AutomationList, {
+      automations: [refused],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+      toggleFeedback: { results },
+    });
+    assert.match(html, /role="status"[^>]*data-testid="automation-toggle-result"/);
+    assert.match(html, /will not fire until the refusal is fixed/);
+  });
+
   it('keeps the refusal and the failure at the row inside a live region', async () => {
     for (const feedback of [
       { errors: { 'evening lights': { kind: 'refusal', message: SERVER_REFUSAL } }, results: {} },
