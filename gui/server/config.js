@@ -23,6 +23,14 @@ export const DEFAULT_INGRESS_PEERS = ['172.30.32.2'];
 export const MIN_TOKEN_LENGTH = 16;
 
 /**
+ * The machine code a refusal carries when the console has no broker link. The console clears a
+ * banner carrying it once the connection returns, and a banner for any other failure stays: an
+ * English sentence is not a discriminator, and a reconnect cannot fix an unrelated failure. The
+ * string is repeated in the browser bundle's `shellState.js`, which cannot import this module.
+ */
+export const NOT_CONNECTED_CODE = 'not_connected';
+
+/**
  * Split a comma-separated peer list into trimmed, non-empty addresses.
  *
  * @param {unknown} value raw list: a string, an array, or nothing

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mqtt from 'mqtt';
+import { NOT_CONNECTED_CODE } from './config.js';
 import { buildDiscovery, configEntities } from './discovery.js';
 
 /**
@@ -10,6 +11,19 @@ import { buildDiscovery, configEntities } from './discovery.js';
  * retained bridge topics for discovery, forwards its event stream, and turns a request/response
  * topic pair into one promise.
  */
+const NOT_CONNECTED_MESSAGE = "The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again.";
+
+/**
+ * The refusal for a request made with no broker link, carrying the code the console recognises.
+ *
+ * @returns {Error} the refusal
+ */
+function notConnectedError() {
+  const error = new Error(NOT_CONNECTED_MESSAGE);
+  error.code = NOT_CONNECTED_CODE;
+  return error;
+}
+
 /**
  * A timeout budget in seconds, for a sentence a person reads. Whole seconds stay whole; a fractional
  * budget keeps one decimal.
@@ -362,7 +376,7 @@ export class AutomationsBridge extends EventEmitter {
    */
   request(op, payload = {}, timeoutMs = this.config.requestTimeoutMs) {
     if (!this.client || !this.connected) {
-      return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
+      return Promise.reject(notConnectedError());
     }
     // The transaction id is the only thing binding a reply to this request, so it must not be
     // guessable from the outside: a counter visible to anyone subscribed to the request topic would
@@ -401,7 +415,7 @@ export class AutomationsBridge extends EventEmitter {
    */
   permitJoin(time, timeoutMs = this.config.requestTimeoutMs) {
     if (!this.client || !this.connected) {
-      return Promise.reject(new Error("The console isn't connected to the broker, so nothing was sent. Check the connection indicator, then try again."));
+      return Promise.reject(notConnectedError());
     }
     // One request at a time: an open racing a close would otherwise leave whichever publish reached
     // z2m last, which is not necessarily the one the person clicked last. Two clicks for the same
