@@ -2683,12 +2683,15 @@ class AutomationsExtension {
             }
             let excerpt = '';
             try {
-                excerpt = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, WEBHOOK_BODY_PREFIX);
+                // A failing server may echo the request path in its error page, and that path carries the
+                // webhook id. Redact before the excerpt is assembled, not only before it is logged.
+                excerpt = this.redactWebhookText((await response.text()).replace(/\s+/g, ' ').trim(), url).slice(0, WEBHOOK_BODY_PREFIX);
             }
             catch (_error) {
                 excerpt = '';
             }
-            this.reportWebhookFailure(ownerName, `${path} webhook to ${origin} failed: HTTP ${response.status}${excerpt ? `: ${excerpt}` : ''}`, at);
+            const message = `${path} webhook to ${origin} failed: HTTP ${response.status}${excerpt ? `: ${excerpt}` : ''}`;
+            this.reportWebhookFailure(ownerName, this.redactWebhookText(message, url), at);
             return undefined;
         })
             .finally(() => {
@@ -2699,7 +2702,8 @@ class AutomationsExtension {
             // Unloading the extension is not a failure of the automation.
             if (controller.signal.reason === WEBHOOK_STOP_REASON)
                 return undefined;
-            this.reportWebhookFailure(ownerName, `${path} webhook to ${origin} failed: ${this.describeWebhookFailure(error, controller.signal, timeoutSeconds)}`, at);
+            const message = `${path} webhook to ${origin} failed: ${this.describeWebhookFailure(error, controller.signal, timeoutSeconds)}`;
+            this.reportWebhookFailure(ownerName, this.redactWebhookText(message, url), at);
             return undefined;
         });
         return undefined;
@@ -2730,6 +2734,47 @@ class AutomationsExtension {
             default:
                 return code ? `the request could not be completed (${code})` : 'the request could not be completed';
         }
+    }
+    /**
+     * Take the webhook id out of text a remote server wrote.
+     *
+     * A failing server may echo the request path in its error page — a 404 page, a proxy error, a
+     * framework debug page — and the last path segment is the credential. The path is cut to its
+     * first two segments, any absolute URL to this host is replaced by the origin the log already
+     * names, and the id itself is replaced wherever it appears alone.
+     *
+     * @param text the text to redact, as the remote wrote it or as the message assembled it
+     * @param url the webhook URL that was called
+     * @returns {string} the text with the webhook id removed
+     */
+    redactWebhookText(text, url) {
+        if (!text)
+            return text;
+        const segments = url.pathname.split('/').filter(Boolean);
+        const id = segments.length > 0 ? segments[segments.length - 1] : '';
+        const shown = segments.slice(0, 2).join('/');
+        const cut = shown === '' ? '' : `/${shown}${segments.length > 2 ? '/…' : ''}`;
+        const origin = `${url.protocol}//${url.host}`;
+        let redacted = text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+            try {
+                const parsed = new URL(match);
+                // The origin alone is what the log already names; only a URL that carries the webhook path
+                // or the id is rewritten, so a message that says `... to http://host:8123 failed` keeps
+                // saying exactly that.
+                const carriesSecret = match.includes(url.pathname) || (id.length >= 8 && match.includes(id));
+                return parsed.host === url.host && carriesSecret ? `${origin}${cut}` : match;
+            }
+            catch (_error) {
+                return match;
+            }
+        });
+        if (url.pathname.length > 1)
+            redacted = redacted.split(url.pathname).join(cut);
+        // A body that names the id without its path still names the credential. Real webhook ids are
+        // long random strings, so a short value is left alone rather than mangling ordinary words.
+        if (id.length >= 8)
+            redacted = redacted.split(id).join('…');
+        return redacted;
     }
     /**
      * Record a webhook failure where every other action failure is recorded: the z2m log, this
