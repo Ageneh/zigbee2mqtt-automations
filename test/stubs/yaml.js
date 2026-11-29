@@ -6,6 +6,8 @@
 
 const fs = require('node:fs');
 
+const { parse } = require('yaml');
+
 const state = require('./state');
 
 module.exports = {
@@ -19,7 +21,8 @@ module.exports = {
     readIfExists(file) {
       state.reads.push(file);
       if (!fs.existsSync(file)) return null;
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
+      // merge: true is what z2m's js-yaml does with `<<`, so a fixture can share defaults.
+      return parse(fs.readFileSync(file, 'utf8'), { merge: true });
     },
 
     /**
