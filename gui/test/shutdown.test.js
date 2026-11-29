@@ -111,11 +111,33 @@ async function startService(mqttUrl, configDir) {
   return { child, origin, exited };
 }
 
+/**
+ * Wait until the service's own MQTT client is connected.
+ *
+ * The service starts listening before it connects to the broker, and a request that arrives in that
+ * window is refused at once with "isn't connected to the broker" — a correct answer, but not the
+ * request this test is about. Asking the liveness route first is what makes the request land on the
+ * bridge, so that it is genuinely in flight when the signal arrives.
+ *
+ * @param {string} origin service origin
+ */
+async function waitForConnection(origin) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const response = await fetch(`${origin}/api/health`);
+    const body = await response.json();
+    if (body.mqtt?.connected === true) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`the service never connected to the broker: ${origin}`);
+}
+
 describe('shutdown', () => {
   it('lets an in-flight request finish before it exits', async () => {
     const broker = await startBroker();
     const service = await startService(broker.url, path.join(here, 'tmp-shutdown'));
     try {
+      await waitForConnection(service.origin);
       const pending = fetch(`${service.origin}/api/history?name=Motion%20on`).then(async (response) => ({
         status: response.status,
         body: await response.json(),
