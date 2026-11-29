@@ -81,6 +81,17 @@ does. The console package (`gui/package.json`) is not deployed on its own and st
 
 ### Fixed
 
+- [docs]: **The guest-mode recipe no longer ships a working webhook id.** `README.md` used
+  `REPLACE_WITH_WEBHOOK_ID`, which Home Assistant accepts as an ordinary id, so a reader could paste
+  both halves unchanged and get a guest mode whose password was published in a public README. A
+  one-sided replacement was worse: Home Assistant answers `200` for an id it does not know, so
+  z2auto reported success while nothing happened. The recipe now states the generated id's format and
+  length, tells the reader to copy the whole URL with **Copy URL** into the z2auto half, says that a
+  `200` proves nothing, and adds the checks that do prove it: the `curl` request, the Home Assistant
+  trace, the unregistered-webhook log line and the console's **Run now**. It also names the reload
+  each edit needs, the 2024.10 minimum, the button name to replace, and that the two halves are one
+  automation rather than two. The `timeout` line now says the run does not wait for the answer, which
+  is what the code does.
 - [console]: **An automation written the way the README documents no longer opens claiming unsaved
   changes.** `trigger:`, `condition:` and `action:` may each be a single object or a list, and the
   README writes them as objects; the editor rebuilds every definition in the list form, and its
