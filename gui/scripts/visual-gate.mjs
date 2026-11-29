@@ -66,6 +66,11 @@ const BASE_TOPIC = 'zigbee2mqtt';
 const PREFIX = `${BASE_TOPIC}/automations`;
 
 // A device list so the humanised error can resolve `#lamp_hall#` to a friendly name.
+//
+// Two of these mirror what the live house check found and every earlier fixture missed: a friendly
+// name that names two devices, and a name carrying punctuation and non-ASCII text. Both travel into
+// every surface the console builds from a name — the Discovery register, the entity label, the
+// `#entity#` marker in a humanised error — so a name-based lookup is ambiguous here as it is at home.
 const DEVICES = [
   {
     ieee_address: '0x00158d0000000001',
@@ -78,6 +83,29 @@ const DEVICES = [
     friendly_name: 'motion_hall',
     type: 'EndDevice',
     definition: { model: 'RTCGQ11LM', vendor: 'Xiaomi', exposes: [{ type: 'binary', property: 'occupancy' }] },
+  },
+  {
+    // The duplicate: a second device named `lamp_hall`, a different physical bulb, so a lookup by
+    // friendly name picks one of two and nothing says which.
+    ieee_address: '0x00158d0000000003',
+    friendly_name: 'lamp_hall',
+    type: 'Router',
+    definition: {
+      model: 'TRADFRI bulb E27 WS',
+      vendor: 'IKEA',
+      exposes: [{ type: 'light', features: [{ property: 'state' }, { property: 'brightness' }] }],
+    },
+  },
+  {
+    // A name carrying punctuation and a non-ASCII character, as 531 real names do.
+    ieee_address: '0x00158d0000000004',
+    friendly_name: 'Küche & Flur (Licht)',
+    type: 'Router',
+    definition: {
+      model: 'LCT015',
+      vendor: 'Philips',
+      exposes: [{ type: 'light', features: [{ property: 'state' }, { property: 'brightness' }, { property: 'color_temp' }] }],
+    },
   },
 ];
 
@@ -232,6 +260,22 @@ const ANSWERS = {
   history: { status: 'ok', data: [] },
   validate: { status: 'ok', data: { valid: true } },
   save: { status: 'error', error: SAVE_REFUSAL },
+  // The house's own state as the engine reports it. The console holds no live entity state of its
+  // own; the Test answer is the one surface where a real entity's state reaches it, so the real
+  // house's four missing facts land here too: an entity `unavailable`, one `unknown`, and a light
+  // whose `brightness` is absent because it is off — an attribute that exists only in one state.
+  test: {
+    status: 'ok',
+    data: {
+      trigger_match: false,
+      triggers: [{ index: 0, kind: 'event', detail: 'lamp_hall.state = "unavailable" ' }],
+      conditions: [
+        { index: 0, result: false, detail: "entity #lamp_hall# attribute 'state' is 'unavailable'" },
+        { index: 1, result: false, detail: "entity #motion_hall# attribute 'occupancy' is 'unknown'" },
+        { index: 2, result: false, detail: "entity #Küche & Flur (Licht)# attribute 'brightness' is ''" },
+      ],
+    },
+  },
 };
 
 /**
