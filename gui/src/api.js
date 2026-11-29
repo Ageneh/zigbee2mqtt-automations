@@ -40,8 +40,13 @@ export const api = {
   validate: (definition, name) => call('api/automations/validate', { method: 'POST', body: JSON.stringify({ name, definition }) }),
   remove: (name, expectedHash) =>
     call(`api/automations/${encode(name)}`, { method: 'DELETE', body: JSON.stringify({ expected_hash: expectedHash }) }),
-  enable: (name) => call(`api/automations/${encode(name)}/enable`, { method: 'POST', body: '{}' }),
-  disable: (name) => call(`api/automations/${encode(name)}/disable`, { method: 'POST', body: '{}' }),
+  // The hash is the version the caller rendered from; the extension refuses a toggle under a hash
+  // that no longer matches, the way Save and Remove already do. A caller with no hash sends none and
+  // keeps the old behaviour.
+  enable: (name, expectedHash) =>
+    call(`api/automations/${encode(name)}/enable`, { method: 'POST', body: JSON.stringify({ expected_hash: expectedHash }) }),
+  disable: (name, expectedHash) =>
+    call(`api/automations/${encode(name)}/disable`, { method: 'POST', body: JSON.stringify({ expected_hash: expectedHash }) }),
   test: (name, entityState) =>
     call(`api/automations/${encode(name)}/test`, { method: 'POST', body: JSON.stringify({ entity_state: entityState }) }),
   run: (name, honourConditions) =>

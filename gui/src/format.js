@@ -194,6 +194,40 @@ export function durationText(ms) {
 }
 
 /**
+ * Whether a write was refused because the definition moved since this page read it. The extension
+ * answers every such refusal with one sentence, and Save already turns it into a conflict; Enable
+ * and Disable have no dialog to reopen, so they say it here instead.
+ *
+ * @param {unknown} message the failure's message, as the request layer reported it
+ * @returns {boolean} whether the definition changed under the page
+ */
+export function staleWriteRefusal(message) {
+  return typeof message === 'string' && /changed since it was read/.test(message);
+}
+
+/**
+ * The sentence a refused toggle shows when the definition moved under the page. It names the file
+ * the person can edit and the control that re-reads it, and it says nothing was applied.
+ */
+export const STALE_WRITE_SENTENCE =
+  'Not changed: automations.yaml changed since this page read the rule. Reload, then try again.';
+
+/**
+ * The sentence for a rule whose trigger fired and was stopped by a condition, so no action ran. The
+ * engine publishes only the condition's position; the words are the console's, because the engine's
+ * own detail is a log line with definition keys in it.
+ *
+ * @param {{at?: string, condition_index?: number}|undefined} lastBlocked one summary's block record
+ * @returns {string} the sentence, or an empty string when the summary carries no block
+ */
+export function blockedSentence(lastBlocked) {
+  if (!lastBlocked || typeof lastBlocked.at !== 'string') return '';
+  const index = Number(lastBlocked.condition_index);
+  const which = Number.isInteger(index) && index >= 0 ? `condition ${index + 1}` : 'a condition';
+  return `Triggered, but ${which} did not hold, so nothing ran.`;
+}
+
+/**
  * What class a `last_error` record belongs to: a failure, a late fire, or a missed trigger.
  *
  * The engine publishes the class, so the console never has to match the engine's English. An older

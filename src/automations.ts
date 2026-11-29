@@ -512,7 +512,16 @@ type AutomationError = {
 type AutomationRuntime = {
   last_run?: { at: string; outcome: string };
   last_error?: AutomationError;
+  // A trigger fired but a condition did not hold, so nothing ran. The engine records no run for it,
+  // so without this the summary of a rule whose conditions keep failing reads exactly like one that
+  // has never fired. A later run or record clears it.
+  last_blocked?: AutomationBlocked;
 };
+
+// A trigger that fired and was stopped by a condition. Only the condition's position is published:
+// the event stream keeps the engine's own detail for the history panel, and the retained state
+// carries nothing the console would have to translate.
+type AutomationBlocked = { at: string; condition_index?: number };
 
 // One action a run did not send, and why. A run carries every skip the way it carries every action
 // that ran: the single `last_error` record holds only the latest one, so a run with two removed
@@ -555,6 +564,9 @@ type AutomationSummary = {
   pending_for?: { started: string; fires_at: string };
   last_run?: { at: string; outcome: string };
   last_error?: AutomationError;
+  // Set when a trigger fired and a condition stopped it before any action ran. Without it a rule
+  // whose conditions keep failing publishes exactly what one that never fired publishes.
+  last_blocked?: AutomationBlocked;
   // Set when the extension refused to register this automation at load: the first problem, in the
   // same shape the reload answer reports. Without it the console can only say an automation is
   // "inactive", which is also what a deliberately disabled one says.
@@ -1614,7 +1626,26 @@ class AutomationsExtension {
 
   private recordRun(name: string, outcome: string, at = new Date().toISOString()): void {
     if (!name) return;
-    this.runtimeOf(name).last_run = { at, outcome };
+    const runtime = this.runtimeOf(name);
+    runtime.last_run = { at, outcome };
+    // A run is a later word on the automation than the block that stopped the one before it.
+    delete runtime.last_blocked;
+  }
+
+  /**
+   * Record a trigger that fired and was stopped by a condition. No run is recorded for it, so this
+   * is the only thing that keeps it from publishing the same blank summary as a rule that never
+   * fired at all.
+   *
+   * @param name the automation's name
+   * @param conditionIndex the position of the condition that did not hold, in the definition
+   * @param at the instant of the block, shared with the event it publishes
+   */
+  private recordBlocked(name: string, conditionIndex: number, at = new Date().toISOString()): void {
+    if (!name) return;
+    const blocked: AutomationBlocked = { at };
+    if (Number.isInteger(conditionIndex)) blocked.condition_index = conditionIndex;
+    this.runtimeOf(name).last_blocked = blocked;
   }
 
   /**
@@ -1630,7 +1661,10 @@ class AutomationsExtension {
     if (!name) return;
     const record: AutomationError = { at, message, kind };
     if (trigger) record.trigger = trigger;
-    this.runtimeOf(name).last_error = record;
+    const runtime = this.runtimeOf(name);
+    runtime.last_error = record;
+    // An error, late fire or missed trigger is a later word than the block before it.
+    delete runtime.last_blocked;
   }
 
   /**
@@ -1766,6 +1800,18 @@ class AutomationsExtension {
     return 'event';
   }
 
+  /**
+   * The entities this automation uses: the ones its triggers name and the ones its actions switch.
+   *
+   * The list used to hold trigger entities only, so a rule that turns on a lamp it does not trigger
+   * on published no mention of that lamp: the console's device line and the discovery panel's
+   * Used-by count both said the lamp was unused while a rule switched it every evening. Conditions
+   * are left out on purpose: a condition reads a device without watching or switching it, and the
+   * console's line for this list says what the rule watches and switches.
+   *
+   * @param name the automation's name
+   * @returns the entity ids, triggers first, each once
+   */
   private entitiesOf(name: string): string[] {
     const definition = this.definitions[name];
     if (!definition) return [];
@@ -1773,6 +1819,11 @@ class AutomationsExtension {
     for (const trigger of toArray(definition.trigger ?? [])) {
       const entity = (trigger as ConfigEventTrigger)?.entity;
       if (entity === undefined) continue;
+      for (const id of toArray(entity)) entities.add(String(id));
+    }
+    for (const action of toArray(definition.action ?? [])) {
+      const entity = (action as ConfigAction)?.entity;
+      if (entity === undefined || entity === null) continue;
       for (const id of toArray(entity)) entities.add(String(id));
     }
     return [...entities];
@@ -1825,6 +1876,7 @@ class AutomationsExtension {
     const runtime = this.runtime.get(name);
     if (runtime?.last_run) summary.last_run = runtime.last_run;
     if (runtime?.last_error) summary.last_error = runtime.last_error;
+    if (runtime?.last_blocked) summary.last_blocked = runtime.last_blocked;
     // A refused automation is published with the reason it was refused, so the console can say why
     // instead of listing it as merely inactive beside one the owner switched off.
     const loadError = this.loadErrors.get(name);
@@ -2045,6 +2097,14 @@ class AutomationsExtension {
   private opSetActive(payload: Record<string, unknown>, active: boolean): unknown {
     const name = this.requireName(payload);
     const definition = this.knownDefinition(name);
+    // Enable and Disable write the whole definition back, so a console whose copy was read before
+    // the definition moved would silently replace the newer version. Save and Remove already refuse
+    // a stale hash; this is the same guard on the two most-used writes. A toggle carries the hash it
+    // was rendered from, and an empty or absent hash is a caller that has not read it.
+    const expectedHash = payload.expected_hash;
+    if (typeof expectedHash === 'string' && expectedHash.length > 0 && this.hashOf(definition) !== expectedHash) {
+      throw new RequestError('definition changed since it was read', 'hash_mismatch');
+    }
     const nextDefinition: ConfigAutomations[string] = { ...definition, active };
     const next: ConfigAutomations = { ...this.definitions, [name]: nextDefinition };
     this.writeAutomationsFile(next);
@@ -3342,8 +3402,12 @@ class AutomationsExtension {
     for (const [index, condition] of conditions.entries()) {
       // this.log.warning(`runActionsWithConditions: conditon: ${this.stringify(condition)}`);
       if (!this.checkCondition(automation, condition)) {
+        // One instant for both records, so the summary the console reads and the event the history
+        // panel reads agree on when the trigger was stopped.
+        const at = new Date().toISOString();
+        this.recordBlocked(automation.name, index, at);
         this.emitEvent({
-          at: new Date().toISOString(),
+          at,
           name: automation.name,
           type: 'conditions_failed',
           conditions: [{ index, result: false, detail: this.stringify(condition) }],

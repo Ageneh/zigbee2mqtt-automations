@@ -1,7 +1,7 @@
 <script>
 import { api } from '../api.js';
 import { mutationRefusal } from '../authorization.js';
-import { displayText } from '../format.js';
+import { displayText, STALE_WRITE_SENTENCE, staleWriteRefusal } from '../format.js';
 
 /**
  * The words a row shows for its name. A name of only whitespace renders as nothing, which left a
@@ -59,17 +59,26 @@ export function createListActions({ api, props, state }) {
     try {
       // The sentence says what the press did, in the same verb as the control. It is not a claim
       // about the pill: that still follows the state the extension publishes.
+      // The row's own hash goes with the request: if the definition moved since this row was drawn
+      // (an edit saved from another tab), the extension refuses instead of writing a version the
+      // person never saw.
+      const hash = automation.definition_hash;
       if (automation.active) {
-        await api.disable(name);
+        await api.disable(name, hash);
         results[name] = { message: `Disabled “${displayName(name)}”.` };
       } else {
-        await api.enable(name);
+        await api.enable(name, hash);
         results[name] = { message: `Enabled “${displayName(name)}”.` };
       }
     } catch (failure) {
       // The message, never the structured details: the server already puts what it wants said into
-      // the message. The pill is left as the published state says, because it was never written here.
-      errors[name] = { kind: 'failure', message: failure.message };
+      // the message. A stale hash is the one refusal whose engine sentence is not a householder's,
+      // so it is said in this console's words and names what to do. The pill is left as the
+      // published state says, because it was never written here.
+      errors[name] = {
+        kind: 'failure',
+        message: staleWriteRefusal(failure.message) ? STALE_WRITE_SENTENCE : failure.message,
+      };
     } finally {
       delete busy[name];
     }
@@ -84,7 +93,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { keepFocusAcrossBusy } from '../dialogFocus.js';
 import { readFirstRunSeen, storageOrUndefined, storeFirstRunSeen } from '../firstRun.js';
-import { displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { blockedSentence, displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import AutomationDetail from './AutomationDetail.vue';
 
 const props = defineProps({
@@ -566,7 +575,10 @@ function nextFireTitle(automation) {
                   :ref="(element) => setRowButton(automation.name, element)"
                   @click="toggleExpanded(automation.name)"
                 >{{ displayName(automation.name) }}</button>
-                <div class="fd-muted fd-mono" v-if="automation.entities?.length">{{ automation.entities.join(', ') }}</div>
+                <!-- The entities the rule uses: the ones its trigger names and the ones its actions
+                     switch. The word says so, so a list that includes a switched lamp does not read
+                     as a trigger list. -->
+                <div class="fd-muted fd-mono" v-if="automation.entities?.length">Uses {{ automation.entities.join(', ') }}</div>
                 <!-- Below 900 px the next fire, last run and last record columns are hidden; this
                      line is where their information stays readable, which is the width a person
                      holds while standing in front of the light that did not come on. -->
@@ -583,6 +595,12 @@ function nextFireTitle(automation) {
                      either of them stays readable. -->
                 <div v-if="automation.last_error" class="fd-row-sub" :data-testid="errorKind(automation.last_error) === 'error' ? 'last-error' : 'last-settle'">
                   <span>{{ errorLabel(automation) }} {{ relative(automation.last_error.at, now) }} {{ errorSentence(automation) }}</span>
+                </div>
+                <!-- A trigger that fired and was stopped by a condition is not an idle rule and not
+                     a failure: it says so here, where the columns above collapse on a phone. -->
+                <div v-else-if="automation.last_blocked" class="fd-row-sub" data-testid="last-blocked">
+                  <span>Blocked {{ relative(automation.last_blocked.at, now) }}</span>
+                  <span>· {{ blockedSentence(automation.last_blocked) }}</span>
                 </div>
               </td>
               <td>
@@ -634,6 +652,17 @@ function nextFireTitle(automation) {
                 >
                   {{ relative(automation.last_error.at, now) }}
                 </span>
+                <!-- A rule whose conditions keep failing used to be indistinguishable here from one
+                     that never fired. It is not an error — the condition did its job — so the pill
+                     is the neutral one and the sentence says what happened. -->
+                <template v-else-if="automation.last_blocked">
+                  <span class="fd-pill" :title="formatTime(automation.last_blocked.at, props.now)">
+                    {{ relative(automation.last_blocked.at, now) }}
+                  </span>
+                  <div class="fd-muted fd-truncate" :title="blockedSentence(automation.last_blocked)">
+                    {{ ' ' + blockedSentence(automation.last_blocked) }}
+                  </div>
+                </template>
                 <span v-else class="fd-muted">—</span>
                 <div
                   v-if="automation.last_error?.message"

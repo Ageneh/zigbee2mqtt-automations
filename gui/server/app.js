@@ -295,7 +295,10 @@ export function createApp({ config, bridge, distDir }) {
       const action = segments[2];
       const body = await readJsonBody(request, true);
       if (action === 'enable' || action === 'disable') {
-        sendJson(response, 200, await bridge.request(action, { name }));
+        // The hash the page rendered the row from, so the extension refuses a toggle that would
+        // replace a version written since. Dropping it here was why Enable and Disable had no
+        // stale-edit guard while Save and Remove did.
+        sendJson(response, 200, await bridge.request(action, { name, expected_hash: body.expected_hash }));
         return;
       }
       if (action === 'test') {

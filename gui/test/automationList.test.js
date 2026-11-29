@@ -730,3 +730,73 @@ describe('the list says where devices are switched (T5)', () => {
     assert.ok(html.indexOf('console-boundary') < html.indexOf('data-testid="automations"'));
   });
 });
+
+// F7: the row's entity line names what the rule uses — the entities its trigger names and the ones
+// its actions switch — and says so, so a switched lamp does not read as a trigger.
+describe('the row names every entity the rule uses (F7)', () => {
+  it('lists trigger and action entities under one word, without claiming a trigger', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', active: true, kind: 'event', entities: ['motion_hall', 'lamp_hall'] }],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(html, /Uses motion_hall, lamp_hall/);
+  });
+});
+
+// F8: a rule whose conditions keep failing used to publish the same row as one that never fired.
+describe('a rule blocked by a condition does not look idle (F8)', () => {
+  const BLOCKED_AT = '2026-11-17T11:40:00.000Z';
+
+  it('says the trigger fired and a condition stopped it, where a never-fired row shows an em dash', async () => {
+    const blocked = await render(components.AutomationList, {
+      automations: [
+        { name: 'gate', active: true, kind: 'event', last_blocked: { at: BLOCKED_AT, condition_index: 1 } },
+      ],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.match(blocked, /Triggered, but condition 2 did not hold, so nothing ran\./);
+    assert.match(blocked, /data-testid="last-blocked"/);
+
+    const idle = await render(components.AutomationList, {
+      automations: [{ name: 'gate', active: true, kind: 'event' }],
+      loaded: true,
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.doesNotMatch(idle, /last-blocked|did not hold/);
+  });
+});
+
+// F4: Enable and Disable carry the hash the row was drawn from, so a toggle cannot silently write
+// over a version saved since, and the refusal is said in the console's words.
+describe('a toggle carries the row hash and refuses a stale one (F4)', () => {
+  it('sends the definition hash the row was rendered from', async () => {
+    const calls = [];
+    const api = {
+      enable: async (name, hash) => { calls.push(['enable', name, hash]); },
+      disable: async (name, hash) => { calls.push(['disable', name, hash]); },
+    };
+    const state = { busy: {}, errors: {}, results: {} };
+    const { toggle } = listModule.createListActions({ api, props: {}, state });
+    await toggle({ name: 'evening lights', active: true, definition_hash: 'abc123' });
+    assert.deepEqual(calls, [['disable', 'evening lights', 'abc123']]);
+  });
+
+  it('says the file changed, not the engine sentence, when the hash is stale', async () => {
+    const api = {
+      enable: async () => { throw new Error('definition changed since it was read'); },
+      disable: async () => {},
+    };
+    const state = { busy: {}, errors: {}, results: {} };
+    const { toggle } = listModule.createListActions({ api, props: {}, state });
+    await toggle({ name: 'night light', active: false, definition_hash: 'stale' });
+    assert.deepEqual(state.errors['night light'], {
+      kind: 'failure',
+      message: 'Not changed: automations.yaml changed since this page read the rule. Reload, then try again.',
+    });
+  });
+});
