@@ -21,15 +21,26 @@
  *      name is still reachable (wrapped, or carried in `title`).
  *   9. The reload toast enters on the arrival token (`--fd-med`), and `prefers-reduced-motion:
  *      reduce` collapses that entrance to 0.01 ms.
- *   9. At 390×844 and 320×800 the first automation row is inside the top half of the viewport, so
+ *  10. At 390×844 and 320×800 the first automation row is inside the top half of the viewport, so
  *      a person holding the phone does not scroll before seeing the list.
- *  10. The status strip fits its viewport at 390 and 320 px: its scroll width is no wider than its
+ *  11. The status strip fits its viewport at 390 and 320 px: its scroll width is no wider than its
  *      client width, so no cell is cut off with nothing saying the strip scrolls.
- *  11. Every event automation reads one Next fire phrase, whether or not it has run.
+ *  12. Every event automation reads one Next fire phrase, whether or not it has run.
+ *  13. At 390 px the Schedule screen does not overflow horizontally.
+ *  14. A rule with no scheduled fire is listed under "No scheduled fire" with its reason, and no
+ *      fire card plots it at an hour.
+ *  15. The Schedule screen's shared-device block states the number of rules it renders, for every
+ *      device more than one rule names.
+ *  16. At 390 px the Migration screen does not overflow horizontally.
+ *  17. A refused-name group whose name carries a space or punctuation carries an accessible name:
+ *      every id in its `aria-labelledby` resolves and carries the group's heading.
+ *  18. With nothing refused, the Migration screen says so in one plain line.
+ *  19. At 390 px every interactive control on the Schedule and Migration screens is at least
+ *      44 by 44 px.
  *
- * Fact 3 reports PENDING when the element it measures is not in the console yet. Facts 4 to 9 drive
- * the controls that produce their elements, so they always have something to measure and can always
- * fail: a gate fact that can never fail is worse than no fact at all.
+ * Fact 3 reports PENDING when the element it measures is not in the console yet. Every other fact
+ * drives the controls that produce its elements, so it always has something to measure and can
+ * always fail: a gate fact that can never fail is worse than no fact at all.
  *
  * Invocation (no new dependency; Playwright comes from the machine's npx cache)
  *
@@ -54,7 +65,7 @@ import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { createApp } from '../server/app.js';
 import { AutomationsBridge } from '../server/bridge.js';
-import { humanise } from '../src/format.js';
+import { entityLabel, humanise } from '../src/format.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const guiRoot = path.resolve(here, '..');
@@ -261,6 +272,31 @@ export const STATE = {
 // The engine's `scenes` op answers a map of name to entries (`opScenes`). It is a different shape
 // from the state topic above, and a lane that saves a scene reads it back through this one.
 export const SCENES = { Evening: [] };
+
+// The refusal sentences the engine publishes on a summary the extension could not load, copied
+// from `ambiguousEntityIssue` in src/automations.ts. The first names the fixture's punctuated,
+// non-ASCII device, so the Migration screen's group heading carries a space, an `&` and a `(` —
+// the shape that used to leave the group unnamed.
+const AMBIGUOUS_REFUSAL =
+  'entity #Küche & Flur (Licht)# is ambiguous: 2 devices share that name (0x00158d0000000004 (LCT015), 0x00158d0000000005 (LCT015)); rename one or use its IEEE address';
+const OTHER_REFUSAL = "trigger[0] is not a valid trigger: 'time' must be HH:MM or HH:MM:SS";
+
+// The state the Migration facts measure: the same twelve automations, two of them refused, plus a
+// scene refused for the same duplicated name so the group carries more than one item. It is a
+// separate export rather than a change to STATE because the other facts count the twelve rows and
+// read the list's own error slot; publishing this state only for the Migration facts keeps both.
+export const MIGRATION_STATE = {
+  automations: STATE.automations.map((automation) => {
+    if (automation.name === 'Guest room lamp') {
+      return { ...automation, load_error: { path: 'automations[9].trigger[0].entity', message: AMBIGUOUS_REFUSAL } };
+    }
+    if (automation.name === 'Bathroom fan timer') {
+      return { ...automation, load_error: { path: 'automations[8].trigger[0]', message: OTHER_REFUSAL } };
+    }
+    return automation;
+  }),
+  scenes: [{ name: 'Evening', load_error: { path: 'scenes[0].actions[0].entity', message: AMBIGUOUS_REFUSAL } }],
+};
 
 // The stub's answers, by operation. Everything the gate drives is listed; the rest is a bare `ok`
 // so an unvisited route cannot fail the gate by timeout.
@@ -478,6 +514,9 @@ async function startStubBroker() {
 
   return {
     port,
+    // The Migration facts measure a state the console has not read yet: a refusal exists only on
+    // the summary the extension published, so the gate republishes the state topic and reloads.
+    publish,
     close: async () => {
       await client.endAsync();
       await new Promise((resolve) => broker.close(resolve));
@@ -727,6 +766,295 @@ async function measureEventNextFireWording(page) {
     pass: events.length > 0 && wrong.length === 0 && right.length === events.length,
     detail: `${events.length} event row(s); ${right.length} read “on event”, ${wrong.length} carry the old wording`,
   };
+}
+
+/**
+ * Every visible interactive control in the document, as a measurement. Shared by the touch-target
+ * facts for both new screens: a control the shell draws while one of them is open is a control a
+ * finger presses on that screen.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} screenLabel the lens button that opens the screen
+ * @param {string} testId the screen section's `data-testid`
+ * @returns {Promise<{present: boolean, controls: number, small: Array<{tag: string, text: string, width: number, height: number}>}>} the measurement
+ */
+async function measureInteractiveControls(page, screenLabel, testId) {
+  await page.getByRole('button', { name: screenLabel }).click();
+  await page.locator(`[data-testid="${testId}"]`).waitFor({ state: 'visible', timeout: 15_000 });
+  return page.evaluate((id) => {
+    const root = document.querySelector(`[data-testid="${id}"]`);
+    if (!root) return { present: false, controls: 0, small: [] };
+    const selector =
+      'button, a[href], input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="switch"]';
+    const isVisible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    const controls = Array.from(document.querySelectorAll(selector)).filter(isVisible);
+    const small = controls
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          tag: element.tagName.toLowerCase(),
+          text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 30) || element.getAttribute('aria-label') || '',
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      })
+      .filter((control) => control.width < 44 || control.height < 44);
+    return { present: true, controls: controls.length, small };
+  }, testId);
+}
+
+/**
+ * The Schedule and Migration sections' horizontal fit at 390 px: neither the document nor the
+ * section scrolls sideways, and no element inside the section reaches past the viewport.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {string} screenLabel the lens button that opens the screen
+ * @param {string} testId the screen section's `data-testid`
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureNoHorizontalOverflow(page, screenLabel, testId) {
+  await page.getByRole('button', { name: screenLabel }).click();
+  await page.locator(`[data-testid="${testId}"]`).waitFor({ state: 'visible', timeout: 15_000 });
+  const report = await page.evaluate((id) => {
+    const root = document.querySelector(`[data-testid="${id}"]`);
+    if (!root) return { missing: true };
+    const viewport = window.innerWidth;
+    const doc = document.scrollingElement ?? document.documentElement;
+    const over = Array.from(root.querySelectorAll('*'))
+      .filter((element) => {
+        const style = getComputedStyle(element);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.right > viewport + 1;
+      })
+      .map((element) => ({
+        tag: element.tagName.toLowerCase(),
+        text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 24),
+        right: Math.round(element.getBoundingClientRect().right),
+      }));
+    return { viewport, docScroll: doc.scrollWidth, rootScroll: root.scrollWidth, rootClient: root.clientWidth, over };
+  }, testId);
+  if (report.missing) return { pass: false, detail: `the ${testId} screen is not on the page` };
+  if (report.docScroll > report.viewport + 1) {
+    return { pass: false, detail: `the document is ${report.docScroll} px wide in a ${report.viewport} px viewport` };
+  }
+  if (report.rootScroll > report.rootClient + 1) {
+    return { pass: false, detail: `the ${testId} section is ${report.rootScroll} px wide in its ${report.rootClient} px box` };
+  }
+  if (report.over.length > 0) {
+    const first = report.over[0];
+    return { pass: false, detail: `${report.over.length} element(s) past the ${report.viewport} px viewport; first: ${first.tag} “${first.text}” ends at ${first.right} px` };
+  }
+  return { pass: true, detail: `${report.rootClient} px of content fits the ${report.viewport} px viewport with nothing past its edge` };
+}
+
+/**
+ * The rules with no published next fire, as the schedule fixture declares them.
+ *
+ * @returns {Array<string>} their display names
+ */
+function unscheduledNames() {
+  return STATE.automations.filter((automation) => !automation.next_fire).map((automation) => automation.name);
+}
+
+/**
+ * The devices more than one fixture automation names, with how many name each. This is what the
+ * Schedule screen's conflict block is supposed to say, measured against the same fixture the gate
+ * serves rather than against a second copy of the counts.
+ *
+ * @returns {Map<string, number>} label to the number of rules naming it
+ */
+function sharedDeviceCounts() {
+  const counts = new Map();
+  for (const automation of STATE.automations) {
+    for (const entity of automation.entities ?? []) {
+      const label = entityLabel(entity, DEVICES);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+  }
+  return new Map([...counts].filter(([, count]) => count > 1));
+}
+
+/**
+ * Fact: a rule with no scheduled fire is listed with its reason and never plotted at an hour.
+ *
+ * A rule with no `next_fire` has no time the console may show: the engine is the only thing that
+ * schedules, so any clock beside such a rule would be invented. The screen must list it under "No
+ * scheduled fire" with the short reason it already has, and no fire card may carry it.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {Array<string>} names the rules the fixture gives no next fire
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureUnscheduledRules(page, names) {
+  await page.getByRole('button', { name: 'Schedule' }).click();
+  await page.locator('[data-testid="schedule"]').waitFor({ state: 'visible', timeout: 15_000 });
+  const report = await page.evaluate(() => {
+    const normalise = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+    const fired = Array.from(document.querySelectorAll('[data-testid="schedule-fire"]')).map((card) => ({
+      name: normalise(card.querySelector('.fd-schedule-fire__name')?.textContent),
+      time: normalise(card.querySelector('.fd-schedule-fire__time')?.textContent),
+    }));
+    const restSection = document.querySelector('[data-testid="schedule"] section[aria-labelledby="schedule-rest-title"]');
+    const listed = restSection
+      ? Array.from(restSection.querySelectorAll('li')).map((row) => ({
+          name: normalise(row.querySelector('.fd-schedule-fire__name')?.textContent),
+          reason: normalise(row.querySelector('.fd-muted')?.textContent),
+        }))
+      : null;
+    return { fired, listed };
+  });
+  if (report.listed === null) {
+    return { pass: false, detail: 'the schedule has no “No scheduled fire” section for the rules without one' };
+  }
+  for (const name of names) {
+    const rows = report.listed.filter((row) => row.name === name);
+    if (rows.length === 0) return { pass: false, detail: `“${name}” has no scheduled fire and is not listed with the reason it has none` };
+    if (rows.some((row) => row.reason === '')) return { pass: false, detail: `“${name}” is listed under “No scheduled fire” with no reason beside it` };
+    const plotted = report.fired.filter((card) => card.name === name);
+    if (plotted.length > 0) {
+      return { pass: false, detail: `“${name}” has no scheduled fire but is plotted at “${plotted[0].time}”` };
+    }
+  }
+  return {
+    pass: true,
+    detail: `all ${names.length} rule(s) without a scheduled fire are listed with their reason and none is plotted at an hour`,
+  };
+}
+
+/**
+ * Fact: the shared-device block says what it actually lists.
+ *
+ * The block's per-device line is a count ("N rules name this device"), and a count that disagrees
+ * with the rules rendered under it is the screen lying about its own content. Measured against the
+ * fixture: one card per device more than one rule names, its stated count equal to the rules it
+ * renders and to the fixture's own count, and no card for a device only one rule names.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @param {Map<string, number>} expected label to the number of rules naming it
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureSharedDeviceCounts(page, expected) {
+  await page.getByRole('button', { name: 'Schedule' }).click();
+  await page.locator('[data-testid="schedule"]').waitFor({ state: 'visible', timeout: 15_000 });
+  const report = await page.evaluate(() => {
+    const normalise = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+    return Array.from(document.querySelectorAll('[data-testid="schedule-shared"]')).map((card) => {
+      const label = normalise(card.querySelector('h3')?.textContent);
+      const stated = normalise(card.querySelector('.fd-row .fd-muted')?.textContent);
+      const statedCount = Number.parseInt(stated, 10);
+      const rendered = card.querySelectorAll('ul li').length;
+      return { label, stated, statedCount, rendered };
+    });
+  });
+  const seen = new Set();
+  for (const card of report) {
+    seen.add(card.label);
+    if (!expected.has(card.label)) {
+      return { pass: false, detail: `the block lists “${card.label}”, which only one rule names` };
+    }
+    if (card.rendered !== expected.get(card.label)) {
+      return { pass: false, detail: `“${card.label}” renders ${card.rendered} rule(s) but the fixture gives ${expected.get(card.label)}` };
+    }
+    if (!Number.isFinite(card.statedCount) || card.statedCount !== card.rendered) {
+      return { pass: false, detail: `“${card.label}” says “${card.stated}” over ${card.rendered} rendered rule(s)` };
+    }
+  }
+  const missing = [...expected.keys()].filter((label) => !seen.has(label));
+  if (missing.length > 0) {
+    return { pass: false, detail: `the block omits “${missing[0]}”, which ${expected.get(missing[0])} rules name` };
+  }
+  return {
+    pass: true,
+    detail: `${report.length} shared device(s), each stating the number of rules it renders`,
+  };
+}
+
+/**
+ * Fact: at 390 px a refused group whose name carries a space or punctuation carries an accessible
+ * name that resolves to a real id.
+ *
+ * `aria-labelledby` is a space-separated list of ids, so binding it to the duplicated name
+ * ("Küche & Flur (Licht)") splits it into four ids that do not exist and leaves the section
+ * unnamed. The screen binds it to a position instead; this resolves every id and checks the text
+ * that comes back is the group's own heading.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureMigrationGroupNames(page) {
+  await page.getByRole('button', { name: 'Migration' }).click();
+  await page.locator('[data-testid="migration-group"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+  const report = await page.evaluate(() => {
+    const normalise = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+    return Array.from(document.querySelectorAll('[data-testid="migration-group"]')).map((section) => {
+      const labelledby = section.getAttribute('aria-labelledby') ?? '';
+      const ids = labelledby.split(/\s+/).filter(Boolean);
+      const resolved = ids.map((id) => document.getElementById(id));
+      return {
+        labelledby,
+        ids,
+        resolvedCount: resolved.filter(Boolean).length,
+        resolvedAll: ids.length > 0 && resolved.every(Boolean),
+        text: resolved.filter(Boolean).map((element) => normalise(element.textContent)).join(' '),
+        heading: normalise(section.querySelector('h2')?.textContent),
+      };
+    });
+  });
+  if (report.length === 0) return { pass: false, detail: 'the Migration screen rendered no refused-name group' };
+  const punctuated = report.filter((group) => /[\s&()[\],.;:'"!?]/.test(group.heading));
+  if (punctuated.length === 0) {
+    return { pass: false, detail: 'no refused-name group carries a name with a space or punctuation to measure' };
+  }
+  for (const group of report) {
+    if (!group.resolvedAll) {
+      return { pass: false, detail: `the group “${group.heading}” names ${group.ids.length} id(s) in aria-labelledby and only ${group.resolvedCount} resolve` };
+    }
+    const name = group.heading.replace(/[“”]/g, '').trim();
+    if (!group.text.includes(name)) {
+      return { pass: false, detail: `the group “${group.heading}” resolves to “${group.text}”, which does not carry its name` };
+    }
+  }
+  return {
+    pass: true,
+    detail: `${report.length} group(s) resolve their aria-labelledby to a real id, including ${punctuated[0].heading}`,
+  };
+}
+
+/**
+ * Fact: with nothing refused, the Migration screen says so in one line rather than looking broken.
+ *
+ * @param {import('playwright').Page} page driven page
+ * @returns {Promise<{pass: boolean, detail: string}>} the measurement
+ */
+async function measureMigrationEmptyState(page) {
+  await page.getByRole('button', { name: 'Migration' }).click();
+  await page.locator('[data-testid="migration-empty"]').waitFor({ state: 'visible', timeout: 15_000 });
+  const report = await page.evaluate(() => {
+    const slots = Array.from(document.querySelectorAll('[data-testid="migration-empty"]'));
+    const slot = slots[0];
+    const style = slot ? getComputedStyle(slot) : null;
+    const rect = slot?.getBoundingClientRect();
+    return {
+      slots: slots.length,
+      text: (slot?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      visible: Boolean(slot) && style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+      children: slot?.childElementCount ?? 0,
+      groups: document.querySelectorAll('[data-testid="migration-group"]').length,
+    };
+  });
+  if (report.slots !== 1) return { pass: false, detail: `the empty state is rendered ${report.slots} time(s), not once` };
+  if (!report.visible) return { pass: false, detail: 'the empty state has no painted area at 390 px' };
+  if (report.groups > 0) return { pass: false, detail: `the screen says nothing is refused while rendering ${report.groups} group(s)` };
+  if (report.children > 0) return { pass: false, detail: 'the empty state is not one plain line of text' };
+  if (report.text !== 'Nothing is refused. Every automation and scene the extension holds loaded.') {
+    return { pass: false, detail: `the empty state reads “${report.text}”` };
+  }
+  return { pass: true, detail: `the empty state reads “${report.text}” as one plain line with no group rendered` };
 }
 
 /**
@@ -1354,6 +1682,60 @@ async function main() {
       {
         name: 'every event automation reads one Next fire phrase, whether or not it has run',
         result: await measureEventNextFireWording(page),
+      },
+      {
+        name: 'at 390 px the Schedule screen does not overflow horizontally',
+        result: await measureNoHorizontalOverflow(page, 'Schedule', 'schedule'),
+      },
+      {
+        name: 'a rule with no scheduled fire is listed with its reason and never plotted at an hour',
+        result: await measureUnscheduledRules(page, unscheduledNames()),
+      },
+      {
+        name: 'the shared-device block states the number of rules it renders',
+        result: await measureSharedDeviceCounts(page, sharedDeviceCounts()),
+      },
+      // The Migration facts need a refusal, which exists only on the summary the extension
+      // published: republish the state with two refusals, then put the clean state back.
+      {
+        name: 'at 390 px the Migration screen does not overflow horizontally',
+        result: await (async () => {
+          await broker.publish(`${PREFIX}/state`, MIGRATION_STATE);
+          await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+          return measureNoHorizontalOverflow(page, 'Migration', 'migration');
+        })(),
+      },
+      {
+        name: 'a refused-name group whose name carries a space or punctuation carries a resolving accessible name',
+        result: await measureMigrationGroupNames(page),
+      },
+      {
+        name: 'with nothing refused the Migration screen says so in one plain line',
+        result: await (async () => {
+          await broker.publish(`${PREFIX}/state`, STATE);
+          await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+          return measureMigrationEmptyState(page);
+        })(),
+      },
+      {
+        name: 'at 390 px every interactive control on the Schedule and Migration screens is at least 44 by 44 px',
+        result: await (async () => {
+          const schedule = await measureInteractiveControls(page, 'Schedule', 'schedule');
+          const migration = await measureInteractiveControls(page, 'Migration', 'migration');
+          const missing = [schedule, migration].find((measured) => !measured.present);
+          if (missing) return { pass: false, detail: 'one of the two screens is not on the page' };
+          const small = [
+            ...schedule.small.map((control) => `Schedule: ${control.tag} “${control.text}” ${control.width}×${control.height}`),
+            ...migration.small.map((control) => `Migration: ${control.tag} “${control.text}” ${control.width}×${control.height}`),
+          ];
+          if (small.length > 0) {
+            return { pass: false, detail: `${small.length} control(s) under 44×44 px; first: ${small[0]}` };
+          }
+          return {
+            pass: true,
+            detail: `${schedule.controls} control(s) on Schedule and ${migration.controls} on Migration all reach 44×44 px`,
+          };
+        })(),
       },
     ];
     process.exitCode = report(facts);
