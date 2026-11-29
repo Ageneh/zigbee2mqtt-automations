@@ -93,7 +93,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { keepFocusAcrossBusy } from '../dialogFocus.js';
 import { readFirstRunSeen, storageOrUndefined, storeFirstRunSeen } from '../firstRun.js';
-import { blockedSentence, displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
+import { blockedSentence, displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, loadErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import AutomationDetail from './AutomationDetail.vue';
 
 const props = defineProps({
@@ -367,6 +367,29 @@ function errorSentence(automation) {
 }
 
 /**
+ * The sentence for a rule the extension refused at load, when it published one.
+ *
+ * A refusal can name two devices a friendly name picks out, or a definition key that cannot be
+ * armed. It used to reach the owner only through the Next fire tooltip, which a phone never opens.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string|undefined} the sentence, or undefined when the extension refused nothing
+ */
+function loadErrorOf(automation) {
+  return loadErrorSentence(automation.load_error);
+}
+
+/**
+ * The sentence a blocked rule shows, with the reason the extension published when it gave one.
+ *
+ * @param {Record<string, any>} automation one automation summary
+ * @returns {string} the sentence
+ */
+function blockedSentenceOf(automation) {
+  return blockedSentence(automation.last_blocked, { devices: props.devices });
+}
+
+/**
  * The row's next fire as the extension published it. The list never derives one: the engine
  * schedules in its own zone, so an instant computed in the viewer's would be a different moment.
  *
@@ -600,7 +623,13 @@ function nextFireTitle(automation) {
                      a failure: it says so here, where the columns above collapse on a phone. -->
                 <div v-else-if="automation.last_blocked" class="fd-row-sub" data-testid="last-blocked">
                   <span>Blocked {{ relative(automation.last_blocked.at, now) }}</span>
-                  <span>· {{ blockedSentence(automation.last_blocked) }}</span>
+                  <span>· {{ blockedSentenceOf(automation) }}</span>
+                </div>
+                <!-- The extension refused to arm the rule and said why. An ambiguous friendly name is
+                     refused this way, and the reason names both devices, which the Next fire tooltip
+                     is the only other place to read. -->
+                <div v-if="loadErrorOf(automation)" class="fd-note" data-testid="load-error">
+                  {{ loadErrorOf(automation) }}
                 </div>
               </td>
               <td>
@@ -659,8 +688,8 @@ function nextFireTitle(automation) {
                   <span class="fd-pill" :title="formatTime(automation.last_blocked.at, props.now)">
                     {{ relative(automation.last_blocked.at, now) }}
                   </span>
-                  <div class="fd-muted fd-truncate" :title="blockedSentence(automation.last_blocked)">
-                    {{ ' ' + blockedSentence(automation.last_blocked) }}
+                  <div class="fd-muted fd-truncate" :title="blockedSentenceOf(automation)">
+                    {{ ' ' + blockedSentenceOf(automation) }}
                   </div>
                 </template>
                 <span v-else class="fd-muted">—</span>

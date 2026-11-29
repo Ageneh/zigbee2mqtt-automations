@@ -5,7 +5,7 @@
 // The caller decides how to lay the parts out; this module decides what they say.
 
 import { SUN_CALC_VALUES, sunCalcLabel } from './definitionModel.js';
-import { displayText, durationText, formatTime, humanise } from './format.js';
+import { displayText, durationText, engineDetailText, formatTime, humanise } from './format.js';
 
 /**
  * The ids a device list knows, and the names it knows them by.
@@ -504,7 +504,9 @@ function conditionText(condition, devices) {
     const said = line(describeCondition(parsed, { devices }));
     if (said) return said;
   }
-  return humanise(detail, { devices });
+  // A prose detail is an evaluated value, so a state the device cannot report is said in the
+  // householder's words rather than printed as the engine's word beside a `not met` pill.
+  return engineDetailText(detail, { devices });
 }
 
 /**
@@ -522,7 +524,7 @@ export function describeEvent(event, { devices = [], now = Date.now() } = {}) {
     // action and an outcome class, and a URL it might have quoted never reaches the screen. Every
     // surface that shows an event also shows the automation's name beside this line.
     const message = typeof event.error === 'string' ? event.error : '';
-    return humanise(webhookFailureText(message) ?? message, { devices });
+    return engineDetailText(webhookFailureText(message) ?? message, { devices });
   }
   if (event.type === 'ran') {
     const actions = Array.isArray(event.actions) ? event.actions : [];
