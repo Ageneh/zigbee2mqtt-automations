@@ -253,13 +253,18 @@ loopback, drives it at 390 px and prints one line per fact:
 18. with nothing refused, the Migration screen says so in one plain line — "Nothing is refused.
    Every automation and scene the extension holds loaded." — and renders no group beside it;
 19. every interactive control on the Schedule and Migration screens is at least 44 by 44 px at
-   390 px.
+   390 px;
+20. a run-only link states it is view-only without costing the list its first row: the gate asks
+   the server for a grant the way the Share action does, opens that link at 320×800, and requires
+   the pill to read "view only" with the full sentence in its `title`, the first automation row to
+   sit in the top half of the viewport, and the address bar to have dropped the grant.
 
 Fact 3 reports `PENDING` while the element it measures is not in the console yet, so the gate
-starts enforcing it automatically once that package lands. The others drive the controls that
-produce their elements, so they always have something to measure and can always fail: a gate fact
-that can never fail is worse than a missing one. Any `FAIL` makes the command exit non-zero. It is
-deliberately not part of `npm test`: it opens a browser and is run by hand per wave.
+starts enforcing it automatically once that package lands. The others produce their own elements,
+by pressing the controls or by asking the server for the grant a link carries, so they always have
+something to measure and can always fail: a gate fact that can never fail is worse than a missing
+one. Any `FAIL` makes the command exit non-zero. It is deliberately not part of `npm test`: it
+opens a browser and is run by hand per wave.
 
 No dependency is added for it. `playwright` is resolved from this package when present and
 otherwise from the newest `~/.npm/_npx/*` cache entry, and the browser is the installed Google
