@@ -1096,6 +1096,15 @@ a {
   font-size: var(--fd-size-sm);
 }
 
+/* The skip link is the first tab stop, and its line box was 38 px at phone width. Its position and
+   colour live with the shell markup in App.vue; only the target size is raised here, to the same
+   44 px the other controls take on a phone. */
+.fd-skip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 /* A request failure sits above the screen's own content, so it owes the gap below it to the screen
    rather than to an inline style on the element. */
 .fd-error--spaced {
@@ -1138,6 +1147,13 @@ a {
   .fd-iconbtn {
     width: 44px;
     height: 44px;
+  }
+
+  /* The scene editor is a flex column that scrolls: a button sitting directly in it was shrunk to
+     a 20 px line once the dialog overflowed. A control a finger presses keeps its 44 px. */
+  .fd-add-entry {
+    flex: none;
+    min-height: 44px;
   }
 
   /* The row's name is the way into an automation and was a 24 px line of text. */
@@ -1245,6 +1261,14 @@ a {
      stacked blocks above it take the tighter gap, and the stats strip loses its own padding. */
   .fd-main .fd-stack {
     gap: var(--fd-3);
+  }
+
+  /* The first visit's orientation card is teaching text, and at phone width its height pushes the
+     first rule past the top half of the screen. Under the register it says the same thing and the
+     register keeps its place; a list with no register (empty, offline) has nothing to move behind,
+     so the card stays where it is there. */
+  .fd-stack:has(> .fd-register) > [data-testid="first-run"] {
+    order: 1;
   }
 
   /* At phone width the filter earns the row: it is the way to the one automation without scrolling
@@ -1503,11 +1527,20 @@ a {
   }
 
   .fd-main {
-    padding: var(--fd-2);
+    /* The tightest step: on an 800 px screen the first rule has to start in the top half, and the
+       side padding is what a thumb needs, not the top one. */
+    padding: var(--fd-1) var(--fd-2);
   }
 
   .fd-main .fd-stack {
-    gap: var(--fd-2);
+    gap: var(--fd-1);
+  }
+
+  /* The console-boundary sentence is a promise about where devices are switched, and at 320 px it
+     is three or four lines above the register — more than the register can afford. Under the rows
+     it still says the same thing on the same screen. */
+  .fd-stack:has(> .fd-register) > [data-testid="console-boundary"] {
+    order: 2;
   }
 
   /* Even compacted, the four remaining cells are 51 px wider than a 320 px phone. The scenes count

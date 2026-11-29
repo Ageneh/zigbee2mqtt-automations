@@ -470,7 +470,9 @@ export function createDetailActions({ api, props, state }) {
         // At the button rather than in the page banner: the Run section sits a screen below the top.
         // A failure the engine wrote can quote the webhook URL it called; `failureText` turns a
         // webhook failure into the console's own sentence and redacts any URL still in the text.
-        const detail = failure?.details ? `${failure.message}: ${JSON.stringify(failure.details)}` : (failure?.message ?? String(failure));
+        // The engine's sentence alone: its structured detail is an engine key, and printing it after
+        // the sentence reads like a stack trace on a screen.
+        const detail = failure?.message ?? String(failure);
         result.value = { control: 'run', place, kind: 'failed', text: `Run did not go through: ${failureText(detail, { devices: props.discovery?.devices })}` };
       })
       .finally(() => {
@@ -698,6 +700,7 @@ import {
   describeEvent,
   describeTrigger,
   eventTypeLabel,
+  redactWebhookUrls,
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
@@ -832,6 +835,19 @@ const refusedToChange = computed(() => removalRefused.value && props.canMutate !
 const removeRefusal = computed(() => (refusedToChange.value ? refusalSentence.value || props.refusal || REMOVE_REFUSAL : undefined));
 const honourConditions = ref(false);
 const showJson = ref(props.showJson);
+// The dump is the one screen that would print a webhook URL whole, id included. Every other surface
+// redacts it through `webhookTarget`, so the text of the dump is redacted the same way before it is
+// shown: the JSON stays honest about its shape, and the capability does not leave the editor field.
+const definitionJson = computed(() => redactWebhookUrls(JSON.stringify(definition.value, null, 2)));
+
+/**
+ * Show or hide the definition's JSON.
+ *
+ * @returns {void}
+ */
+function toggleJson() {
+  showJson.value = !showJson.value;
+}
 const confirmRef = ref(undefined);
 // Bumped only when the editor's rows must be re-derived from the definition the page holds. The
 // editor watches this instead of `hash`, so adopting a new hash after a conflict leaves the rows
@@ -1374,7 +1390,7 @@ onMounted(load);
       <div class="fd-row">
         <h2 class="fd-subtitle">Definition</h2>
         <span class="fd-spacer" />
-        <button v-if="!definitionWithheld" class="fd-btn fd-btn--sm fd-btn--quiet" @click="showJson = !showJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
+        <button v-if="!definitionWithheld" class="fd-btn fd-btn--sm fd-btn--quiet" @click="toggleJson">{{ showJson ? 'Hide JSON' : 'Show JSON' }}</button>
       </div>
 
       <!-- The page's copy of the definition is not the extension's current version, so its trigger
@@ -1423,7 +1439,7 @@ onMounted(load);
         </div>
       </div>
 
-      <pre v-if="showJson && !definitionWithheld" class="fd-card fd-mono fd-json">{{ JSON.stringify(definition, null, 2) }}</pre>
+      <pre v-if="showJson && !definitionWithheld" class="fd-card fd-mono fd-json" data-testid="definition-json">{{ definitionJson }}</pre>
 
       <!-- Test, Run and History are the same automation seen three ways, so they are sections of
            the Definition panel rather than panels of their own: one subject, one box. -->
