@@ -265,6 +265,31 @@ describe('SceneList', () => {
     assert.doesNotMatch(html, /<input[^>]*disabled/);
   });
 
+  // F5: entries run in the order shown and there is no reorder control, so the editor says so
+  // rather than leaving a person hunting for a button that does not exist.
+  it('says entries run in the order shown and cannot be reordered (F5)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: {
+        name: 'evening',
+        original: 'evening',
+        rows: [
+          { entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } },
+          { entity: 'lamp_kitchen', payload: { preset: 'turn_on', json: '' } },
+        ],
+      },
+    });
+    assert.match(html, /Entries run in the order shown; this editor cannot reorder them\./);
+  });
+
+  it('does not show the reorder note for a scene with a single entry (F5)', async () => {
+    const html = await render(components.SceneList, {
+      scenes: ['evening'],
+      draft: { name: 'evening', original: 'evening', rows: [{ entity: 'lamp_hall', payload: { preset: 'turn_on', json: '' } }] },
+    });
+    assert.doesNotMatch(html, /cannot reorder/);
+  });
+
   // W10b: a removed scene does not make the automations that run it fail. The action is skipped,
   // an error is recorded, and the rest of each automation still runs — so the dialog says that.
   it('says a removed scene skips one action and leaves the rest of the automation running (W10b)', async () => {

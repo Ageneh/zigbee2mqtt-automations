@@ -68,10 +68,13 @@ describe('a scene card does not call an unread scene empty', () => {
     assert.doesNotMatch(html, /could not be read/);
   });
 
-  it('offers no Run, Edit or Remove on a card whose entries are unknown', async () => {
+  it('still offers Run on a card whose entries are unknown, but not Edit or Remove', async () => {
+    // F4: Run acts on the scene as the extension holds it, so a failed entries read must not take
+    // it away — the engine would still run it. Edit and Remove act on the contents, so they wait.
     const html = await render({ scenes: SCENES, entriesState: 'failed', listState: 'ready' });
+    assert.match(html, /aria-label="Run Movie night"/, 'Run survives a failed read');
     assert.doesNotMatch(html, /aria-label="Edit Movie night"/);
-    assert.doesNotMatch(html, /aria-label="Run Movie night"/);
+    assert.doesNotMatch(html, /aria-label="Remove Movie night"/);
   });
 });
 

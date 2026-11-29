@@ -612,10 +612,17 @@ onBeforeUnmount(() => {
         <div class="fd-reg-item__head">
           <h2 class="fd-reg-item__name">{{ displayText(name) }}</h2>
           <span class="fd-spacer" />
-          <!-- The buttons act on the scene's contents, so they wait for the entries: a row with a
-               name, three buttons and nothing inside is a scene the person cannot recognise. -->
+          <!-- Run acts on the scene as the extension holds it, not on the entries this console
+               could read, so a failed read does not take it away: the engine would still run it.
+               Edit and Remove act on the contents, so they wait until the entries are known. -->
+          <button
+            v-if="entriesState !== 'loading'"
+            class="fd-btn fd-btn--sm"
+            :disabled="busy"
+            :aria-label="sceneButtonLabel('Run', name)"
+            @click="run(name)"
+          >Run</button>
           <template v-if="entriesState === 'loaded'">
-            <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Run', name)" @click="run(name)">Run</button>
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Edit', name)" @click="startEdit(name)">Edit</button>
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
@@ -714,6 +721,9 @@ onBeforeUnmount(() => {
         <p v-if="editor.original !== ''" class="fd-note" data-testid="scene-rename-note">
           A scene's name cannot change: renaming means creating a new scene and repointing every
           automation that uses it.
+        </p>
+        <p v-if="editor.rows.length > 1" class="fd-note" data-testid="scene-reorder-note">
+          Entries run in the order shown; this editor cannot reorder them.
         </p>
         <!-- Every shape the engine accepts is editable here: a device action, a nested scene, a
              webhook, and a device entry's delayed turn-off and log level. An entry this editor did
