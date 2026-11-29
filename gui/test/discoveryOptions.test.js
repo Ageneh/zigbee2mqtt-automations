@@ -39,6 +39,14 @@ describe('entityGroups', () => {
     assert.equal(option.label, 'Lamp — M');
   });
 
+  // F9: the picker's escape for a duplicated name is to type the IEEE address, so the option a
+  // person is asked to copy must carry that address next to the device it names.
+  it('names the IEEE address beside the device, so the picker’s own escape can be copied', () => {
+    const groups = entityGroups(withDevice('Lamp', { ieee_address: '0x00158d0000000003' }));
+    const option = byValue(groups[0].items).Lamp;
+    assert.equal(option.label, 'Lamp — M — 0x00158d0000000003');
+  });
+
   // FIX-08: an unsupported device is offered with a marker and cannot be picked.
   it('marks an unsupported device and makes it unselectable', () => {
     const groups = entityGroups(withDevice('Mystery', { supported: false }));

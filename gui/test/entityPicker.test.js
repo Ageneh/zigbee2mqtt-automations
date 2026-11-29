@@ -66,6 +66,23 @@ describe('EntityPicker', () => {
     assert.match(html, /matches more than one device/);
   });
 
+  // F9: the note tells the person to type the address, so both candidates' addresses are on screen.
+  it('shows each duplicate’s IEEE address beside the model', async () => {
+    const html = await render({
+      options: entityGroups({
+        reachable: true,
+        devices: [
+          { friendly_name: 'lamp_hall', model: 'LED1545G12', ieee_address: '0x001', supported: true, disabled: false },
+          { friendly_name: 'lamp_hall', model: 'TRADFRI bulb E27 WS', ieee_address: '0x003', supported: true, disabled: false },
+        ],
+        groups: [],
+        config_entities: [],
+      }),
+    });
+    assert.match(html, /0x001/);
+    assert.match(html, /0x003/);
+  });
+
   it('shows no notice when there is something to pick', async () => {
     const html = await render({
       options: entityGroups({
