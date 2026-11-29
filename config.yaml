@@ -10,7 +10,8 @@ description: >-
   event feed, and discovery. Apache-2.0; a fork of Luligu/zigbee2mqtt-automations, all credit for
   the original extension to its author.
 # The project URL the Supervisor shows. This is a `.lan` address that resolves only on the author's
-# home network; the add-on has no public installation path, so this link works only there.
+# home network, at 192.168.178.20; installing the add-on from outside that network is not supported,
+# so this link works only there.
 url: https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations
 arch:
   - amd64
