@@ -529,12 +529,15 @@ onBeforeUnmount(() => {
     <div v-else-if="showLoadingLine" class="fd-empty" data-testid="scene-list-state">Loading scenes…</div>
     <div v-else-if="showEmptyLine" class="fd-empty" data-testid="scene-list-state">No scene in scenes.yaml yet. Press “New scene” to create one.</div>
 
-    <div v-if="showScenes" class="fd-panel fd-stack">
-      <div v-for="name in scenes" :key="name" class="fd-section fd-stack" data-testid="scene-card">
-        <div class="fd-row fd-row-wrap">
-          <h2 class="fd-subtitle">{{ displayText(name) }}</h2>
+    <!-- The scenes are the same register under another lens: one sheet of rows, each scene a row
+         with its name and actions on the head line and its facts and entries beneath, separated by
+         the sheet's hairline rather than boxed in a card of its own. -->
+    <div v-if="showScenes" class="fd-register" data-testid="scene-register">
+      <div v-for="name in scenes" :key="name" class="fd-reg-item" data-testid="scene-card">
+        <div class="fd-reg-item__head">
+          <h2 class="fd-reg-item__name">{{ displayText(name) }}</h2>
           <span class="fd-spacer" />
-          <!-- The buttons act on the scene's contents, so they wait for the entries: a panel with a
+          <!-- The buttons act on the scene's contents, so they wait for the entries: a row with a
                name, three buttons and nothing inside is a scene the person cannot recognise. -->
           <template v-if="entriesState === 'loaded'">
             <button class="fd-btn fd-btn--sm" :disabled="busy" :aria-label="sceneButtonLabel('Run', name)" @click="run(name)">Run</button>
@@ -542,7 +545,7 @@ onBeforeUnmount(() => {
             <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" :aria-label="sceneButtonLabel('Remove', name)" @click="askRemove(name)">Remove</button>
           </template>
         </div>
-        <!-- Where the person pressed: the answer sits directly under the card's controls, not at the
+        <!-- Where the person pressed: the answer sits directly under the row's controls, not at the
              foot of a long entry list, so a press on Run is answered in the same view. A refusal or
              a failure is announced as an alert; a run that went through as the outcome it reports. -->
         <div
@@ -552,8 +555,8 @@ onBeforeUnmount(() => {
           data-testid="scene-run-failure"
         >{{ runProblem.message }}</div>
         <!-- The Run answer is what the person pressed the button for, so the row itself is the
-             live region: the card around it also holds the name and the entry list. -->
-        <div v-else-if="runResult && runResult.name === name" class="fd-row fd-row-wrap" data-testid="scene-run" role="status">
+             live region: the row around it also holds the name and the entry list. -->
+        <div v-else-if="runResult && runResult.name === name" class="fd-reg-row fd-reg-value" data-testid="scene-run" role="status">
           <span class="fd-pill" :class="runResult.result?.ran ? 'fd-pill--ok' : 'fd-pill--warn'">
             {{ runResult.result?.ran ? 'ran' : 'nothing ran' }}
           </span>
@@ -561,25 +564,25 @@ onBeforeUnmount(() => {
           <span v-for="(reason, index) in runReasons" :key="`sk${index}`" class="fd-muted">· {{ reason }}</span>
         </div>
         <!-- The evidence the Run toast cannot keep: the extension publishes each scene's last run
-             and last record, and the card shows them the way the automation rows do, so "did it
+             and last record, and the row shows them the way the automation rows do, so "did it
              run?" is answerable after the page is reopened, not only in the moment. -->
-        <div class="fd-row fd-row-wrap fd-muted" data-testid="scene-last-run">
-          <span>Last run</span>
+        <div class="fd-reg-row fd-reg-value" data-testid="scene-last-run">
+          <span class="fd-entry-label">Last run</span>
           <span>{{ lastRunText(sceneSummary(name)) }}</span>
         </div>
-        <div v-if="sceneSummary(name)?.last_error" class="fd-row fd-row-wrap" data-testid="scene-last-error">
+        <div v-if="sceneSummary(name)?.last_error" class="fd-reg-row fd-reg-value" data-testid="scene-last-error">
           <span class="fd-pill" :class="errorPill(sceneSummary(name))">{{ errorLabel(sceneSummary(name)) }}</span>
           <span class="fd-muted">{{ relative(sceneSummary(name).last_error.at, now) }}</span>
           <span class="fd-muted fd-truncate" :title="lastErrorSentence(sceneSummary(name), { devices: discovery?.devices })">
             {{ lastErrorSentence(sceneSummary(name), { devices: discovery?.devices }) }}
           </span>
         </div>
-        <!-- Where the person pressed: a caller who cannot remove anything is told so on this card,
+        <!-- Where the person pressed: a caller who cannot remove anything is told so on this row,
              without the destructive dialog opening first. -->
         <div v-if="removeRefusal && removeRefusal.name === name" class="fd-error" role="alert" data-testid="remove-refusal">
           {{ removeRefusal.message }}
         </div>
-        <!-- A failed read is not an empty scene. The card says which of the two it is, because a
+        <!-- A failed read is not an empty scene. The row says which of the two it is, because a
              person who reads "no entries" re-creates scenes that were never missing. -->
         <div
           v-if="entriesNote(entriesState, entriesSlow)"
@@ -589,7 +592,7 @@ onBeforeUnmount(() => {
           {{ entriesNote(entriesState, entriesSlow) }}
         </div>
         <template v-else>
-          <div v-for="(described, index) in describedEntries(name)" :key="index" class="fd-row--entry" data-testid="scene-entry">
+          <div v-for="(described, index) in describedEntries(name)" :key="index" class="fd-row--entry fd-reg-row" data-testid="scene-entry">
             <span class="fd-entry-label">Entry {{ index + 1 }}</span>
             <div>
               <span v-if="described.identifier" class="fd-mono">{{ described.identifier }}</span>

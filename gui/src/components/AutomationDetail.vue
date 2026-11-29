@@ -1265,53 +1265,63 @@ onMounted(load);
 
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
-    <!-- What the engine will do next, as the extension published it. The console never derives the
-         instant itself: the engine schedules in its own zone, so a fire computed in the viewer's
-         would be a different moment. When there is no published instant the page says why. -->
-    <div v-if="!creating" class="fd-card fd-row fd-row-wrap" data-testid="next-fire">
-      <span class="fd-label">next fire</span>
-      <template v-if="nextFire.at && nextFire.past">
-        <span class="fd-muted">{{ nextFire.stale ? 'last known: was' : 'was' }} {{ formatTime(nextFire.at, now) }}</span>
-        <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
-        <span v-if="nextFire.stale" class="fd-muted">· that time has passed and {{ staleConnectionClause(hasConnected) }}</span>
-        <template v-else>
-          <span class="fd-muted">· that time has passed on this browser's clock and the extension has published no newer one</span>
-          <span class="fd-muted">· a browser clock that runs ahead looks the same</span>
-        </template>
-      </template>
-      <template v-else-if="nextFire.at">
-        <span v-if="nextFire.stale" class="fd-muted">last known:</span>
-        <span class="fd-mono">{{ formatTime(nextFire.at, now) }}</span>
-        <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
-        <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
-        <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
-        <span v-if="shift" class="fd-muted" data-testid="shift-note">· {{ shift.sentence }}</span>
-        <span v-if="nextFire.stale" class="fd-muted">· {{ staleConnectionClause(hasConnected) }}</span>
-      </template>
-      <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
-      <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>
-      <span v-else class="fd-muted">{{ nextFire.reason }}</span>
+    <!-- The rule's facts, opened where the rule sits: rows of the register's own sheet, the same
+         labelled structure as the list above, rather than a stack of cards of their own. What the
+         engine will do next is as the extension published it. The console never derives the instant
+         itself: the engine schedules in its own zone, so a fire computed in the viewer's would be a
+         different moment. When there is no published instant the page says why. -->
+    <div v-if="!creating" class="fd-reg-sheet" data-testid="rule-facts">
+      <div class="fd-row--entry fd-reg-row" data-testid="next-fire">
+        <span class="fd-entry-label">next fire</span>
+        <div class="fd-reg-value">
+          <template v-if="nextFire.at && nextFire.past">
+            <span class="fd-muted">{{ nextFire.stale ? 'last known: was' : 'was' }} {{ formatTime(nextFire.at, now) }}</span>
+            <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+            <span v-if="nextFire.stale" class="fd-muted">· that time has passed and {{ staleConnectionClause(hasConnected) }}</span>
+            <template v-else>
+              <span class="fd-muted">· that time has passed on this browser's clock and the extension has published no newer one</span>
+              <span class="fd-muted">· a browser clock that runs ahead looks the same</span>
+            </template>
+          </template>
+          <template v-else-if="nextFire.at">
+            <span v-if="nextFire.stale" class="fd-muted">last known:</span>
+            <span class="fd-mono">{{ formatTime(nextFire.at, now) }}</span>
+            <span class="fd-muted">· {{ relative(nextFire.at, now) }}</span>
+            <span v-if="zoneLabel()" class="fd-muted">· times shown in {{ zoneLabel() }}</span>
+            <span v-if="engineZone && engineZone !== zoneLabel()" class="fd-muted" data-testid="engine-zone">· the schedule is written in {{ engineZone }}</span>
+            <span v-if="shift" class="fd-muted" data-testid="shift-note">· {{ shift.sentence }}</span>
+            <span v-if="nextFire.stale" class="fd-muted">· {{ staleConnectionClause(hasConnected) }}</span>
+          </template>
+          <span v-else-if="sunUnavailable" class="fd-muted">{{ sunUnavailable }}</span>
+          <span v-else-if="timeRefused" class="fd-muted">{{ timeRefused }}</span>
+          <span v-else class="fd-muted">{{ nextFire.reason }}</span>
+        </div>
+      </div>
+
+      <div v-if="pendingFor" class="fd-row--entry fd-reg-row" data-testid="pending-for">
+        <span class="fd-entry-label">waiting to fire</span>
+        <div class="fd-reg-value">
+          <span class="fd-mono">runs at {{ formatTime(pendingFor.fires_at) }}</span>
+          <span class="fd-muted">countdown started {{ formatTime(pendingFor.started) }}</span>
+          <span class="fd-muted">
+            · about {{ relative(pendingFor.fires_at, now) }}; the extension counts elapsed time, so a clock change does not move it
+          </span>
+        </div>
+      </div>
+
+      <!-- The last record the engine published, in the list's words. A run that skipped every action
+           records why, and this is where the owner reads it: the Run panel says only that nothing was
+           sent, so without this row the reason had nowhere to appear. -->
+      <div v-if="lastRecord" class="fd-row--entry fd-reg-row" :data-testid="lastRecord.kind === 'error' ? 'last-error' : 'last-settle'">
+        <span class="fd-entry-label">{{ lastRecord.label }}</span>
+        <div class="fd-reg-value">
+          <span class="fd-pill" :class="lastRecordPill" :title="formatTime(lastRecord.at, now)">{{ relative(lastRecord.at, now) }}</span>
+          <span>{{ lastRecord.text }}</span>
+        </div>
+      </div>
     </div>
 
-    <div v-if="pendingFor" class="fd-card fd-row fd-row-wrap" data-testid="pending-for">
-      <span class="fd-label">waiting to fire</span>
-      <span class="fd-mono">runs at {{ formatTime(pendingFor.fires_at) }}</span>
-      <span class="fd-muted">countdown started {{ formatTime(pendingFor.started) }}</span>
-      <span class="fd-muted">
-        · about {{ relative(pendingFor.fires_at, now) }}; the extension counts elapsed time, so a clock change does not move it
-      </span>
-    </div>
-
-    <!-- The last record the engine published, in the list's words. A run that skipped every action
-         records why, and this is where the owner reads it: the Run panel says only that nothing was
-         sent, so without this card the reason had nowhere to appear. -->
-    <div v-if="lastRecord" class="fd-card fd-row fd-row-wrap" :data-testid="lastRecord.kind === 'error' ? 'last-error' : 'last-settle'">
-      <span class="fd-label">{{ lastRecord.label }}</span>
-      <span class="fd-pill" :class="lastRecordPill" :title="formatTime(lastRecord.at, now)">{{ relative(lastRecord.at, now) }}</span>
-      <span>{{ lastRecord.text }}</span>
-    </div>
-
-    <div v-if="definition && !creating" class="fd-panel fd-stack">
+    <div v-if="definition && !creating" class="fd-stack" data-testid="definition">
       <div class="fd-row">
         <h2 class="fd-subtitle">Definition</h2>
         <span class="fd-spacer" />
@@ -1323,7 +1333,7 @@ onMounted(load);
            describing two versions at once, so the copy is withheld and the card says why. The
            sentence names only the disagreement: the hash covers the whole definition, so it cannot
            say which part moved or which side is newer, and the note must not pretend otherwise. -->
-      <div v-if="staleNote" class="fd-card fd-note" role="status" data-testid="definition-stale">{{ staleNote }}</div>
+      <div v-if="staleNote" class="fd-note" role="status" data-testid="definition-stale">{{ staleNote }}</div>
 
       <div v-if="!definitionWithheld" class="fd-stack">
         <div class="fd-section">
@@ -1421,10 +1431,10 @@ onMounted(load);
           <!-- Which state was tested, so a match is never bare: the engine's detail below names the
                value it compared, and this names the override the person supplied for it. -->
           <div v-if="testedStateText" class="fd-note" data-testid="tested-state">Tested with {{ testedStateText }}.</div>
-          <div v-for="trigger in testResult.triggers" :key="`tt${trigger.index}`" class="fd-card fd-mono">
+          <div v-for="trigger in testResult.triggers" :key="`tt${trigger.index}`" class="fd-reg-row fd-mono">
             [{{ kindWord(trigger.kind) }}] {{ readable(trigger.detail) }}
           </div>
-          <div v-for="condition in testResult.conditions" :key="`tc${condition.index}`" class="fd-card fd-row fd-row-wrap">
+          <div v-for="condition in testResult.conditions" :key="`tc${condition.index}`" class="fd-reg-row fd-reg-value">
             <span class="fd-pill" :class="condition.result ? 'fd-pill--ok' : 'fd-pill--warn'">
               {{ condition.result ? 'met' : 'not met' }}
             </span>

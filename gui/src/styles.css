@@ -923,6 +923,73 @@ a {
   padding: var(--fd-4) var(--fd-4) var(--fd-5);
 }
 
+/* --- the register's lenses: scenes and discovery -------------------------------------------- */
+
+/* A rule's body, opened where it sits, and a scene, a device or a group are the same register under
+   another lens: a sheet of rows separated by its hairline, not a stack of cards inside a panel. */
+.fd-reg-sheet {
+  display: flex;
+  flex-direction: column;
+}
+
+/* One hairline per row. The first row takes none, because the sheet's own top edge already holds
+   the line above it. */
+.fd-reg-row {
+  padding-top: var(--fd-2);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+.fd-reg-row:first-child {
+  border-top: 0;
+}
+
+/* A scene, a device or a group, as one row of the register. */
+.fd-reg-item {
+  padding: var(--fd-3) var(--fd-4);
+  border-bottom: var(--fd-bw) solid var(--fd-line);
+}
+
+.fd-reg-item:last-child {
+  border-bottom: 0;
+}
+
+/* The row's title line: the name at the list's own value size, and the controls that act on it. */
+.fd-reg-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--fd-1) var(--fd-3);
+  padding-bottom: var(--fd-2);
+}
+
+.fd-reg-item__name {
+  margin: 0;
+  font-size: var(--fd-size-value);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+/* A labelled line inside a register row: the entry row's two columns, with the sheet's hairline. */
+.fd-reg-line {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--fd-2) var(--fd-3);
+  align-items: baseline;
+  margin-top: var(--fd-2);
+  padding-top: var(--fd-2);
+  border-top: var(--fd-bw) solid var(--fd-line);
+}
+
+/* The value half of a labelled line: runs of text and pills that wrap instead of widening the row. */
+.fd-reg-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--fd-1) var(--fd-3);
+  min-width: 0;
+}
+
 /* One line of text. The dashed box drew a second empty state inside the panel that was already
    empty, and 4.41:1 for --fd-text-3 on --fd-surface-2 is below AA. */
 .fd-empty {
@@ -1315,6 +1382,15 @@ a {
 
   .fd-field {
     min-width: 100%;
+  }
+
+  /* A phone's label column takes the tighter step, so a value keeps the width it needs to wrap. */
+  .fd-reg-line {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+
+  .fd-reg-item {
+    padding: var(--fd-3);
   }
 }
 
