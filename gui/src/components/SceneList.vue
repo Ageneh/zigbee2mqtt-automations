@@ -101,6 +101,22 @@ export function entriesNote(state, slow = false) {
 export function sceneWriteErrorSentence(message) {
   return staleWriteRefusal(message) ? SCENE_STALE_WRITE_SENTENCE : message;
 }
+
+/**
+ * What pressing a scene's Remove does for this caller: the refusal to show on the card, or the
+ * confirmation to open. The decision lives here, beside the component and in the same exported
+ * shape `createDetailActions` gives the automation page, so a test drives the same call the button
+ * makes rather than a pre-supplied prop.
+ *
+ * @param {{canMutate?: boolean, refusal?: string, name?: string}} [target] what the console learned
+ *   about this caller, the server's refusal sentence, and the scene's name
+ * @returns {{refusal?: string, confirmation?: {name: string}}} one or the other
+ */
+export function sceneRemoveRequest({ canMutate, refusal, name } = {}) {
+  const decision = decideRemove({ canMutate, refusal });
+  if (decision.refuse) return { refusal: decision.sentence };
+  return { confirmation: { name } };
+}
 </script>
 
 <script setup>
@@ -389,14 +405,14 @@ function askRemove(name) {
   // asked what this caller may do, so the refusal lands on the scene's own card instead. A refusal
   // already standing keeps the dialog shut even when a later capabilities read failed: an
   // unanswered question is not a licence to reopen the dialog the refusal closed.
-  const decision = decideRemove({ canMutate: props.canMutate, refusal: props.refusal });
-  if (decision.refuse) {
+  const request = sceneRemoveRequest({ canMutate: props.canMutate, refusal: props.refusal, name });
+  if (request.refusal) {
     removalRefused.value = name;
-    refusalSentence.value = decision.sentence;
+    refusalSentence.value = request.refusal;
     return;
   }
   if (refusedToChange.value) return;
-  confirming.value = { name };
+  confirming.value = request.confirmation;
 }
 
 async function confirmRemove() {
