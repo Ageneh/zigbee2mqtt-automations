@@ -83,6 +83,7 @@ export function createListActions({ api, props, state }) {
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { filterAutomations, normaliseQuery } from '../automationFilter.js';
 import { keepFocusAcrossBusy } from '../dialogFocus.js';
+import { readFirstRunSeen, storageOrUndefined, storeFirstRunSeen } from '../firstRun.js';
 import { displayText, errorKind, errorLabel, errorPill, formatTime, isStaleListState, kindLabel, lastErrorSentence, nextFireView, outcomeText, passedNextFireSentence, relative, shiftNote, staleConnectionClause, zoneLabel } from '../format.js';
 import AutomationDetail from './AutomationDetail.vue';
 
@@ -174,6 +175,30 @@ const countLabel = computed(() =>
 const activeCount = computed(() => visible.value.filter((automation) => automation.active === true).length);
 
 const filterEl = ref(null);
+// The heading, so the introduction's dismiss can hand the reader on to the page it was hiding.
+const titleEl = ref(null);
+
+// The introduction above the register, shown until this browser says it was dismissed. Read once at
+// setup: a reload is what re-reads it. Where the flag lives, and why that place is safe for it, is
+// documented in `firstRun.js`.
+const firstRunSeen = ref(readFirstRunSeen(storageOrUndefined()));
+
+/**
+ * Hide the introduction for good in this browser and put focus where the reading continues.
+ *
+ * The pressed button unmounts with the introduction, and a browser whose focused element disappears
+ * drops focus to `<body>`: the heading takes it instead, which is where the eye lands next.
+ *
+ * @returns {void}
+ */
+function dismissFirstRun() {
+  firstRunSeen.value = true;
+  storeFirstRunSeen(storageOrUndefined());
+  nextTick(() => {
+    if (typeof titleEl.value?.focus === 'function') titleEl.value.focus();
+  });
+}
+
 // Each row's name button, keyed by the automation's real name. A map rather than a data attribute:
 // a name is the engine's own text and may carry bidi or control characters, which the markup must
 // not publish — the row's visible text is sanitised for exactly that reason.
@@ -403,7 +428,7 @@ function nextFireTitle(automation) {
 <template>
   <section class="fd-stack">
     <div class="fd-row fd-row-wrap">
-      <h1 class="fd-title">Automations</h1>
+      <h1 ref="titleEl" class="fd-title" tabindex="-1">Automations</h1>
       <span v-if="showCount" class="fd-pill">{{ countLabel }}</span>
       <span class="fd-spacer" />
       <!-- The filter narrows the rows and nothing else: the shell's sentences above stay as they
@@ -434,6 +459,30 @@ function nextFireTitle(automation) {
         :aria-describedby="shellExplains ? 'list-state' : undefined"
         @click="emit('create')"
       >New automation</button>
+    </div>
+
+    <!-- The first visit's orientation, above the register. A register with nothing in it gets a
+         paragraph: a person meeting an empty table has no row to learn from. A person who already
+         has automations gets one line, because they came to work, not to be taught. Dismissed for
+         good in this browser; the flag and why local storage is the safe place for it are in
+         `firstRun.js`. -->
+    <div v-if="!firstRunSeen" class="fd-panel" data-testid="first-run">
+      <p v-if="automations.length === 0" class="fd-note" data-testid="first-run-paragraph">
+        Zigbee2MQTT keeps its rules as automations. A rule listens for one thing, such as a time of
+        day, a button press or a sensor reading, and then runs its actions. A scene sets several
+        devices at once, for a room or a moment. To switch something right now, use Home Assistant:
+        this page writes the rules that switch it for you.
+      </p>
+      <p v-else class="fd-note" data-testid="first-run-line">
+        A rule reacts to one thing and runs its actions; a scene sets several devices at once.
+        Switching a device itself happens in Home Assistant.
+      </p>
+      <button
+        class="fd-btn fd-btn--sm fd-btn--quiet"
+        aria-label="Dismiss the introduction"
+        data-testid="first-run-dismiss"
+        @click="dismissFirstRun"
+      >Got it</button>
     </div>
 
     <!-- The boundary the product owes a person before they hunt for a light switch: this console
