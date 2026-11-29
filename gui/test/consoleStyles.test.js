@@ -352,6 +352,19 @@ describe('narrow screens (FIX-33)', () => {
     assert.match(narrow, /\.fd-table td:first-child\s*\{[^}]*display: block/);
   });
 
+  // The type tag had a line of its own under the status pill, 40 px of card height for one word.
+  // It sits on the card's title line now, and the status line keeps the full width.
+  it('keeps the type tag on the card title line at phone width', () => {
+    const narrow = mediaBlock(720);
+    const row = narrow.slice(narrow.indexOf('.fd-table tbody tr:not(.fd-rule-detail-row) {'));
+    assert.match(row, /display: grid/);
+    assert.match(row, /grid-template-columns: 1fr auto/);
+    assert.match(
+      row,
+      /tbody tr:not\(\.fd-rule-detail-row\) > td:nth-child\(3\)\s*\{[^}]*grid-area: 1 \/ 2/,
+    );
+  });
+
   it('pins the toast and the dialog actions at narrow widths', () => {
     const narrow = mediaBlock(720);
     assert.match(narrow, /\.fd-toast\s*\{[^}]*left: var\(--fd-4\)[^}]*right: var\(--fd-4\)/);
