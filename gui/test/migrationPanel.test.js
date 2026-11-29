@@ -47,6 +47,30 @@ const AMBIGUOUS =
 const REFUSED_AUTOMATION = { name: 'Hall light on motion', active: false, kind: 'event', entities: [], load_error: { path: 'action[0].entity', message: AMBIGUOUS } };
 const REFUSED_SCENE = { name: 'Evening', load_error: { path: 'entry[1]', message: AMBIGUOUS } };
 
+/**
+ * The engine's ambiguity sentence for a given duplicated name.
+ *
+ * @param {string} name the duplicated friendly name
+ * @returns {string} the message
+ */
+function ambiguousFor(name) {
+  return `entity #${name}# is ambiguous: 2 devices share that name (0x00158d0000000001 (LED1545G12), 0x00158d0000000003 (TRADFRI bulb E27 WS)); rename one or use its IEEE address`;
+}
+
+/**
+ * Every `aria-labelledby` value in rendered markup, resolved against the ids it names.
+ *
+ * @param {string} html rendered markup
+ * @returns {Array<{value: string, resolves: boolean}>} one entry per attribute
+ */
+function labelledby(html) {
+  const ids = new Set([...html.matchAll(/\sid="([^"]*)"/g)].map((match) => match[1]));
+  return [...html.matchAll(/aria-labelledby="([^"]*)"/g)].map((match) => ({
+    value: match[1],
+    resolves: match[1].split(/\s+/).every((token) => ids.has(token)),
+  }));
+}
+
 describe('MigrationPanel', () => {
   it('says it has not read the state yet rather than that nothing is refused', async () => {
     const html = text(await render({ loaded: false }));
@@ -89,6 +113,20 @@ describe('MigrationPanel', () => {
     // `humanise` is what every other surface uses for a path, so the screen reads `Action 1.entity`
     // rather than the engine's `action[0].entity`.
     assert.match(html, /Action 1\.entity/);
+  });
+
+  it('gives a name with a space and one with punctuation an id the section can be named by', async () => {
+    const spaced = { name: 'Kitchen light', load_error: { path: 'action[0].entity', message: ambiguousFor('Küche & Flur (Licht)') } };
+    const punctuated = { name: 'Hall light', load_error: { path: 'action[0].entity', message: ambiguousFor('Flur & Diele / Licht') } };
+    const html = text(await render({ loaded: true, automations: [spaced, punctuated], scenes: [] }));
+
+    assert.match(html, /Küche & Flur \(Licht\)/);
+    const labelled = labelledby(html);
+    assert.equal(labelled.length, 2); // one per duplicated name, both groups on screen
+    for (const entry of labelled) {
+      assert.doesNotMatch(entry.value, /\s/, `aria-labelledby "${entry.value}" must be a single id`);
+      assert.ok(entry.resolves, `aria-labelledby "${entry.value}" must name an id that exists`);
+    }
   });
 
   it('lists a refusal for another reason without a fix it does not have', async () => {

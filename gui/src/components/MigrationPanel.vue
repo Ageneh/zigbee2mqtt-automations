@@ -82,15 +82,18 @@ function otherSentence(item) {
       <template v-else>
         <p class="fd-note" data-testid="migration-summary">{{ view.summary }}</p>
 
+        <!-- The id is the group's position, never the duplicated name: `aria-labelledby` is a
+             space-separated list of ids, so a name with a space ("Küche & Flur (Licht)") would
+             split into several ids that do not exist and leave the section unnamed. -->
         <section
-          v-for="group in view.groups"
+          v-for="(group, index) in view.groups"
           :key="group.name"
           class="fd-card fd-stack fd-stack--tight"
-          :aria-labelledby="`migration-name-${group.name}`"
+          :aria-labelledby="`migration-name-${index}`"
           data-testid="migration-group"
         >
           <div class="fd-row fd-row-wrap">
-            <h2 :id="`migration-name-${group.name}`" class="fd-subtitle">“{{ displayText(group.name) }}”</h2>
+            <h2 :id="`migration-name-${index}`" class="fd-subtitle">“{{ displayText(group.name) }}”</h2>
             <span class="fd-pill fd-pill--warn">{{ group.candidates.length }} devices share this name</span>
           </div>
 
