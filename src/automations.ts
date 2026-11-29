@@ -31,7 +31,6 @@
 /* eslint-disable jsdoc/require-param-type */
 /* eslint-disable jsdoc/require-param-description */
 /* eslint-disable jsdoc/require-returns */
-/* eslint-disable import/no-duplicates */
 
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -41,7 +40,7 @@ import type Zigbee from 'zigbee2mqtt/dist/zigbee.d.ts';
 import type MQTT from 'zigbee2mqtt/dist/mqtt.d.ts';
 import type State from 'zigbee2mqtt/dist/state.d.ts';
 import type Device from 'zigbee2mqtt/dist/model/device.d.ts';
-import type Group from 'zigbee2mqtt/dist/model/device.d.ts';
+import type Group from 'zigbee2mqtt/dist/model/group.d.ts';
 import type EventBus from 'zigbee2mqtt/dist/eventBus.d.ts';
 import type Extension from 'zigbee2mqtt/dist/extension/extension.d.ts';
 import type Settings from 'zigbee2mqtt/dist/util/settings.d.ts';
@@ -68,6 +67,34 @@ function toArray<T>(item: T | T[]): T[] {
 // after 1 ms, so it has to be rejected at load time (T-42).
 function isDurationInSeconds(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+// z2m answers for an entity that is not reporting with one of these words in place of a reading.
+// Such a value is not a state a rule can compare against: a `not_equal` on it used to read as met
+// and run a rule the person did not mean, and an absent attribute read the same way.
+const UNAVAILABLE_VALUES = new Set(['unavailable', 'unknown']);
+
+/**
+ * Whether a value is z2m's word for "this entity is not reporting", rather than a reading.
+ *
+ * @param value the value read from an entity's state
+ * @returns {boolean} true for `unavailable` or `unknown`
+ */
+function isUnavailableValue(value: unknown): boolean {
+  return typeof value === 'string' && UNAVAILABLE_VALUES.has(value);
+}
+
+/**
+ * Whether a trigger's inclusion comparator names this exact value. This is the one case where an
+ * unavailable value may still fire a trigger: the owner asked for it by name.
+ *
+ * @param trigger the event trigger
+ * @param value the value that arrived
+ * @returns {boolean} true when `state`/`equal` lists the value
+ */
+function comparatorNamesValue(trigger: ConfigEventTrigger, value: unknown): boolean {
+  const equalValue = trigger.state !== undefined ? trigger.state : trigger.equal;
+  return equalValue !== undefined && toArray(equalValue).some((item) => item === value);
 }
 
 // How late the nightly reload may find a time trigger and still run it, in milliseconds. The reload
@@ -518,10 +545,11 @@ type AutomationRuntime = {
   last_blocked?: AutomationBlocked;
 };
 
-// A trigger that fired and was stopped by a condition. Only the condition's position is published:
-// the event stream keeps the engine's own detail for the history panel, and the retained state
-// carries nothing the console would have to translate.
-type AutomationBlocked = { at: string; condition_index?: number };
+// A trigger that fired and was stopped by a condition. The condition's position and, when the
+// condition failed because its entity had no reading, a plain sentence saying which case it was
+// (the entity is unavailable, or it does not report the attribute). The event stream keeps the
+// engine's own detail for the history panel.
+type AutomationBlocked = { at: string; condition_index?: number; reason?: string };
 
 // One action a run did not send, and why. A run carries every skip the way it carries every action
 // that ran: the single `last_error` record holds only the latest one, so a run with two removed
@@ -535,7 +563,10 @@ type AutomationEventRecord = {
   name: string;
   type: AutomationEventType;
   trigger?: Record<string, unknown>;
-  conditions?: Array<{ index: number; result: boolean; detail?: string }>;
+  // `detail` is the definition the engine stopped at; `reason` is the plain sentence saying why a
+  // condition with no reading failed, so the history panel can name an unavailable entity or an
+  // attribute the entity does not report instead of showing the definition alone.
+  conditions?: Array<{ index: number; result: boolean; detail?: string; reason?: string }>;
   actions?: Array<Record<string, unknown>>;
   // Every action the run skipped, in definition order. Absent when the run skipped none, so a run
   // that sent everything it had keeps the shape it always published.
@@ -818,6 +849,10 @@ class AutomationsExtension {
         if (action.entity) {
           if (!this.zigbee.resolveEntity(action.entity)) {
             this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# not found`);
+          }
+          const ambiguous = this.ambiguousEntityIssue(String(action.entity));
+          if (ambiguous !== undefined) {
+            this.logger.error(`[Scenes] Config validation error for [${key}]: ${ambiguous}`);
           }
           if (!action.payload) {
             this.logger.error(`[Scenes] Config validation error for [${key}]: entity #${action.entity}# payload not found`);
@@ -1359,6 +1394,40 @@ class AutomationsExtension {
   }
 
   /**
+   * The sentence refusing a name that more than one device or group carries, or undefined when the
+   * name is unambiguous. z2m keeps friendly names unique, but a hand-edited database or a fixture
+   * can hold two, and `resolveEntity` then silently takes the first: the rule, its row and its
+   * "Used by" list all name one string, and nothing says which physical device it switches. Refusing
+   * at load, naming every candidate, is the safe default; picking one silently is not.
+   *
+   * @param key the entity id or friendly name a definition names
+   * @returns {string | undefined} the refusal, or undefined when at most one entity has the name
+   */
+  private ambiguousEntityIssue(key: string): string | undefined {
+    const matches = this.entitiesNamed(key);
+    if (matches.length < 2) return undefined;
+    const candidates = matches.map((entity) => {
+      const model = (entity as Device).zh?.modelID;
+      return typeof model === 'string' && model.length > 0 ? `${entity.ID} (${model})` : String(entity.ID);
+    });
+    return `entity #${key}# is ambiguous: ${matches.length} devices share that name (${candidates.join(', ')}); rename one or use its IEEE address`;
+  }
+
+  /**
+   * Every device and group whose friendly name is exactly `key`.
+   *
+   * @param key the entity id or friendly name a definition names
+   * @returns {Array<Device | Group>} the entities that share that name; empty when none does
+   */
+  private entitiesNamed(key: string): Array<Device | Group> {
+    const matches: Array<Device | Group> = [];
+    for (const entity of this.zigbee.devicesAndGroupsIterator()) {
+      if (entity.name === key) matches.push(entity);
+    }
+    return matches;
+  }
+
+  /**
    * Check one automation definition without registering anything.
    * The same rules load applies, collected as a list so a caller can show every problem at once;
    * load still logs only the first one. `path` names the part of the definition that is wrong.
@@ -1446,6 +1515,11 @@ class AutomationsExtension {
         if (missing !== undefined) {
           push(path, `trigger entity #${missing}# not found`);
         }
+        // A name two devices share is refused rather than resolved to the first one silently.
+        for (const id of toArray(eventTrigger.entity)) {
+          const ambiguous = this.ambiguousEntityIssue(String(id));
+          if (ambiguous !== undefined) push(path, ambiguous);
+        }
       }
     }
     // Check actions
@@ -1471,6 +1545,10 @@ class AutomationsExtension {
       if (action.entity && !this.zigbee.resolveEntity(action.entity)) {
         push(path, `action entity #${action.entity}# not found`);
         continue;
+      }
+      if (action.entity) {
+        const ambiguous = this.ambiguousEntityIssue(String(action.entity));
+        if (ambiguous !== undefined) push(path, ambiguous);
       }
       if (action.entity && !action.payload) {
         push(path, 'action payload not defined');
@@ -1532,6 +1610,10 @@ class AutomationsExtension {
       }
       if ((condition as ConfigEntityCondition).entity && !this.zigbee.resolveEntity((condition as ConfigEntityCondition).entity)) {
         push(path, `condition entity #${(condition as ConfigEntityCondition).entity}# not found`);
+      }
+      if ((condition as ConfigEntityCondition).entity) {
+        const ambiguous = this.ambiguousEntityIssue(String((condition as ConfigEntityCondition).entity));
+        if (ambiguous !== undefined) push(path, ambiguous);
       }
       // Time conditions that cannot be parsed used to pass at run time (T-18): reject them here.
       const timeCondition = condition as ConfigTimeCondition;
@@ -1639,12 +1721,14 @@ class AutomationsExtension {
    *
    * @param name the automation's name
    * @param conditionIndex the position of the condition that did not hold, in the definition
+   * @param reason the plain sentence saying why, when the condition failed for want of a reading
    * @param at the instant of the block, shared with the event it publishes
    */
-  private recordBlocked(name: string, conditionIndex: number, at = new Date().toISOString()): void {
+  private recordBlocked(name: string, conditionIndex: number, reason?: string, at = new Date().toISOString()): void {
     if (!name) return;
     const blocked: AutomationBlocked = { at };
     if (Number.isInteger(conditionIndex)) blocked.condition_index = conditionIndex;
+    if (reason) blocked.reason = reason;
     this.runtimeOf(name).last_blocked = blocked;
   }
 
@@ -2322,6 +2406,11 @@ class AutomationsExtension {
       comparators.push({ label: `< ${below}`, matches: (candidate) => (candidate as number) < below });
     }
     if (comparators.length === 0) return { matches: false, label: 'no comparator' };
+    // An unavailable value is not a reading. Only a comparator that names it explicitly may match;
+    // `not_equal` on it used to read as met and fire the trigger.
+    if (isUnavailableValue(value) && !comparatorNamesValue(trigger, value)) {
+      return { matches: false, label: `— the entity is ${value}, so this trigger does not fire` };
+    }
     return { matches: comparators.every((comparator) => comparator.matches(value)), label: comparators.map((comparator) => comparator.label).join(' and ') };
   }
 
@@ -2439,6 +2528,23 @@ class AutomationsExtension {
     }
     const attribute = condition.attribute || 'state';
     const value = this.stateValueOf(condition.entity, attribute, overrides);
+    // No reading, no satisfied condition. An entity that is offline, and one that does not carry
+    // this attribute in its current state (a brightness a dark lamp does not publish), both leave
+    // nothing to compare. Before this, `not_equal` on either read as met and ran the rule; the two
+    // cases now fail closed and each says which it is, so the record can tell an unavailable entity
+    // from an absent attribute from a missing entity.
+    if (isUnavailableValue(value)) {
+      return {
+        result: false,
+        message: `event condition is false for entity #${condition.entity}#: it is ${value}, so attribute '${attribute}' could not be read`,
+      };
+    }
+    if (value === undefined) {
+      return {
+        result: false,
+        message: `event condition is false for entity #${condition.entity}#: it does not report attribute '${attribute}' in its current state`,
+      };
+    }
     if (condition.state !== undefined && value !== condition.state) {
       return {
         result: false,
@@ -2824,6 +2930,15 @@ class AutomationsExtension {
         this.logger.debug(`[z2auto] Trigger check [${automation.name}] no '${attribute}' change for #${configTrigger.entity}#`);
         return null;
       }
+      // An unavailable value is not a reading. Only a trigger that names it explicitly may fire on
+      // it: `not_equal` on `unavailable` used to read as met and start the automation. Returning
+      // false also cancels a pending `for` timer, since the state is no longer the one it held.
+      if (isUnavailableValue(to[attribute]) && !comparatorNamesValue(trigger, to[attribute])) {
+        this.logger.debug(
+          `[z2auto] Trigger check [${automation.name}] '${attribute}' is ${to[attribute]} for #${configTrigger.entity}#, which is not a reading, so the trigger does not fire`,
+        );
+        return false;
+      }
 
       // The comparators form one conjunction: the trigger fires when the value enters the set they
       // describe. `above` and `below` on one trigger used to cancel each other out (T-43).
@@ -2873,48 +2988,48 @@ class AutomationsExtension {
   }
 
   private checkCondition(automation: EventAutomation, condition: ConfigCondition): boolean {
+    return this.evaluateConditionForRun(automation, condition).result;
+  }
+
+  /**
+   * Evaluate a condition for a run and keep the sentence saying why it failed, so a run stopped by
+   * a condition can record that the entity was unavailable or the attribute was not there.
+   *
+   * @param automation the automation being run
+   * @param condition the condition to evaluate
+   * @returns {{result: boolean, message: string}} the verdict and the log line it produced
+   */
+  private evaluateConditionForRun(automation: EventAutomation, condition: ConfigCondition): { result: boolean; message: string } {
     let timeResult = true;
     let eventResult = true;
+    const messages: string[] = [];
 
     if ((condition as ConfigSunCondition).sun !== undefined) {
-      timeResult = this.checkSunCondition(automation, condition as ConfigSunCondition);
+      const evaluation = this.evaluateSunCondition(condition as ConfigSunCondition, automation.trigger);
+      timeResult = evaluation.result;
+      messages.push(evaluation.message);
     } else if (
       (condition as ConfigTimeCondition).after ||
       (condition as ConfigTimeCondition).before ||
       (condition as ConfigTimeCondition).between ||
       (condition as ConfigTimeCondition).weekday
     ) {
-      timeResult = this.checkTimeCondition(automation, condition as ConfigTimeCondition);
+      // An unparsable value used to be ignored, so the condition passed (T-18). It fails closed here.
+      const evaluation = this.evaluateTimeCondition(condition as ConfigTimeCondition);
+      timeResult = evaluation.result;
+      messages.push(evaluation.message);
     }
     if ((condition as ConfigEntityCondition).entity) {
-      eventResult = this.checkEntityCondition(automation, condition as ConfigEntityCondition);
+      const evaluation = this.evaluateEntityCondition(condition as ConfigEntityCondition);
+      eventResult = evaluation.result;
+      messages.push(evaluation.message);
     }
-    return timeResult && eventResult;
-  }
-
-  // Return false if condition is false
-  private checkSunCondition(automation: EventAutomation, condition: ConfigSunCondition): boolean {
-    const evaluation = this.evaluateSunCondition(condition, automation.trigger);
-    const level = evaluation.message.startsWith('config validation error') ? 'error' : 'debug';
-    this.logger[level](`[z2auto] Condition check [${automation.name}] ${evaluation.message}`);
-    return evaluation.result;
-  }
-
-  // Return false if condition is false
-  private checkTimeCondition(automation: EventAutomation, condition: ConfigTimeCondition): boolean {
-    const evaluation = this.evaluateTimeCondition(condition);
-    // An unparsable value used to be ignored, so the condition passed (T-18). It fails closed here.
-    const level = evaluation.message.startsWith('config validation error') ? 'error' : 'debug';
-    this.logger[level](`[z2auto] Condition check [${automation.name}] ${evaluation.message}`);
-    return evaluation.result;
-  }
-
-  // Return false if condition is false
-  private checkEntityCondition(automation: EventAutomation, condition: ConfigEntityCondition): boolean {
-    const evaluation = this.evaluateEntityCondition(condition);
-    const level = evaluation.message.startsWith('config validation error') ? 'error' : 'debug';
-    this.logger[level](`[z2auto] Condition check [${automation.name}] ${evaluation.message}`);
-    return evaluation.result;
+    const message = messages.join('; ');
+    if (message.length > 0) {
+      const level = message.startsWith('config validation error') ? 'error' : 'debug';
+      this.logger[level](`[z2auto] Condition check [${automation.name}] ${message}`);
+    }
+    return { result: timeResult && eventResult, message };
   }
 
   private runActions(
@@ -3402,17 +3517,18 @@ class AutomationsExtension {
 
   private runActionsWithConditions(automation: EventAutomation, conditions: ConfigCondition[], actions: ConfigAction[]): void {
     for (const [index, condition] of conditions.entries()) {
-      // this.log.warning(`runActionsWithConditions: conditon: ${this.stringify(condition)}`);
-      if (!this.checkCondition(automation, condition)) {
+      const evaluation = this.evaluateConditionForRun(automation, condition);
+      if (!evaluation.result) {
         // One instant for both records, so the summary the console reads and the event the history
-        // panel reads agree on when the trigger was stopped.
+        // panel reads agree on when the trigger was stopped. The reason rides with both, so an
+        // unavailable entity or an absent attribute is named rather than left as a bare block.
         const at = new Date().toISOString();
-        this.recordBlocked(automation.name, index, at);
+        this.recordBlocked(automation.name, index, evaluation.message, at);
         this.emitEvent({
           at,
           name: automation.name,
           type: 'conditions_failed',
-          conditions: [{ index, result: false, detail: this.stringify(condition) }],
+          conditions: [{ index, result: false, detail: this.stringify(condition), reason: evaluation.message }],
         });
         return;
       }

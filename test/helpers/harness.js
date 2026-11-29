@@ -191,6 +191,16 @@ function createHost({ entities = [], states = {}, subscribeRejects = false } = {
       for (const entity of host.byId.values()) if (entity.name === key) return entity;
       return undefined;
     },
+
+    /**
+     * Every device and group, as z2m's own iterator answers. Two entities may share a name here,
+     * which is how the duplicate-name refusal is exercised.
+     *
+     * @yields {object} one device or group
+     */
+    *devicesAndGroupsIterator() {
+      yield* host.byId.values();
+    },
   };
 
   host.mqtt = {
