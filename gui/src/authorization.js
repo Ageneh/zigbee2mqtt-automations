@@ -36,6 +36,36 @@ export function mutationRefusal({ canMutate, refusal } = {}) {
 }
 
 /**
+ * The sentence a Run control shows instead of acting, for this caller.
+ *
+ * Run is the one change a handed-over link may make, so it is gated on `canRun` rather than on
+ * `canMutate`. A server that predates `canRun` answered without it, and the mutation gate is then
+ * the only answer there is.
+ *
+ * @param {{canRun?: boolean, canMutate?: boolean, refusal?: string}} [capabilities] what the console learned about this caller
+ * @returns {string|undefined} the refusal to show, or `undefined` when the caller may run
+ */
+export function runRefusal({ canRun, canMutate, refusal } = {}) {
+  if (canRun === true) return undefined;
+  if (canRun === false) return typeof refusal === 'string' && refusal.trim() !== '' ? refusal : REMOVE_REFUSAL;
+  return mutationRefusal({ canMutate, refusal });
+}
+
+/**
+ * The statement a run-only console shows before any control is pressed.
+ *
+ * A link that can only run says so up front, so nobody presses Edit or Remove to learn that. The
+ * bare address gets no statement: it keeps its press-time refusal, exactly as before.
+ *
+ * @param {{runOnly?: boolean}} [capabilities] what the console learned about this caller
+ * @returns {string|undefined} the up-front sentence, or `undefined` when the console is not run-only
+ */
+export function viewOnlyNotice(capabilities = {}) {
+  if (capabilities?.runOnly !== true) return undefined;
+  return 'View only. This link can run automations and scenes; it cannot edit, create, delete, enable, disable, pair or save.';
+}
+
+/**
  * What pressing Remove does for this caller.
  *
  * @param {{canMutate?: boolean, refusal?: string}} [capabilities] what the console learned about this caller

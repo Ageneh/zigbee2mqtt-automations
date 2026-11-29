@@ -36,15 +36,16 @@ Only Home Assistant administrators can change anything, and the console enforces
   only. A non-administrator account does not see it.
 - **The API.** Hiding the panel is not a guard, because any container on the add-on network can call
   port 8099 directly. So every route that changes something refuses a caller that is not an
-  administrator: create, overwrite, delete, enable, disable, run and test on automations; create,
-  run and delete on scenes; open the pairing window (`permit_join`); and `reload`. The read routes
-  (`health`, `ready`, `state`, `history`, `capabilities`, the lists, discovery) and
-  `automations/validate`, which only checks a definition and writes nothing, stay open.
+  administrator, or a run-only grant for the two run routes: create, overwrite, delete, enable,
+  disable, test and run on automations; create, run and delete on scenes; open the pairing window
+  (`permit_join`); `reload`; and creating a run-only grant. The read routes (`health`, `ready`,
+  `state`, `history`, `capabilities`, the lists, discovery) and `automations/validate`, which only
+  checks a definition and writes nothing, stay open.
   `capabilities` is a read route on purpose: it answers what this caller may change, and the console
   asks it before it offers a destructive control, so the person who would be refused reads that
   where they pressed instead of after confirming a removal.
 
-A request may change something in exactly one of two ways.
+A request may change something in exactly one of three ways.
 
 1. **Home Assistant ingress.** It arrives from the Supervisor's ingress gateway (`172.30.32.2`) and
    carries `X-Remote-User-Name: <non-empty user name>` and `X-Remote-User-Is-Admin: true`. Home
@@ -56,6 +57,15 @@ A request may change something in exactly one of two ways.
    `docker run`, a local development server, a script, or a reverse proxy that authenticates its own
    users reaches the mutating routes. With no `Z2M_GUI_TOKEN` set, nothing but ingress can mutate:
    the default is to refuse.
+
+3. **A run-only grant.** An administrator creates one from the console ("Share run-only link"). The
+   grant is a token in the link, its scope is `run`, and it expires after one day. It may call
+   `POST /api/automations/<name>/run` and `POST /api/scenes/<name>/run` and nothing else: every other
+   mutating route answers `403` with _This link can only run automations and scenes — ask an
+   administrator for a link that can edit._, and an expired or unknown grant answers `403` with _This
+   link has expired or is no longer valid — ask an administrator for a new one._ Grants live in
+   memory, so restarting the add-on forgets them, and an administrator can revoke a forwarded link
+   before then (`DELETE /api/grants/:id`).
 
 Anything else gets `403` with this sentence: _This request is not allowed to change anything. Open
 the console from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer

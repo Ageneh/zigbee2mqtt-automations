@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { activeChangeSentences, activeStates, announce, announcement, sceneRunKey, sceneRunSentence } from './announce.js';
-import { api, subscribe } from './api.js';
+import { api, onGrantExpired, subscribe } from './api.js';
+import { viewOnlyNotice } from './authorization.js';
 import { keepFocusAcrossBusy } from './dialogFocus.js';
-import { displayText, engineZone, isStaleListState } from './format.js';
+import { displayText, engineZone, formatTime, isStaleListState } from './format.js';
 import AutomationDetail from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
@@ -66,6 +67,18 @@ const discovery = ref(undefined);
 // that would be refused says so where it sits instead of opening a dialog that can only end in the
 // refusal. Left `undefined` when the answer never arrives, which keeps the controls as they were.
 const capabilities = ref(undefined);
+// The run-only statement, computed from the same answer, so the reason is on screen before any
+// control is pressed. `undefined` for an administrator and for the bare address, which keeps its
+// press-time refusal.
+const viewOnly = computed(() => viewOnlyNotice(capabilities.value) !== undefined);
+const viewOnlyText = computed(() => viewOnlyNotice(capabilities.value));
+// The sentence a link that expired while the page was open shows, before anything is pressed.
+const expiredText = computed(() => (capabilities.value?.code === 'grant_expired' ? capabilities.value.refusal : undefined));
+// The run-only link an administrator just created. The token lives in this value and nowhere else:
+// it is shown once for handing over, never written to a report or a log.
+const shareLink = ref(undefined);
+const shareBusy = ref(false);
+const shareError = ref(undefined);
 const events = ref([]);
 // `undefined` until the broker has been heard from or something has failed: that first stretch is
 // loading, not offline, and the first paint already says so.
@@ -215,6 +228,50 @@ async function reload() {
   }
 }
 
+/**
+ * Create a run-only link and show it with the expiry the server chose, so the person handing it over
+ * knows how long it will work.
+ *
+ * @returns {Promise<void>} settles when the grant is on screen or the failure is
+ */
+async function shareRunOnly() {
+  shareBusy.value = true;
+  shareError.value = undefined;
+  try {
+    const grant = await api.createGrant();
+    shareLink.value = {
+      id: grant.id,
+      url: new URL(`?grant=${encodeURIComponent(grant.token)}`, document.baseURI).href,
+      expiresAt: grant.expires_at,
+    };
+  } catch (failure) {
+    shareError.value = failure.message;
+  } finally {
+    shareBusy.value = false;
+  }
+}
+
+/**
+ * Take back the run-only link this console just created, so a forwarded copy stops working before
+ * its expiry.
+ *
+ * @returns {Promise<void>} settles when the grant is gone or the failure is shown
+ */
+async function revokeShared() {
+  if (!shareLink.value) return;
+  shareBusy.value = true;
+  shareError.value = undefined;
+  try {
+    await api.revokeGrant(shareLink.value.id);
+    shareLink.value = undefined;
+    announce('Run-only link revoked.');
+  } catch (failure) {
+    shareError.value = failure.message;
+  } finally {
+    shareBusy.value = false;
+  }
+}
+
 function dismissReload() {
   reloadNote.value = undefined;
   reloadErrors.value = [];
@@ -360,6 +417,9 @@ onMounted(() => {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshClockWhenVisible);
   // `startShell` opens the live stream before it awaits the initial bodies, so a slow link resolves
   // to the loading sentence instead of "broker offline" and then "has not published".
+  // A run refused because the grant died re-asks what this page may do, so the banner and the
+  // controls correct themselves at the first refused press rather than at the next reconnect.
+  onGrantExpired(() => void shell?.loadCapabilities());
   shell = startShell({
     state,
     discovery,
@@ -379,6 +439,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   // The shell owns the stream and any pending reconnect, so one call ends both.
   shell?.dispose();
+  onGrantExpired(undefined);
   clearInterval(clockTimer);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshClockWhenVisible);
   // The view title belongs to this screen; a tab that outlives the unmount must not keep it.
@@ -423,7 +484,19 @@ onBeforeUnmount(() => {
           <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3" />
         </svg>
       </button>
-      <button class="fd-btn fd-btn--sm" :disabled="busy" :title="RELOAD_HINT" @click="reload">Reload from disk</button>
+      <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" :title="RELOAD_HINT" @click="reload">Reload from disk</button>
+      <!-- A link handed to someone else is created here, by the one caller who may change anything,
+           and its expiry is stated where the link appears. -->
+      <button
+        v-if="capabilities?.canMutate === true"
+        class="fd-btn fd-btn--sm"
+        :disabled="shareBusy"
+        data-testid="share-run-only"
+        title="Creates a link that can run automations and scenes, and nothing else, for one day."
+        @click="shareRunOnly"
+      >
+        Share run-only link
+      </button>
       <!-- The same sentence as the tooltip, in the bar: a tooltip is unreachable on touch and
            invisible to someone who never hovers, and this is the one top-bar action that can lose
            definitions. -->
@@ -462,6 +535,20 @@ onBeforeUnmount(() => {
 
     <main class="fd-main">
       <p class="fd-intro">{{ SHELL_INTRO }}</p>
+      <div v-if="viewOnly" class="fd-panel fd-panel--warn" data-testid="run-only-banner" role="status">
+        {{ viewOnlyText }}
+      </div>
+      <div v-else-if="expiredText" class="fd-panel fd-panel--warn" data-testid="grant-expired-banner" role="status">
+        {{ expiredText }}
+      </div>
+      <div v-if="shareError" class="fd-error" role="alert">{{ shareError }}</div>
+      <div v-if="shareLink" class="fd-panel" data-testid="run-only-link">
+        <div class="fd-note">Anyone with this link can run automations and scenes until {{ formatTime(shareLink.expiresAt) }}. It cannot change anything else.</div>
+        <div class="fd-row">
+          <input class="fd-input fd-input--mono" readonly :value="shareLink.url" data-testid="run-only-link-url" aria-label="Run-only link" />
+          <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="shareBusy" data-testid="revoke-run-only" @click="revokeShared">Revoke</button>
+        </div>
+      </div>
       <!-- Where the skip link lands. It sits inside `<main>` rather than on it because the shell's
            `<main>` markup is asserted verbatim elsewhere; `tabindex="-1"` takes the focus without
            putting the target in the tab order a second time. -->
@@ -495,6 +582,8 @@ onBeforeUnmount(() => {
           :stale="isStaleListState(listState)"
           :has-connected="hasConnected"
           :can-mutate="capabilities?.canMutate"
+          :can-run="capabilities?.canRun"
+          :view-only="viewOnly"
           :refusal="capabilities?.refusal"
           :reload-token="reloadToken"
           @back="back"
@@ -512,6 +601,8 @@ onBeforeUnmount(() => {
           :devices="devices"
           :now="now"
           :can-mutate="capabilities?.canMutate"
+          :can-run="capabilities?.canRun"
+          :view-only="viewOnly"
           :refusal="capabilities?.refusal"
           :names="automationNames"
           :discovery="discovery"
@@ -537,6 +628,8 @@ onBeforeUnmount(() => {
         :list-state="listState"
         :has-connected="hasConnected"
         :can-mutate="capabilities?.canMutate"
+        :can-run="capabilities?.canRun"
+        :view-only="viewOnly"
         :refusal="capabilities?.refusal"
         @changed="loadState"
       />
@@ -559,7 +652,13 @@ onBeforeUnmount(() => {
         :scenes="sceneSummaries"
         :loaded="loaded"
       />
-      <DiscoveryPanel v-else-if="view === 'discovery'" :discovery="discovery" :automations="automations" @changed="loadDiscovery" />
+      <DiscoveryPanel
+        v-else-if="view === 'discovery'"
+        :discovery="discovery"
+        :automations="automations"
+        :view-only="viewOnly"
+        @changed="loadDiscovery"
+      />
       <EventFeed v-else :events="events" :automations="automations" :devices="devices" :now="now" />
     </main>
 

@@ -2,14 +2,45 @@
 // build-time base URL.
 const base = new URL('./', document.baseURI);
 
+// A handed-over link carries its run-only grant in the query string. It is read once and sent as a
+// header on every API call, so the page never puts it in a URL the server logs and no error carries
+// it. An event stream cannot carry a header, but every event it delivers is a read.
+//
+// The token is removed from the address bar and the history entry as soon as it is read: a link
+// forwarded on, bookmarked or screenshotted must not carry the grant it was given. The path and the
+// hash stay, so a reload opens the same page.
+const grant = (() => {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const address = new URL(window.location.href);
+    const token = address.searchParams.get('grant');
+    if (token === null) return undefined;
+    address.searchParams.delete('grant');
+    window.history?.replaceState?.(null, '', `${address.pathname}${address.search}${address.hash}`);
+    return token;
+  } catch {
+    return undefined;
+  }
+})();
+
+// A refusal can tell the console its grant died while the page was open. The shell registers one
+// listener and re-asks what it may do, so the banner and the controls correct themselves at the
+// first refused press instead of at the next reconnect.
+let grantExpiredListener;
+export function onGrantExpired(listener) {
+  grantExpiredListener = listener;
+}
+
 /**
  * @param {string} path path below the app root
  * @param {RequestInit} [options] fetch options
  * @returns {Promise<unknown>} parsed JSON body
  */
 async function call(path, options = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (grant) headers['x-z2m-grant'] = grant;
   const response = await fetch(new URL(path, base), {
-    headers: { 'content-type': 'application/json' },
+    headers,
     ...options,
   });
   const text = await response.text();
@@ -21,6 +52,7 @@ async function call(path, options = {}) {
     // this code, never by the sentence, so a reconnect can only end the condition it names.
     error.code = body?.code;
     error.details = body?.details;
+    if (error.code === 'grant_expired') grantExpiredListener?.();
     throw error;
   }
   return body;
@@ -36,6 +68,12 @@ export const api = {
   // only ending is the refusal. Nothing is remembered across a page load: a token can be set or
   // removed while the console is open, and the add-on can restart.
   capabilities: () => call('api/capabilities'),
+  // A run-only grant to hand over. The answer carries the token once; the console builds the link
+  // from it and never asks for it again.
+  createGrant: () => call('api/grants', { method: 'POST', body: '{}' }),
+  // Take a grant back before it expires. The id came with the creation answer; the token is never
+  // needed here.
+  revokeGrant: (id) => call(`api/grants/${encode(id)}`, { method: 'DELETE' }),
   list: () => call('api/automations'),
   read: (name) => call(`api/automations/${encode(name)}`),
   save: (name, definition, expectedHash) =>

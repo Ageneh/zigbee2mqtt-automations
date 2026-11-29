@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -32,8 +32,28 @@ const PROXY_MARKERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'fo
 // reach from the page. A caller who reaches the API directly reads the same sentence. The two ways
 // in — Home Assistant ingress as an administrator, and the bearer token in Z2M_GUI_TOKEN (see
 // `mayMutate` below) — are developer facts and stay out of the sentence.
-const MUTATION_REFUSAL =
+export const MUTATION_REFUSAL =
   'You cannot change anything from this console — open it from the Home Assistant sidebar as an administrator.';
+
+// A handed-over link may run, and nothing else. An administrator creates the grant; it names one
+// scope and an expiry, and the server enforces both on every route rather than trusting the page.
+// The token is carried in the link and never logged, never rendered into a report, and never echoed
+// in an error.
+const GRANT_SCOPE_RUN = 'run';
+const GRANT_HEADER = 'x-z2m-grant';
+const GRANT_DEFAULT_TTL_SECONDS = 24 * 60 * 60;
+const GRANT_MIN_TTL_SECONDS = 60;
+const GRANT_MAX_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+// The two refusals a grant can meet. Each is one sentence in the reader's words, and neither names a
+// header, an environment variable or a token.
+export const RUN_ONLY_REFUSAL =
+  'This link can only run automations and scenes — ask an administrator for a link that can edit.';
+export const EXPIRED_GRANT_REFUSAL = 'This link has expired or is no longer valid — ask an administrator for a new one.';
+
+// The machine code an expired-grant refusal carries, so the console can tell it from every other
+// refusal by a stable string and re-ask what it may do. An English sentence is not a discriminator.
+const GRANT_EXPIRED_CODE = 'grant_expired';
 
 // The longest single path segment the console answers. A name it serves is a person's own, so the
 // limit is generous; it exists so an unbounded segment is refused as the client mistake it is.
@@ -65,6 +85,7 @@ class BadRequestError extends Error {
  * @property {{basePath: string, requestTimeoutMs: number, token?: string, ingressPeers?: string[]}} config service configuration
  * @property {import('./bridge.js').AutomationsBridge} bridge the MQTT bridge
  * @property {string} distDir directory holding the built frontend
+ * @property {() => number} [now] clock in epoch milliseconds, injectable so an expiry can be tested
  */
 
 /**
@@ -73,7 +94,11 @@ class BadRequestError extends Error {
  * @param {AppOptions} options wiring
  * @returns {http.Server} the server, not yet listening
  */
-export function createApp({ config, bridge, distDir }) {
+export function createApp({ config, bridge, distDir, now = Date.now }) {
+  // Live grants, keyed by the SHA-256 of their token so the plain token is never held in a map that
+  // could be printed. Each holds its expiry and the id an administrator revokes it by; an entry is
+  // dropped the first time it is met past its expiry.
+  const grants = new Map();
   const server = http.createServer((request, response) => {
     handle(request, response).catch((error) => {
       // An uncaught error's own text is for the service log. The client gets a fixed sentence, so
@@ -159,6 +184,66 @@ export function createApp({ config, bridge, distDir }) {
   }
 
   /**
+   * Whether a request changes state, and if so whether this caller may make it. An administrator
+   * may do anything. A run-only grant may call the two run routes and nothing else, and an expired
+   * or unknown grant may do nothing — both with their own sentence, so the person knows whether to
+   * ask for a different link or a new one.
+   *
+   * @param {http.IncomingMessage} request incoming request
+   * @param {URL} url parsed request URL
+   * @param {string} method HTTP method
+   * @param {string[]} segments decoded path segments below /api
+   * @returns {{allow: boolean, error?: string, code?: string}} the decision
+   */
+  function mutationDecision(request, url, method, segments) {
+    if (!isMutation(method, segments)) return { allow: true };
+    if (mayMutate(request)) return { allow: true };
+    const grant = presentedGrant(request, url);
+    if (grant === undefined) return { allow: false, error: MUTATION_REFUSAL };
+    if (!grant.valid) return { allow: false, error: EXPIRED_GRANT_REFUSAL, code: GRANT_EXPIRED_CODE };
+    if (isRunRoute(method, segments)) return { allow: true };
+    return { allow: false, error: RUN_ONLY_REFUSAL };
+  }
+
+  /**
+   * The grant this request presents, if any. The console sends it as a header on every API call;
+   * a query parameter is accepted too, so a script can call a run route with the same link.
+   *
+   * @param {http.IncomingMessage} request incoming request
+   * @param {URL} url parsed request URL
+   * @returns {{valid: boolean}|undefined} the grant, or `undefined` when none was presented
+   */
+  function presentedGrant(request, url) {
+    const header = request.headers[GRANT_HEADER];
+    const token = typeof header === 'string' && header.trim() !== '' ? header.trim() : url.searchParams.get('grant');
+    if (typeof token !== 'string' || token === '') return undefined;
+    const key = createHash('sha256').update(token).digest('hex');
+    const entry = grants.get(key);
+    if (entry === undefined) return { valid: false };
+    if (entry.expiresAt <= now()) {
+      grants.delete(key);
+      return { valid: false };
+    }
+    return { valid: true };
+  }
+
+  /**
+   * Issue a run-only grant. The token is returned once, in the creation answer; only its hash is
+   * kept, so a restart forgets it and the link refuses with the expiry sentence. The id is what an
+   * administrator revokes the grant by, so a forwarded link can be taken back before it expires.
+   *
+   * @param {number} ttlSeconds lifetime in seconds
+   * @returns {{token: string, id: string, scope: string, expires_at: string}} the grant to hand over
+   */
+  function issueGrant(ttlSeconds) {
+    const token = randomBytes(32).toString('base64url');
+    const id = randomBytes(9).toString('hex');
+    const expiresAt = now() + ttlSeconds * 1000;
+    grants.set(createHash('sha256').update(token).digest('hex'), { expiresAt, id });
+    return { token, id, scope: GRANT_SCOPE_RUN, expires_at: new Date(expiresAt).toISOString() };
+  }
+
+  /**
    * @param {http.IncomingMessage} request incoming request
    * @param {http.ServerResponse} response outgoing response
    * @param {string} route path below /api
@@ -175,10 +260,11 @@ export function createApp({ config, bridge, distDir }) {
         sendJson(response, 404, { error: 'unknown endpoint' });
         return;
       }
-      if (isMutation(method, segments) && !mayMutate(request)) {
+      const decision = mutationDecision(request, url, method, segments);
+      if (!decision.allow) {
         // Refused before the body is read, so a refused caller never reaches the bridge.
         request.resume();
-        sendJson(response, 403, { error: MUTATION_REFUSAL });
+        sendJson(response, 403, decision.code === undefined ? { error: decision.error } : { error: decision.error, code: decision.code });
         return;
       }
       if (segments[0] === 'health' && method === 'GET') {
@@ -218,13 +304,50 @@ export function createApp({ config, bridge, distDir }) {
         return;
       }
       if (segments[0] === 'capabilities' && method === 'GET') {
-        // What this caller may change, answered by the same predicate every mutating route applies,
-        // and in the words the console shows beside a control it will not offer. The console asks
-        // before it offers such a control, so the refusal lands where the person pressed instead of
-        // after they confirmed a dialog. It is a read route: a caller who may not mutate must be
-        // able to ask.
-        const canMutate = mayMutate(request);
-        sendJson(response, 200, canMutate ? { canMutate: true } : { canMutate: false, refusal: MUTATION_REFUSAL });
+        // What this caller may do, answered by the same predicate every mutating route applies, and
+        // in the words the console shows. The console asks before it offers a control, so the
+        // refusal lands where the person pressed instead of after they confirmed a dialog. It is a
+        // read route: a caller who may not mutate must be able to ask.
+        if (mayMutate(request)) {
+          sendJson(response, 200, { canMutate: true, canRun: true });
+          return;
+        }
+        const grant = presentedGrant(request, url);
+        if (grant?.valid) {
+          sendJson(response, 200, { canMutate: false, canRun: true, runOnly: true, refusal: RUN_ONLY_REFUSAL });
+          return;
+        }
+        if (grant === undefined) {
+          sendJson(response, 200, { canMutate: false, canRun: false, refusal: MUTATION_REFUSAL });
+          return;
+        }
+        // The code lets the console tell an expired link from a bare address, so it can say so up
+        // front after a mid-session expiry rather than only when a control is pressed.
+        sendJson(response, 200, { canMutate: false, canRun: false, refusal: EXPIRED_GRANT_REFUSAL, code: GRANT_EXPIRED_CODE });
+        return;
+      }
+      if (segments[0] === 'grants' && method === 'POST') {
+        // Creating a link is itself a mutation, so only an administrator reaches this: the gate
+        // above has already refused everyone else.
+        const body = await readJsonBody(request, true);
+        const ttl = body.ttl_seconds === undefined ? GRANT_DEFAULT_TTL_SECONDS : body.ttl_seconds;
+        if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < GRANT_MIN_TTL_SECONDS || ttl > GRANT_MAX_TTL_SECONDS) {
+          sendJson(response, 400, { error: `ttl_seconds must be a whole number between ${GRANT_MIN_TTL_SECONDS} and ${GRANT_MAX_TTL_SECONDS}` });
+          return;
+        }
+        sendJson(response, 201, issueGrant(ttl));
+        return;
+      }
+      if (segments[0] === 'grants' && segments.length === 2 && method === 'DELETE') {
+        // Revoking is itself a mutation, so the gate above has already refused everyone but an
+        // administrator. The token is never named here: the id is enough to find the grant.
+        const revoked = [...grants.entries()].find(([, entry]) => entry.id === segments[1]);
+        if (revoked === undefined) {
+          sendJson(response, 404, { error: 'unknown grant' });
+          return;
+        }
+        grants.delete(revoked[0]);
+        sendJson(response, 200, { revoked: true });
         return;
       }
       if (segments[0] === 'history' && method === 'GET') {
@@ -541,6 +664,19 @@ export function createApp({ config, bridge, distDir }) {
 function isMutation(method, segments) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   return !(method === 'POST' && segments.length === 2 && segments[0] === 'automations' && segments[1] === 'validate');
+}
+
+/**
+ * Whether a call is the one thing a run-only grant authorises: starting an automation or a scene.
+ * Every other route, the two run routes aside, stays an administrator's.
+ *
+ * @param {string} method HTTP method
+ * @param {string[]} segments decoded path segments below /api
+ * @returns {boolean} true for `POST /api/automations/:name/run` and `POST /api/scenes/:name/run`
+ */
+function isRunRoute(method, segments) {
+  if (method !== 'POST' || segments.length !== 3 || segments[2] !== 'run') return false;
+  return segments[0] === 'automations' || segments[0] === 'scenes';
 }
 
 /**

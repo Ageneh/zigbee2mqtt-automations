@@ -129,6 +129,10 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and a row behaves as it always
   // has rather than refusing someone who may well be an administrator.
   canMutate: { type: Boolean, default: undefined },
+  // Whether this caller may run an automation. A handed-over link may run and nothing else.
+  canRun: { type: Boolean, default: undefined },
+  // A run-only console turns its edit controls off; the shell states the reason once.
+  viewOnly: { type: Boolean, default: false },
   // The server's own sentence for that refusal, so a caller who cannot change anything reads it
   // where they pressed instead of paying a round-trip to be refused.
   refusal: { type: String, default: undefined },
@@ -496,7 +500,7 @@ function nextFireTitle(automation) {
       >Clear</button>
       <button
         class="fd-btn fd-btn--sm fd-btn--primary"
-        :disabled="!canCreate"
+        :disabled="!canCreate || viewOnly"
         :aria-describedby="shellExplains ? 'list-state' : undefined"
         @click="emit('create')"
       >New automation</button>
@@ -652,7 +656,7 @@ function nextFireTitle(automation) {
                 <button
                   class="fd-btn fd-btn--sm fd-row-toggle"
                   :aria-label="toggleLabel(automation)"
-                  :disabled="busy[automation.name] === true"
+                  :disabled="busy[automation.name] === true || viewOnly"
                   @click="pressToggle(automation)"
                 >{{ toggleVerb(automation) }}</button>
                 <!-- Where the person pressed: a refusal from the console's capabilities answer, or
@@ -729,6 +733,8 @@ function nextFireTitle(automation) {
                   :stale="stale"
                   :has-connected="hasConnected"
                   :can-mutate="canMutate"
+                  :can-run="canRun"
+                  :view-only="viewOnly"
                   :refusal="refusal"
                   :reload-token="reloadToken"
                   @back="collapse"

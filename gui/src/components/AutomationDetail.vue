@@ -1,7 +1,7 @@
 <script>
 import { nextTick as nextTickForScroll } from 'vue';
 import { beginEditing, duplicateName } from '../editorState.js';
-import { mutationRefusal, removeRequest } from '../authorization.js';
+import { mutationRefusal, removeRequest, runRefusal } from '../authorization.js';
 import { definitionStaleness } from '../format.js';
 import { rememberSaved, resolveConflict, saveDefinition, takeSaved } from '../saveFlow.js';
 import {
@@ -446,7 +446,7 @@ export function createDetailActions({ api, props, state }) {
    * @returns {Promise<void>|undefined} the request, or undefined when the caller was refused
    */
   function run(place = 'header') {
-    const refusal = mutationRefusal({ canMutate: props.canMutate, refusal: props.refusal });
+    const refusal = runRefusal({ canRun: props.canRun, canMutate: props.canMutate, refusal: props.refusal });
     if (refusal !== undefined) {
       result.value = { control: 'run', place, kind: 'refused', text: refusal };
       return undefined;
@@ -775,6 +775,12 @@ const props = defineProps({
   // reconnect. `undefined` means the question has not been answered, and the page behaves as it
   // always has rather than refusing someone who may well be an administrator.
   canMutate: { type: Boolean, default: undefined },
+  // Whether this caller may start the automation. A handed-over link may run and nothing else, so
+  // Run is gated on this rather than on `canMutate`. `undefined` keeps the old mutation gate.
+  canRun: { type: Boolean, default: undefined },
+  // A run-only console turns its edit controls off instead of refusing them one by one; the shell
+  // states the reason once, above the page.
+  viewOnly: { type: Boolean, default: false },
   // The sentence the server refuses a change with, as the capabilities answer carried it, so the
   // refusal shown before the dialog and the one a refused request would send are one wording.
   refusal: { type: String, default: '' },
@@ -833,7 +839,10 @@ const removalRefused = ref(Boolean(props.refusedRemoval));
 const refusalSentence = ref(props.refusedRemoval);
 const refusedToChange = computed(() => removalRefused.value && props.canMutate !== true);
 const removeRefusal = computed(() => (refusedToChange.value ? refusalSentence.value || props.refusal || REMOVE_REFUSAL : undefined));
-const honourConditions = ref(false);
+// Run honours the automation's own conditions unless the person running it says otherwise: a rule
+// written to water only when the soil is dry must not water because someone pressed Run. Unchecking
+// the box below is the deliberate "run anyway", and a run-only console is not offered that choice.
+const honourConditions = ref(true);
 const showJson = ref(props.showJson);
 // The dump is the one screen that would print a webhook URL whole, id included. Every other surface
 // redacts it through `webhookTarget`, so the text of the dump is redacted the same way before it is
@@ -1288,16 +1297,16 @@ onMounted(load);
       <button class="fd-btn fd-btn--sm" @click="emit('back')">← All automations</button>
       <div class="fd-spacer" />
       <template v-if="!creating">
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="toggle">
+        <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" @click="toggle">
           {{ active ? 'Disable' : 'Enable' }}
         </button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test('header')">Test</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" @click="test('header')">Test</button>
         <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run('header')">
           Run now
         </button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="startEditing">Edit</button>
-        <button class="fd-btn fd-btn--sm" :disabled="busy" @click="duplicate">Duplicate</button>
-        <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy" @click="askRemove">Remove</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" @click="startEditing">Edit</button>
+        <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" @click="duplicate">Duplicate</button>
+        <button class="fd-btn fd-btn--sm fd-btn--danger" :disabled="busy || viewOnly" @click="askRemove">Remove</button>
       </template>
     </div>
 
@@ -1454,7 +1463,7 @@ onMounted(load);
           <h3 class="fd-subtitle">Test</h3>
           <span class="fd-spacer" />
           <span class="fd-note">Evaluates the trigger and every condition. Runs nothing.</span>
-          <button class="fd-btn fd-btn--sm" :disabled="busy" @click="test('panel')">Test</button>
+          <button class="fd-btn fd-btn--sm" :disabled="busy || viewOnly" @click="test('panel')">Test</button>
         </div>
         <!-- The answer to this button, beside it. The header's Test sits two screens up, so its own
              press is answered there and never here. -->
@@ -1518,7 +1527,7 @@ onMounted(load);
         <div class="fd-row">
           <h3 class="fd-subtitle">Run</h3>
           <span class="fd-spacer" />
-          <label class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
+          <label v-if="!viewOnly" class="fd-note"><input v-model="honourConditions" type="checkbox" /> honour conditions</label>
           <button class="fd-btn fd-btn--sm" :disabled="busy || !active" :title="runBlocked" @click="run('panel')">Run now</button>
         </div>
         <!-- The answer to this button, beside it. A refused run, or one the console could not send,

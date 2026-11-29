@@ -23,6 +23,9 @@ const props = defineProps({
   // their published `entities`, so nothing new is requested and a save, removal or enable that
   // changes those entities re-renders the mapping with no reload.
   automations: { type: Array, default: undefined },
+  // A run-only console cannot pair: opening the pairing window is a change, and the shell has
+  // already said so above the page.
+  viewOnly: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['changed']);
@@ -155,6 +158,10 @@ function usersOf(device) {
       <button class="fd-btn fd-btn--sm" :disabled="busy" @click="refresh">Refresh</button>
     </div>
 
+    <p class="fd-note" data-testid="discovery-scope">
+      This console manages automations and scenes; it does not read or toggle device state — change a device in Home Assistant or Zigbee2MQTT.
+    </p>
+
     <div v-if="error" class="fd-error" role="alert">{{ error }}</div>
 
     <div v-if="discovery?.rejections?.length" class="fd-panel fd-panel--warn" data-testid="discovery-rejections" role="alert">
@@ -192,7 +199,7 @@ function usersOf(device) {
         <button
           class="fd-btn fd-btn--sm fd-btn--primary"
           data-testid="pairing-open"
-          :disabled="busy || !reachable || permitActive"
+          :disabled="busy || viewOnly || !reachable || permitActive"
           :title="!connected ? 'The broker is not connected' : !reachable ? 'Zigbee2MQTT is not answering' : ''"
           @click="openPairing"
         >
@@ -201,7 +208,7 @@ function usersOf(device) {
         <button
           class="fd-btn fd-btn--sm fd-btn--danger"
           data-testid="pairing-close"
-          :disabled="busy || !reachable || !permitActive"
+          :disabled="busy || viewOnly || !reachable || !permitActive"
           @click="closePairing"
         >
           Close now
