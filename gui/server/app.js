@@ -676,6 +676,12 @@ const CLIENT_MISTAKES = [
   { pattern: /^request payload must be a JSON object$/, status: 400 },
   { pattern: /^validation failed: /, status: 400 },
   { pattern: /^unknown op /, status: 400 },
+  // The rest of the engine's `invalid_definition` sentences. The wire carries the sentence and no
+  // code, so the shapes the engine can use are named here: a scene or entry the caller wrote and the
+  // engine refused is the caller's mistake, not a bad gateway.
+  { pattern: /^entries must be a non-empty array$/, status: 400 },
+  { pattern: /^entry \d+ /, status: 400 },
+  { pattern: /^scene inclusion cycle /, status: 400 },
   // The definition moved between the read and the write: the caller's copy is stale, not the
   // gateway broken. The console's own conflict path reads this sentence and offers both recoveries.
   { pattern: /^definition changed since it was read$/, status: 409 },

@@ -365,6 +365,40 @@ describe('service', () => {
     }
   });
 
+  // The engine refuses a scene the caller's own definition cannot use with its own sentence. The
+  // console reported that as the gateway's 502, so a person's cycle was blamed on the server.
+  it('answers 400 with the engine sentence when the scene definition is refused', async () => {
+    const sentence = 'scene inclusion cycle #Evening# -> #Cycle B# -> #Evening#';
+    stub.refusals.set('scene_save', sentence);
+    try {
+      const response = await fetch(`${origin}/api/scenes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Evening', entries: [{ scene: 'Cycle B' }] }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error, sentence);
+    } finally {
+      stub.refusals.delete('scene_save');
+    }
+  });
+
+  it('answers 400 with the engine sentence when a scene entry is refused', async () => {
+    const sentence = 'entry 0 entity #lamp_hall# not found';
+    stub.refusals.set('scene_save', sentence);
+    try {
+      const response = await fetch(`${origin}/api/scenes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Evening', entries: [{ entity: 'lamp_hall', payload: 'turn_on' }] }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error, sentence);
+    } finally {
+      stub.refusals.delete('scene_save');
+    }
+  });
+
   it('turns an extension error response into a 502 with its details', async () => {
     stub.fail.add('read');
     try {
