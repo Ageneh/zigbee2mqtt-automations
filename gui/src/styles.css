@@ -1384,6 +1384,30 @@ a {
     text-align: left;
   }
 
+  /* The type tag had a line of its own under the status pill, 40 px of card height for one word.
+     Two columns put it beside the name as a badge, and the status line keeps the full width for
+     the toggle and the sentence a refused or failed write shows. The open rule's row is left out:
+     its one cell is the whole card, as it was before. */
+  .fd-table tbody tr:not(.fd-rule-detail-row) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: var(--fd-2);
+    align-items: center;
+  }
+
+  .fd-table tbody tr:not(.fd-rule-detail-row) > td:first-child {
+    grid-area: 1 / 1;
+  }
+
+  .fd-table tbody tr:not(.fd-rule-detail-row) > td:nth-child(2) {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  .fd-table tbody tr:not(.fd-rule-detail-row) > td:nth-child(3) {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+
   .fd-table th:nth-child(5),
   .fd-table td:nth-child(5) {
     display: none;
