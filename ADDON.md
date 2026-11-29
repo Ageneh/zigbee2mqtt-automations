@@ -68,6 +68,20 @@ Assistant ingress is the only way in.
 container defaults: `Z2M_GUI_BIND=0.0.0.0`, `Z2M_GUI_PORT=8099`, `Z2M_GUI_CONFIG_DIR=/data`. An
 empty optional value leaves the service's own default in place.
 
+## What `/data` holds
+
+The console's configuration directory is `/data` in the add-on. Two files can live there:
+
+| File           | Written by    | Holds                                                                                                                                  |
+| -------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `options.json` | Supervisor    | The add-on options above, in the JSON shape the Supervisor writes.                                                                     |
+| `gui.json`     | you, optional | The same settings as the environment variables (`port`, `bind`, `basePath`, `mqtt`, …); the console reads it when a variable is unset. |
+
+That is the whole of the console's own state. **`automations.yaml`, `scenes.yaml` and
+`automations-once.yaml` are not here.** They live in zigbee2mqtt's own data directory, because the
+console only sends MQTT operations and the extension writes the files. Back those up from
+zigbee2mqtt, not from the console's `/data`.
+
 ## Health and readiness
 
 The console answers two status routes, and they mean different things.

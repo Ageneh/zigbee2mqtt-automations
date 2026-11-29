@@ -22,13 +22,12 @@ The Home Assistant add-on for the web console is public: add `https://forgejo.bu
 - Support suncalc automations like sunset, sunrise and others at a specified location and altitude;
 - Provides comprehensive logging within the zigbee2mqtt logging system for triggers, conditions and actions;
 - Performs thorough validation of the automation configuration file for errors (errors are logged at loading time and the erroneous automation is discarded);
-- Error messages and execution notifications can be displayed as pop-up messages in frontend.
 - User can filter automation events in the frontend by entering [z2auto] in the 'Filter by text' field.
 - An automations can be manually triggered by publishing a message to mqtt.
 
 ## Scenes
 
-- Provides comprehensive logging within the zigbee2mqtt logging system;
+- Logs scene loading and validation under [Scenes]; running a scene logs under [z2auto].
 - A scene can be executed by an automation.
 - A scene can be manually executed by publishing a message to mqtt.
 
@@ -53,6 +52,12 @@ Any trigger can start the automation while conditions must all be true for the a
 # What is a scene
 
 A scene consists of one or more actions (scenes can be nested).
+
+# What z2auto does not do
+
+- **The console does not switch devices.** It writes, tests and runs automations and scenes; it has no control that turns a light, a plug or a cover on or off. To switch something now, use the device's control in Home Assistant. The extension does switch devices, but only by publishing the payloads your automations define.
+- **Nothing watches the configuration files.** `automations.yaml` and `scenes.yaml` are read at start and on reload. Editing one by hand while zigbee2mqtt runs has no effect until you reload ([see below](#how-to-reload-the-automations-when-the-file-automationsyaml-has-been-modified)).
+- **No Home Assistant token is held anywhere.** The extension talks to MQTT, and to a Home Assistant webhook only when an automation carries a `webhook` action. It cannot read Home Assistant state, call its services or control its devices; Home Assistant owns all of that.
 
 # How to install
 
@@ -123,7 +128,7 @@ _One automation in full. The automation is read as prose rather than JSON, and T
 ![The scenes page listing three scenes and the entries each one holds](docs/screenshots/03-scenes.png)
 _Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
 
-![The discovery page: eight paired devices, each with the automations that use it, above the pairing panel and the group list](docs/screenshots/04-discovery-nothing-paired.png)
+![The discovery page: eight paired devices, each with the automations that use it, above the pairing panel and the group list](docs/screenshots/04-discovery.png)
 _Discovery. Each device reports the automations that reference it, so a light's users are visible before anything is changed; the pairing panel sits above the device, group and scene lists._
 
 ![The automations list at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
@@ -169,6 +174,9 @@ _The same list at 390 px. The next fire, last run and last record move into the 
     sun:                  ## Values: sunset, sunrise
     offset?:              ## Number: signed minutes from the sun event; negative is before it. Default: 0
     after?:               ## Values: true or false. Default: true (true: from the sun event until midnight, false: from midnight until the sun event)
+    latitude?:            ## Numeric latitude for this condition's own sun lookup (otherwise the coordinates of a sun trigger in the same automation are used)
+    longitude?:           ## Numeric longitude for this condition's own sun lookup
+    elevation?:           ## Numeric elevation in meters. Default: 0
   action:
     entity:               ## Name of the entity (device or group friendly name) to send the payload to
     payload:              ## Values: turn_on, turn_off, toggle or any supported attributes in an object or indented on the next rows
@@ -279,7 +287,7 @@ condition:
   offset: -30
 ```
 
-A sun condition has no date, so it is judged within the day: `after: true` (the default) holds from the sun event until midnight, and `after: false` holds from midnight until the sun event. `offset` moves the moment earlier or later, in signed minutes, and `sun` is `sunset` or `sunrise`.
+A sun condition has no date, so it is judged within the day: `after: true` (the default) holds from the sun event until midnight, and `after: false` holds from midnight until the sun event. `offset` moves the moment earlier or later, in signed minutes, and `sun` is `sunset` or `sunrise`. A sun condition takes its own `latitude`, `longitude` and `elevation`; without them it uses the coordinates of a sun trigger in the same automation, and with neither it is false and says so.
 
 # Event condition examples:
 
@@ -309,6 +317,8 @@ condition:
   - entity: Is night
     state: OFF
 ```
+
+An entity condition fails closed: an entity that is `unavailable` or `unknown`, or one that does not report the attribute in its current state, leaves nothing to compare and the condition is false. A `not_equal` on such a reading is false too, not met. The event record says which case it was, so a rule that stopped on a missing reading is not mistaken for one whose condition simply did not hold.
 
 # Time and event condition examples:
 
