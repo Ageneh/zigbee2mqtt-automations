@@ -19,6 +19,7 @@ import {
   viewChangeClears,
 } from './shellState.js';
 import { applyTheme, nextTheme, readStoredTheme, storeTheme } from './theme.js';
+import { BASE_TITLE, viewTitle } from './titles.js';
 
 // Bound rather than written into the template: a literal `src="./..."` is treated by the Vue
 // compiler as an asset import, while a runtime string stays a plain relative URL, which is what
@@ -265,6 +266,14 @@ watch(view, (next) => {
   if (SCREEN_LABELS[next]) announce(`${SCREEN_LABELS[next]} screen.`);
 });
 
+// The browser tab names the view, so several open consoles — and a screen reader's tab list — can
+// be told apart. The title follows the view and the create page, and the base title comes back when
+// the console unmounts so it does not outlive the screen that set it.
+function applyTitle() {
+  if (typeof document !== 'undefined') document.title = viewTitle(view.value, creating.value);
+}
+watch([view, creating], applyTitle);
+
 // Reload disables its own button while the request runs, which drops the keyboard to `<body>`; the
 // watcher in `dialogFocus.js` puts it back when the button is enabled again.
 keepFocusAcrossBusy(busy);
@@ -319,6 +328,7 @@ watch(state, (next) => {
 onMounted(() => {
   theme.value = readStoredTheme(storageOrUndefined());
   applyTheme(document.documentElement, theme.value);
+  applyTitle();
   clockTimer = setInterval(refreshClock, CLOCK_TICK_MS);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshClockWhenVisible);
   // `startShell` opens the live stream before it awaits the initial bodies, so a slow link resolves
@@ -343,11 +353,17 @@ onBeforeUnmount(() => {
   shell?.dispose();
   clearInterval(clockTimer);
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshClockWhenVisible);
+  // The view title belongs to this screen; a tab that outlives the unmount must not keep it.
+  if (typeof document !== 'undefined') document.title = BASE_TITLE;
 });
 </script>
 
 <template>
   <div class="fd-shell">
+    <!-- First in the document and invisible until focused: a keyboard user reaches the content
+         without tabbing through the lens bar on every screen. It is the one link that skips the
+         navigation, so it sits ahead of the top bar rather than after it. -->
+    <a class="fd-skip" href="#main-content" data-testid="skip-link">Skip to content</a>
     <!-- The shell's own live region: a state change that arrives from the extension is spoken here,
          because the row that changed is not where the keyboard necessarily is. Polite, so it waits
          for whatever the person is reading instead of interrupting it. -->
@@ -408,6 +424,10 @@ onBeforeUnmount(() => {
 
     <main class="fd-main">
       <p class="fd-intro">{{ SHELL_INTRO }}</p>
+      <!-- Where the skip link lands. It sits inside `<main>` rather than on it because the shell's
+           `<main>` markup is asserted verbatim elsewhere; `tabindex="-1"` takes the focus without
+           putting the target in the tab order a second time. -->
+      <div id="main-content" class="fd-skip-target" tabindex="-1"></div>
       <div v-if="error" class="fd-error fd-error--spaced" role="alert">{{ error }}</div>
       <div v-if="liveError" class="fd-error fd-error--spaced" role="alert">{{ liveError }}</div>
 
@@ -518,3 +538,33 @@ onBeforeUnmount(() => {
     </footer>
   </div>
 </template>
+
+<style>
+/* The skip link and its landing point. They live with the shell markup they belong to; the rest of
+   the console's styles are in styles.css. */
+.fd-skip {
+  position: fixed;
+  top: var(--fd-2);
+  left: var(--fd-2);
+  z-index: 40;
+  padding: var(--fd-2) var(--fd-4);
+  border: var(--fd-bw) solid var(--fd-control-line);
+  border-radius: var(--fd-r-control);
+  background: var(--fd-surface-3);
+  color: var(--fd-text);
+  /* Out of the viewport until a keyboard reaches it, and fixed rather than in-flow so the shell's
+     four-row grid keeps its rows. */
+  transform: translateY(-200%);
+}
+
+.fd-skip:focus {
+  transform: none;
+  box-shadow: var(--fd-focus-ring);
+}
+
+/* The landing point is a position, not a control: a focus ring around an empty box would read as a
+   mystery rather than as the place the skip moved to. */
+.fd-skip-target:focus {
+  outline: none;
+}
+</style>
