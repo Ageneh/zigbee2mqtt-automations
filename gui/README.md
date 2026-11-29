@@ -221,7 +221,23 @@ loopback, drives it at 390 px and prints one line per fact:
    entrance;
 10. at 390×844 and 320×800 the first automation row is inside the top half of the viewport;
 11. the status strip fits its viewport at 390 and 320 px with no horizontal overflow;
-12. every event automation reads one Next fire phrase, whether or not it has run.
+12. every event automation reads one Next fire phrase, whether or not it has run;
+13. the Schedule screen fits 390 px: neither the document nor the section scrolls sideways, and no
+   element inside the section reaches past the viewport edge;
+14. a rule with no scheduled fire is listed under "No scheduled fire" with the reason it has none,
+   and no fire card plots it at an hour;
+15. the shared-device block states the number of rules it renders, for every device more than one
+   rule names, and that number matches the rules the card shows and the fixture's own count, with
+   no card for a device only one rule names;
+16. the Migration screen fits 390 px the same way, with nothing scrolling sideways or reaching past
+   the viewport edge;
+17. a refused-name group whose name carries a space or punctuation carries an accessible name:
+   every id in its `aria-labelledby` resolves to a real element, and the text that comes back is
+   the group's own heading;
+18. with nothing refused, the Migration screen says so in one plain line — "Nothing is refused.
+   Every automation and scene the extension holds loaded." — and renders no group beside it;
+19. every interactive control on the Schedule and Migration screens is at least 44 by 44 px at
+   390 px.
 
 Fact 3 reports `PENDING` while the element it measures is not in the console yet, so the gate
 starts enforcing it automatically once that package lands. The others drive the controls that
