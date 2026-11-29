@@ -10,7 +10,7 @@ The branding comes from `branding/m1-hex-bulb/export/` at the repository root an
 `gui/public/branding/`, because the built app cannot reach outside its own root. Every reference to
 it is relative, so the console keeps its logo, wordmark and favicon when served under a prefix.
 
-Versions: the add-on follows the project version (`3.0.1`) rather than a line of its own, so the
+Versions: the add-on follows the project version (`4.0.0`) rather than a line of its own, so the
 Supervisor shows the same version the extension does. The console package keeps its own (`0.1.0`).
 
 ## How it fits together
@@ -104,7 +104,8 @@ and after every reconnect, so a control can refuse where the person pressed inst
 dialog that ends in a `403`. Nothing is remembered across a page load, and a read that fails keeps the
 last answer: an unanswered re-check is not permission.
 
-Two things authorize a request, and nothing else does:
+Two things authorize a change to anything, and a run-only grant authorizes the two run routes;
+nothing else does:
 
 1. **Home Assistant ingress.** The request comes from an address in `Z2M_GUI_INGRESS_PEERS` (default
    `172.30.32.2`, the Supervisor) and carries `X-Remote-User-Name: <user>` and
@@ -120,9 +121,8 @@ cannot attach a token, so to use the UI put a reverse proxy in front that authen
 and adds that header. There is no loopback opt-out: a switch that turns the check off is one
 misconfiguration away from an open console.
 
-A refused request gets `403` and: "This request is not allowed to change anything. Open the console
-from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer <token>" with
-the token set in Z2M_GUI_TOKEN."
+A refused request gets `403` and: "You cannot change anything from this console — open it from the
+Home Assistant sidebar as an administrator."
 
 ## Home Assistant add-on
 
@@ -170,8 +170,8 @@ that packaging it needed no rewrite:
   extension holds. Removal checks what the caller may change before it opens its confirmation.
   The action editor offers a webhook action: the URL, an optional JSON payload, the method and a
   timeout. It labels the URL as a Home Assistant webhook and says that Home Assistant owns whatever
-  the webhook switches on. A failed webhook names the automation and says the webhook did not
-  answer, and shows the URL's host with a shortened path rather than the whole URL.
+  the webhook switches on. A failed webhook names the action and says the webhook did not answer,
+  with the outcome, and never prints the URL.
 - **Scenes** — list, run, create, edit, remove. A scene's run names every entry it skipped, in the
   same words as the automation page.
 - **Discovery** — the devices and groups zigbee2mqtt reports, with their usable attributes, the
@@ -187,8 +187,9 @@ that packaging it needed no rewrite:
   result, which stays until you dismiss it.
 
 The shell is the same on every screen: a top bar carrying the wordmark, the broker connection and
-the theme switch; a left navigation with the four screens; and a status bar naming the broker, the
-base topic, the device, automation and scene counts, and whether the state on screen is live. Dark
+the theme switch; a lens bar of six screens — Rules, Scenes, Schedule, Events, Migration and
+Discovery — above the page; and a status bar naming the broker, the base topic, the device,
+automation and scene counts, and whether the state on screen is live. Dark
 is the default theme; the switch in the top bar selects light, and the choice is remembered in the
 browser. Every colour lives in `src/styles/tokens.css`, and `npm test` fails when another file names
 one.
