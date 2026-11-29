@@ -122,20 +122,20 @@ Operations: `list`, `read`, `validate`, `save`, `remove`, `enable`, `disable`, `
 
 Captures of the console running against a local broker carrying one fixture network: twelve automations and three scenes published by the extension, and eight devices and one group reported by zigbee2mqtt on its bridge topics.
 
-![The automations list: twelve automations with their active state, trigger type, next fire, last run and the latest error or note](docs/screenshots/01-automations-list.png)
-_The automations list. Each row carries the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber._
+![The rules screen: a lens bar of Rules, Scenes, Schedule, Events, Migration and Discovery above a register of twelve automations, each row carrying the entities it uses, its active state, trigger type, next fire, last run and latest error or note](docs/screenshots/01-automations-list.png)
+_The rules screen. The console is one register read through the lens bar: Rules, Scenes, Schedule, Events, Migration and Discovery. Each row carries the entities it uses, its active state, the trigger type, the next fire the extension published, the last run and the latest record: a failed action in red, a trigger the clock carried past in amber. The strip along the bottom names the broker, the base topic, the device, automation and scene counts and whether the state is live._
 
-![The detail page of one automation, with its trigger, condition, action, test and run panels and its history](docs/screenshots/02-automation-detail.png)
-_One automation in full. The automation is read as prose rather than JSON, and Test, Run now and History sit below it, so what the engine will do next and what it did last are on the same page._
+![One automation opened under its own row: the definition read as prose with its trigger, condition and action, then the Test, Run and History panels](docs/screenshots/02-automation-detail.png)
+_One automation in full. The rule opens where it sits in the register rather than on a page of its own: its definition is read as prose, and Test, Run now and History follow, so what the engine will do next and what it did last are on the same page._
 
-![The scenes page listing three scenes and the entries each one holds](docs/screenshots/03-scenes.png)
-_Scenes. A scene's entries are named device by device, which is what a run sends and what a run reports skipping._
+![The scenes screen: three scenes, evening, morning and away, each with its last run and its entries named device by device](docs/screenshots/03-scenes.png)
+_Scenes. Each card names its last run and lists its entries device by device, which is what a run sends and what a run reports skipping._
 
-![The discovery page: eight paired devices, each with the automations that use it, above the pairing panel and the group list](docs/screenshots/04-discovery.png)
-_Discovery. Each device reports the automations that reference it, so a light's users are visible before anything is changed; the pairing panel sits above the device, group and scene lists._
+![The discovery screen: a pairing panel, then eight paired devices each with its capability pills and the automations that use it, then the network's one group and its Zigbee2MQTT scenes](docs/screenshots/04-discovery.png)
+_Discovery. Each device reports the automations that reference it, so a light's users are visible before anything is changed; the pairing panel sits above the device list, and the group and Zigbee2MQTT scene lists follow it._
 
-![The automations list at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
-_The same list at 390 px. The next fire, last run and last record move into the row itself instead of being dropped, which is the width someone holds while standing in front of the light that did not come on._
+![The rules register at a phone's width, where each row folds its columns into lines of text](docs/screenshots/05-automations-narrow.png)
+_The same register at 390 px. Each row folds its columns into lines: the entities, the next fire, the last run and the latest record sit in the row itself instead of being dropped, which is the width someone holds while standing in front of the light that did not come on._
 
 # Config file automations.yaml:
 
