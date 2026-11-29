@@ -9,6 +9,8 @@ description: >-
   scenes and devices, an editor for every trigger, condition and action the engine runs, a live
   event feed, and discovery. Apache-2.0; a fork of Luligu/zigbee2mqtt-automations, all credit for
   the original extension to its author.
+# The project URL the Supervisor shows. This is a `.lan` address that resolves only on the author's
+# home network; the add-on has no public installation path, so this link works only there.
 url: https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations
 arch:
   - amd64
