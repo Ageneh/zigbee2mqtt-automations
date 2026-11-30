@@ -1770,3 +1770,90 @@ describe('AutomationDetail — the result region sits where the person pressed',
     assert.doesNotMatch(html, /data-testid="run-write-result"/);
   });
 });
+
+describe('AutomationDetail — the last run it shows', () => {
+  const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+  const START = '2026-11-17T06:00:00.000Z';
+
+  /**
+   * The last-run row's markup, cut before the next record row.
+   *
+   * @param {string} html rendered page markup
+   * @returns {string} the row, from its test id to the next row's
+   */
+  function lastRunRow(html) {
+    const start = html.indexOf('data-testid="last-run"');
+    assert.notEqual(start, -1, 'the last-run row is rendered');
+    const ends = ['last-error', 'last-blocked', 'last-settle', 'definition']
+      .map((id) => html.indexOf(`data-testid="${id}"`, start + 1))
+      .filter((index) => index !== -1);
+    return html.slice(start, Math.min(...ends));
+  }
+
+  it('says a rule has not run since the extension started when the state carries the start instant', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      summary: { name: 'Hall', active: true },
+      loadedAt: START,
+      now: NOW,
+    });
+    assert.match(html, /<span class="fd-entry-label">last run<\/span>/);
+    assert.match(lastRunRow(html), /not run since the extension started/);
+  });
+
+  it('reads a run as the list does: the relative stamp and the outcome', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      summary: { name: 'Hall', active: true, last_run: { at: '2026-11-17T11:48:00.000Z', outcome: 'ran' } },
+      loadedAt: START,
+      now: NOW,
+    });
+    assert.match(lastRunRow(html), /12 min ago/);
+    assert.match(lastRunRow(html), /· ran/);
+    assert.doesNotMatch(html, /not run since the extension started/);
+  });
+
+  it('keeps the em dash without a start instant', async () => {
+    const html = await render(components.AutomationDetail, {
+      name: 'Hall',
+      summary: { name: 'Hall', active: true },
+      now: NOW,
+    });
+    assert.match(lastRunRow(html), /—/);
+    assert.doesNotMatch(html, /not run since the extension started/);
+  });
+
+  it('keeps a blocked rule’s own record, and keeps the sentence out of it', async () => {
+    const summary = { name: 'gate', active: true, last_blocked: { at: '2026-11-17T11:40:00.000Z', condition_index: 0 } };
+    const withStart = await render(components.AutomationDetail, {
+      name: 'gate',
+      summary,
+      loadedAt: START,
+      now: NOW,
+    });
+    assert.match(withStart, /data-testid="last-blocked"/);
+    // The block keeps its own row; the sentence lives only in the last-run row above it.
+    const blockedRow = withStart.slice(
+      withStart.indexOf('data-testid="last-blocked"'),
+      withStart.indexOf('data-testid="definition"'),
+    );
+    assert.match(blockedRow, /Blocked/);
+    assert.doesNotMatch(blockedRow, /not run since the extension started/);
+    assert.match(lastRunRow(withStart), /not run since the extension started/);
+  });
+});
+
+describe('AutomationDetail — a create opened inactive', () => {
+  it('seeds the create page inactive and the save keeps it inactive', async () => {
+    assert.equal(firstSave.CREATE_INACTIVE_DEFINITION.active, false);
+    const built = buildDefinition(seedEditor(firstSave.CREATE_INACTIVE_DEFINITION));
+    assert.equal(built.active, false);
+
+    const html = await render(components.AutomationDetail, {
+      name: '',
+      seedDefinition: firstSave.CREATE_INACTIVE_DEFINITION,
+    });
+    assert.match(html, /New automation/);
+    assert.match(html, /This automation is inactive; saving keeps it inactive\./);
+  });
+});

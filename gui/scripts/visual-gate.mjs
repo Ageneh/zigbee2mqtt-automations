@@ -153,6 +153,7 @@ const LONG_AUTOMATION_NAME =
 // Plausible retained state: one row per fact the list can show, including the last error the
 // humanisation check reads.
 export const STATE = {
+  loaded_at: '2026-11-17T06:00:00.000Z',
   automations: [
     {
       name: 'Hall light on motion',

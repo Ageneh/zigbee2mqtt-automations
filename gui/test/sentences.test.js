@@ -113,7 +113,7 @@ describe('disabled and failed come from the published state, and a guess says so
     assert.doesNotMatch(html, />\s*failed\s*</);
     assert.match(html, /fd-pill--crit[^>]*>\s*not armed\s*</);
     assert.equal(
-      text(html).match(/next fire (.*?) Definition/)?.[1],
+      text(html).match(/next fire (.*?) last run/)?.[1],
       'Not armed: it is disabled in its definition, or the extension rejected it when it loaded it. Open Edit to see which.',
     );
     assert.doesNotMatch(html, /not the definition the extension holds/);

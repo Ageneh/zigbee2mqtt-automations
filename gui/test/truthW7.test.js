@@ -66,7 +66,7 @@ const ONE_SHOT_SENTENCE =
 describe('objection 4: a spent one-shot is not a sun event that does not occur', () => {
   it('says the automation already ran, not that the sun does not reach sunset', async () => {
     const html = await render(components.AutomationDetail, { name: 'once_sun', summary: SPENT_SUN_ONCE, definition: SUN_DEFINITION, now: SUMMER });
-    assert.equal(text(html).match(/next fire (.*?) Definition/)?.[1], ONE_SHOT_SENTENCE);
+    assert.equal(text(html).match(/next fire (.*?) last run/)?.[1], ONE_SHOT_SENTENCE);
     assert.doesNotMatch(html, /does not reach/);
   });
 
@@ -81,7 +81,7 @@ describe('objection 4: a spent one-shot is not a sun event that does not occur',
       now: winter,
     });
     assert.equal(
-      text(html).match(/next fire (.*?) Definition/)?.[1],
+      text(html).match(/next fire (.*?) last run/)?.[1],
       'The extension published no next fire for the “nadir” trigger at 51.5, -0.12 and no reason for it; the sun event may not occur there today.',
     );
   });
@@ -114,7 +114,7 @@ describe('objection 5: the one-shot sentence says what the console knows, not wh
       definition: { execute_once: true, trigger: [{ entity: ['button_a', 'button_b'], action: 'single' }], action: [LAMP] },
       now: SUMMER,
     });
-    assert.equal(text(html).match(/next fire (.*?) Definition/)?.[1], ONE_SHOT_SENTENCE);
+    assert.equal(text(html).match(/next fire (.*?) last run/)?.[1], ONE_SHOT_SENTENCE);
   });
 
   it('does not promise a spent one-shot will fire: the row says "on event", not "when triggered"', async () => {

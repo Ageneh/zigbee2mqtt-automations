@@ -5,7 +5,7 @@ import { api, onGrantExpired, subscribe } from './api.js';
 import { viewOnlyNotice } from './authorization.js';
 import { keepFocusAcrossBusy } from './dialogFocus.js';
 import { displayText, engineZone, formatTime, isStaleListState } from './format.js';
-import AutomationDetail from './components/AutomationDetail.vue';
+import AutomationDetail, { CREATE_INACTIVE_DEFINITION } from './components/AutomationDetail.vue';
 import AutomationList from './components/AutomationList.vue';
 import DiscoveryPanel from './components/DiscoveryPanel.vue';
 import EventFeed from './components/EventFeed.vue';
@@ -293,10 +293,12 @@ function clearTransientOnViewChange() {
   if (clears.clearLiveError) liveError.value = undefined;
 }
 
-function openCreate() {
+function openCreate(request) {
   selected.value = '';
   creating.value = true;
-  createSeed.value = undefined;
+  // A create asked for inactive opens the blank definition seeded with `active: false`; every
+  // other way in starts blank.
+  createSeed.value = request?.inactive === true ? { name: '', definition: CREATE_INACTIVE_DEFINITION } : undefined;
   expandName.value = undefined;
 }
 
@@ -592,6 +594,7 @@ onBeforeUnmount(() => {
           :discovery="discovery"
           :scene-names="scenes"
           :engine-zone="engineZoneName"
+          :loaded-at="state?.loaded_at"
           :stale="isStaleListState(listState)"
           :has-connected="hasConnected"
           :can-mutate="capabilities?.canMutate"
@@ -621,6 +624,7 @@ onBeforeUnmount(() => {
           :discovery="discovery"
           :scene-names="scenes"
           :engine-zone="engineZoneName"
+          :loaded-at="state?.loaded_at"
           :stale="isStaleListState(listState)"
           :reload-token="reloadToken"
           :expand="expandName"

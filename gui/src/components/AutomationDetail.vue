@@ -30,6 +30,9 @@ export const ACTION_REQUIRED_MESSAGE = NO_ACTION_MESSAGE;
 // refuses, so an untouched first save would fail on it as well as on the trigger.
 export const BLANK_DEFINITION = { trigger: [{}], action: [{ payload: 'turn_on' }] };
 
+// The definition the list's "Start inactive" create opens with: the blank one, created inactive.
+export const CREATE_INACTIVE_DEFINITION = { ...BLANK_DEFINITION, active: false };
+
 // Re-exported for the tests, which drive the decisions from the component module.
 export { actionTargetMessage, firstActionWithoutTarget, triggerCriterionMessage };
 
@@ -704,11 +707,14 @@ import {
   sunEventUnavailable,
 } from '../describe.js';
 import { triggerKindOf } from '../definitionModel.js';
-import { blockedSentence, displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
+import { blockedSentence, displayText, engineAcceptsTime, entityLabel, errorIsCurrent, errorKind, errorLabel, errorPill, failureText, formatTime, kindLabel, nextFireView, outcomeText, recordFollowsPress, relative, settleText, shiftNote, staleConnectionClause, staleWriteRefusal, STALE_WRITE_SENTENCE, zoneLabel } from '../format.js';
 import { REMOVE_REFUSAL } from '../authorization.js';
 import { CONFLICT_MESSAGE } from '../saveFlow.js';
 import { enterDialog, keepFocusAcrossBusy, trapTab as trapTabIn } from '../dialogFocus.js';
 import DefinitionEditor from './DefinitionEditor.vue';
+
+// The sentence a rule with no run since the extension started shows, in the page's own words.
+const NOT_RUN_SINCE_START = 'not run since the extension started';
 
 const props = defineProps({
   name: { type: String, default: '' },
@@ -726,6 +732,9 @@ const props = defineProps({
   // The zone the engine's schedule is written in, from the retained state. Empty when the extension
   // has not published one (an older extension).
   engineZone: { type: String, default: '' },
+  // The instant the extension started, as it publishes it. A rule with no run since then says so
+  // instead of showing an em dash; absent, the dash is the only honest reading.
+  loadedAt: { type: String, default: undefined },
   // Bumped by the console after a reload from disk: the open automation is then re-read, so the
   // page never shows a definition that is no longer on disk.
   reloadToken: { type: Number, default: 0 },
@@ -1379,6 +1388,20 @@ onMounted(load);
           <span class="fd-muted">
             · about {{ relative(pendingFor.fires_at, now) }}; the extension counts elapsed time, so a clock change does not move it
           </span>
+        </div>
+      </div>
+
+      <!-- When the rule last ran, in the list's words. A rule the extension has not seen run since
+           it started says that; one whose state carries no start instant keeps the em dash. -->
+      <div class="fd-row--entry fd-reg-row" data-testid="last-run">
+        <span class="fd-entry-label">last run</span>
+        <div class="fd-reg-value">
+          <template v-if="summary?.last_run?.at">
+            <span>{{ relative(summary.last_run.at, now) }}</span>
+            <span v-if="summary.last_run.outcome">· {{ outcomeText(summary.last_run.outcome) }}</span>
+          </template>
+          <span v-else-if="loadedAt" class="fd-muted">{{ NOT_RUN_SINCE_START }}</span>
+          <span v-else class="fd-muted">—</span>
         </div>
       </div>
 

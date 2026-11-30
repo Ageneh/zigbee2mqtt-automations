@@ -156,6 +156,9 @@ const props = defineProps({
   // A rule the register should open on arrival — the one just created — so the save lands on the
   // row that now holds it rather than a collapsed list.
   expand: { type: String, default: undefined },
+  // The instant the extension started, as it publishes it. A rule with no run since then says so
+  // instead of showing an em dash; absent, the dash is the only honest reading.
+  loadedAt: { type: String, default: undefined },
 });
 
 const emit = defineEmits(['open', 'create', 'focus-restored', 'changed', 'created', 'duplicate', 'expanded', 'toggle-requested']);
@@ -174,6 +177,23 @@ const state = computed(() => {
 // one line above, so the button points at that sentence instead of repeating it.
 const canCreate = computed(() => state.value === 'ready' || state.value === 'empty');
 const shellExplains = computed(() => state.value === 'waiting' || state.value === 'stale');
+
+// The sentence a rule with no run since the extension started shows, in the list's own words.
+const NOT_RUN_SINCE_START = 'not run since the extension started';
+
+// Whether the create opens the editor seeded inactive. The console unmounts this list when the
+// create page opens (App renders the detail instead), so the mode returns to off on every return;
+// there is nothing to reset with a watcher.
+const startInactive = ref(false);
+
+/**
+ * Ask the shell to open a create page, inactive when the modifier is ticked.
+ *
+ * @returns {void}
+ */
+function requestCreate() {
+  emit('create', startInactive.value ? { inactive: true } : undefined);
+}
 
 // The count is a fact about a list the console holds. Before the extension has published there is
 // no number to show, and a `0` beside "has not published yet" reads as "there are none".
@@ -498,12 +518,21 @@ function nextFireTitle(automation) {
         aria-label="Clear the filter"
         @click="clearFilter"
       >Clear</button>
+      <!-- The mode is part of the action: ticking the box renames the button to what it will do,
+           and the press carries the choice into the create page. Both are disabled together,
+           because they are one action. -->
+      <label class="fd-create-modifier fd-note">
+        <input v-model="startInactive" class="fd-check" type="checkbox" :disabled="!canCreate || viewOnly" />
+        Start inactive
+      </label>
       <button
         class="fd-btn fd-btn--sm fd-btn--primary"
         :disabled="!canCreate || viewOnly"
-        :aria-describedby="shellExplains ? 'list-state' : undefined"
-        @click="emit('create')"
-      >New automation</button>
+        :aria-describedby="shellExplains ? 'list-state create-mode' : 'create-mode'"
+        @click="requestCreate"
+      >{{ startInactive ? 'New inactive automation' : 'New automation' }}</button>
+      <!-- Nothing is written until Save, so the control never claims an automation exists. -->
+      <span id="create-mode" class="fd-sr-only">Nothing is saved until you press Save on the create page.</span>
     </div>
 
     <!-- The first visit's orientation, above the register. A register with nothing in it gets a
@@ -622,9 +651,14 @@ function nextFireTitle(automation) {
                   <span>Next fire</span>
                   <span>{{ nextFireText(automation) }}</span>
                   <span v-if="zoneLabel()" class="fd-muted">{{ zoneLabel() }}</span>
-                  <span>· Last run</span>
-                  <span>{{ relative(automation.last_run?.at, now) }}</span>
-                  <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+                  <!-- One span so the label and the sentence reach the DOM text and the
+                       accessibility tree together; the other states keep the label and value apart. -->
+                  <span v-if="!automation.last_run?.at && loadedAt">· Last run: {{ NOT_RUN_SINCE_START }}</span>
+                  <template v-else>
+                    <span>· Last run</span>
+                    <span>{{ relative(automation.last_run?.at, now) }}</span>
+                    <span v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+                  </template>
                 </div>
                 <!-- The record's class decides its wording: a failure reads as an error, a late or
                      missed trigger reads as what happened. Below 900 px this line is the only place
@@ -682,8 +716,11 @@ function nextFireTitle(automation) {
                 <span v-else class="fd-muted">{{ nextFireText(automation) }}</span>
               </td>
               <td class="fd-value" :title="formatTime(automation.last_run?.at, props.now)">
-                {{ relative(automation.last_run?.at, now) }}
-                <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+                <span v-if="!automation.last_run?.at && loadedAt" class="fd-muted">{{ NOT_RUN_SINCE_START }}</span>
+                <template v-else>
+                  {{ relative(automation.last_run?.at, now) }}
+                  <span class="fd-muted" v-if="automation.last_run?.outcome">· {{ outcomeText(automation.last_run.outcome) }}</span>
+                </template>
               </td>
               <td>
                 <span
@@ -731,6 +768,7 @@ function nextFireTitle(automation) {
                   :summary="automation"
                   :engine-zone="engineZone"
                   :stale="stale"
+                  :loaded-at="loadedAt"
                   :has-connected="hasConnected"
                   :can-mutate="canMutate"
                   :can-run="canRun"
@@ -753,3 +791,28 @@ function nextFireTitle(automation) {
     </template>
   </section>
 </template>
+
+<style>
+/* The tick and its label are one pointer target; at phone width it grows to 44 px so the target
+   meets the touch rule without changing the control's look. */
+.fd-create-modifier {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fd-2);
+  min-height: var(--fd-ctl-h-sm);
+  cursor: pointer;
+}
+
+/* A custom checkbox does not dim on its own, so the pair reads as one unavailable action when the
+   caller may not create. */
+.fd-create-modifier:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .fd-create-modifier {
+    min-height: 44px;
+  }
+}
+</style>

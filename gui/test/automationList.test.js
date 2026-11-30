@@ -77,7 +77,7 @@ describe('AutomationList', () => {
     // Disabled, and pointing at the shell's sentence rather than repeating it.
     const waiting = await render(components.AutomationList, { automations: [], listState: 'waiting' });
     assert.match(waiting, /<button[^>]*disabled[^>]*>New automation/);
-    assert.match(waiting, /aria-describedby="list-state"/);
+    assert.match(waiting, /aria-describedby="list-state create-mode"/);
     assert.doesNotMatch(waiting, /Check that the extension is installed/);
 
     for (const listState of ['ready', 'empty']) {
@@ -86,7 +86,10 @@ describe('AutomationList', () => {
         listState,
       });
       assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>New automation/);
-      assert.doesNotMatch(html, /aria-describedby/);
+      // The shell has nothing to explain in these states, so the button points only at the
+      // create page's own sentence.
+      assert.match(html, /aria-describedby="create-mode"/);
+      assert.doesNotMatch(html, /aria-describedby="[^"]*list-state/);
     }
 
     // The other states where the console cannot save either.
@@ -877,5 +880,96 @@ describe('a toggle carries the row hash and refuses a stale one (F4)', () => {
       kind: 'failure',
       message: 'Not changed: the rule was edited elsewhere since this page loaded it. Reload, then try again.',
     });
+  });
+});
+
+describe('AutomationList — creating inactive, and a rule that has not run since start', () => {
+  // The fixed clock and the two rows these checks read. A rule with no run and a state that carries
+  // the extension's start instant reads the sentence; without that instant it keeps the em dash.
+  const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+  const START = '2026-11-17T06:00:00.000Z';
+  const NO_RUN = { name: 'desk lamp', active: true, kind: 'time', next_fire: '2026-11-17T12:47:00.000Z', last_run: null, entities: [] };
+
+  /**
+   * The row's first sub-line, which carries next fire and last run.
+   *
+   * @param {string} html rendered markup
+   * @returns {string} the sub-line's markup
+   */
+  function timeSubLine(html) {
+    const lines = html.match(/<div class="fd-row-sub"[^>]*>[\s\S]*?<\/div>/g) ?? [];
+    return lines.find((line) => line.includes('Next fire')) ?? '';
+  }
+
+  it('renders the Start inactive modifier before the primary button', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', active: true, kind: 'event' }],
+      listState: 'ready',
+    });
+    const label = html.match(/<label class="fd-create-modifier fd-note">[\s\S]*?<\/label>/);
+    assert.ok(label, 'the modifier is a label around the checkbox');
+    assert.match(label[0], /<input[^>]*class="fd-check"[^>]*type="checkbox"/);
+    assert.match(label[0], />\s*Start inactive\s*</);
+    assert.match(html, /id="create-mode"[^>]*>Nothing is saved until you press Save on the create page\./);
+    assert.match(html, /<button[^>]*fd-btn--primary[^>]*>New automation</);
+  });
+
+  it('disables the modifier and the primary button together when the caller may not create', async () => {
+    for (const props of [{ viewOnly: true }, { listState: 'offline' }]) {
+      const html = await render(components.AutomationList, {
+        automations: [{ name: 'evening lights', active: true, kind: 'event' }],
+        listState: 'ready',
+        ...props,
+      });
+      const label = html.match(/<label class="fd-create-modifier fd-note">[\s\S]*?<\/label>/);
+      assert.ok(label, 'the modifier is rendered');
+      assert.match(label[0], /<input[^>]*disabled/, 'the checkbox is disabled with the button');
+      assert.match(html, /<button[^>]*disabled[^>]*>New automation/, 'the button is disabled with the checkbox');
+    }
+  });
+
+  it('says a rule has not run since the extension started, in the cell and in the sub-line', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [NO_RUN],
+      listState: 'ready',
+      now: NOW,
+      loadedAt: START,
+    });
+    // The sentence appears twice: the Last run cell and the phone sub-line.
+    assert.equal((html.match(/not run since the extension started/g) ?? []).length, 2);
+    assert.match(html, /<span class="fd-muted">not run since the extension started<\/span>/);
+    assert.match(timeSubLine(html), /<span>· Last run: not run since the extension started<\/span>/);
+  });
+
+  it('keeps the em dash when the state carries no start instant', async () => {
+    const html = await render(components.AutomationList, {
+      automations: [NO_RUN],
+      listState: 'ready',
+      now: NOW,
+    });
+    assert.doesNotMatch(html, /not run since the extension started/);
+    // The Last run cell is the second value cell and reads the dash; its title is the dash too.
+    assert.match(html, /<td class="fd-value" title="—">/);
+    assert.match(timeSubLine(html), /<span>· Last run<\/span><span>—<\/span>/);
+  });
+
+  it('keeps a run’s relative stamp and outcome, and a blocked row’s reading', async () => {
+    const ran = await render(components.AutomationList, {
+      automations: [{ name: 'evening lights', active: true, kind: 'event', next_fire: null, last_run: { at: '2026-11-17T11:48:00.000Z', outcome: 'ran' } }],
+      listState: 'ready',
+      now: NOW,
+      loadedAt: START,
+    });
+    assert.match(ran, /12 min ago\s*<span class="fd-muted">· ran<\/span>/);
+    assert.doesNotMatch(ran, /not run since the extension started/);
+
+    const blocked = await render(components.AutomationList, {
+      automations: [{ name: 'gate', active: true, kind: 'event', next_fire: null, last_run: null, last_blocked: { at: '2026-11-17T11:40:00.000Z', condition_index: 0 } }],
+      listState: 'ready',
+      now: NOW,
+      loadedAt: START,
+    });
+    assert.match(blocked, /data-testid="last-blocked"/);
+    assert.match(blocked, /Blocked/);
   });
 });
