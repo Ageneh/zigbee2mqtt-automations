@@ -11,6 +11,8 @@ import { AutomationsBridge } from '../server/bridge.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '..', 'dist');
 const BASE_TOPIC = 'zigbee2mqtt';
+// Mirrors COALESCE_MS in gui/server/app.js: the window a burst is collapsed into one send.
+const COALESCE_MS = 100;
 
 /**
  * Start an in-process broker and return its URL and a stop function.
@@ -151,10 +153,30 @@ async function openStream(origin, controller) {
     return predicate(frames);
   };
 
+  // Resolve once no new frame of `type` has arrived for `quietMs`, so an assertion runs on a
+  // settled stream rather than on the instant the first matching frame appeared.
+  const settle = async (type, quietMs = 250, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    let count = frames.filter((frame) => frame.type === type).length;
+    let quietSince = Date.now();
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const now = frames.filter((frame) => frame.type === type).length;
+      if (now !== count) {
+        count = now;
+        quietSince = Date.now();
+      } else if (Date.now() - quietSince >= quietMs) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   return {
     frames,
     bytes: () => total,
     wait,
+    settle,
     close: () => controller.abort(),
   };
 }
@@ -231,20 +253,40 @@ describe('event stream', () => {
     try {
       assert.equal(await stream.wait((frames) => frames.some((frame) => frame.type === 'state')), true);
       const before = stream.frames.filter((frame) => frame.type === 'state').length;
+      const newest = makeState(50).automations[0].last_run;
+      const started = Date.now();
       // Fifty publishes in one tick, each carrying a different marker. Fifty whole-state bodies a
       // second is what made the console stutter; one per window is enough to keep it current.
       for (let marker = 1; marker <= 50; marker += 1) stub.publish('state', makeState(marker));
+      // The send is scheduled, so on a loaded machine the burst can straddle a coalescing window and
+      // land as more than one send, the first carrying a state from the middle of the burst. Assert
+      // on convergence instead of on a fixed sleep: the newest publish must arrive, and soon — a
+      // flush that stalls seconds is a regression the old 400 ms window caught by accident.
       assert.equal(
-        await stream.wait((frames) => frames.filter((frame) => frame.type === 'state').length > before),
+        await stream.wait(
+          (frames) => frames.some((frame) => frame.type === 'state' && frame.data.automations[0].last_run === newest),
+          5000,
+        ),
         true,
-        'no state was sent at all',
+        'the newest state of the burst was not sent within 5 s',
       );
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      // Settle before counting: a regression that replays a stale body after the newest one would
+      // otherwise slip past a snapshot taken the instant the newest frame appeared.
+      assert.equal(await stream.settle('state'), true);
       const sent = stream.frames.filter((frame) => frame.type === 'state').slice(before);
       assert.ok(sent.length >= 1);
-      assert.ok(sent.length < 25, `a burst of 50 publishes produced ${sent.length} state sends`);
+      // The contract is one send per coalescing window, so the send count is bounded by how long
+      // the burst took to cross the socket, not by a fixed budget a slow machine would break.
+      const spanMs = Date.now() - started;
+      const windows = Math.ceil(spanMs / COALESCE_MS) + 2;
+      assert.ok(sent.length <= windows, `a burst of 50 publishes over ${spanMs} ms produced ${sent.length} state sends`);
       // The newest state must not be dropped: the last send carries the last publish.
-      assert.equal(sent.at(-1).data.automations[0].last_run, makeState(50).automations[0].last_run);
+      assert.equal(sent.at(-1).data.automations[0].last_run, newest);
+      // No body may be sent twice. Digest suppression makes an identical repeat impossible on a
+      // correct server, so a repeat here means a write path bypassed it; this also catches a
+      // duplicate of an intermediate body, which the last-send check cannot see.
+      const markers = sent.map((frame) => frame.data.automations[0].last_run);
+      assert.equal(new Set(markers).size, markers.length, 'a state body was sent twice');
     } finally {
       stream.close();
     }
