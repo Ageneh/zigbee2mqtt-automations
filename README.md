@@ -176,7 +176,7 @@ _The same register at 390 px. Each row folds its columns into lines: the entitie
     ---------------------- sun condition ------------------------------
     sun:                  ## Values: sunset, sunrise
     offset?:              ## Number: signed minutes from the sun event; negative is before it. Default: 0
-    after?:               ## Values: true or false. Default: true (true: from the sun event until midnight, false: from midnight until the sun event)
+    after?:               ## Values: true or false. Default: true (true: from the sun event until the other event, so after sunset it stays true past midnight until sunrise; false: the other half)
     latitude?:            ## Numeric latitude for this condition's own sun lookup (otherwise the coordinates of a sun trigger in the same automation are used)
     longitude?:           ## Numeric longitude for this condition's own sun lookup
     elevation?:           ## Numeric elevation in meters. Default: 0
@@ -290,7 +290,7 @@ condition:
   offset: -30
 ```
 
-A sun condition has no date, so it is judged within the day: `after: true` (the default) holds from the sun event until midnight, and `after: false` holds from midnight until the sun event. `offset` moves the moment earlier or later, in signed minutes, and `sun` is `sunset` or `sunrise`. A sun condition takes its own `latitude`, `longitude` and `elevation`; without them it uses the coordinates of a sun trigger in the same automation, and with neither it is false and says so.
+A sun condition has no date, so it is judged against the most recent sun events: `after: true` (the default) holds from the sun event until the next occurrence of the other event — after sunset it stays true past midnight until sunrise — and `after: false` holds the other half. `offset` moves the moment earlier or later, in signed minutes, and `sun` is `sunset` or `sunrise`. A sun condition takes its own `latitude`, `longitude` and `elevation`; without them it uses the coordinates of a sun trigger in the same automation, and with neither it is refused when saved and when loaded, with a message saying it needs latitude and longitude.
 
 # Event condition examples:
 

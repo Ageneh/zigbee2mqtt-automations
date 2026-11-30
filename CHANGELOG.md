@@ -109,9 +109,10 @@ upgrade.
   summary carries `definition_hash`, the hash the `read` op returns. A page that read the definition
   earlier compares it with its own copy, so it never pairs one version's trigger line with another
   version's next fire.
-- [add-on]: **The add-on is public and installs from the Home Assistant add-on store.** The
-  repository is published at `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, and
-  `repository.yaml` declares that URL, so anyone can add it as a custom repository (Settings →
+- [add-on]: **The add-on installs from the Home Assistant add-on store on the author's home
+  network.** The repository is published at
+  `https://forgejo.bugglez.lan/Henock/zigbee2mqtt-automations.git`, and `repository.yaml` declares
+  that URL, so a Home Assistant host on that network can add it as a custom repository (Settings →
   Add-ons → Add-on store → ⋮ → Repositories) and install the add-on from the store. `ADDON.md` gives
   the steps and states that a live Supervisor has not run them yet. The add-on version follows the
   project: `config.yaml` carries the project version from `package.json` instead of its own `0.1.0`,
@@ -142,8 +143,9 @@ upgrade.
   condition shape (`sun: sunset|sunrise`, a signed `offset` in minutes, `after` true or false) now has
   its label, its help sentence and its two events in `gui/src/describe.js`, and a condition described
   by that module reads "from 30 minutes before sunset" or "until sunset". The help states the day
-  boundary instead of hiding it: a sun condition carries no date, so "after" holds from the event
-  until midnight and "before" holds from midnight until the event. The README documents the shape.
+  boundary instead of hiding it: a sun condition carries no date, so "after" holds from the sun
+  event until the next occurrence of the other event — after sunset, through the night until
+  sunrise — and "before" holds the other half. The README documents the shape.
 - [console]: **No line the console's describing module writes carries an engine word.** A test fails
   when a line from `gui/src/describe.js` contains `execute_once`, `payload`, `trigger_match`,
   `scene_save`, `canMutate`, `hash`, `definition`, `payload_off` or `automations.yaml`. The READMEs

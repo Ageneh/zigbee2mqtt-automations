@@ -266,10 +266,12 @@ describe('add-on options file', () => {
 
 describe('add-on install claim is honest about reachability (F1)', () => {
   // The add-on's only address is a `.lan` name that resolves only on the author's home network, at
-  // 192.168.178.20. Three docs and two configs used to call it public and installable by anyone,
+  // 192.168.178.20. Four docs and two configs used to call it public and installable by anyone,
   // which a person outside that network would follow and find broken. The record now says where it
-  // is reachable and that installing from outside that network is not supported.
-  const docs = ['ADDON.md', 'README.md', 'gui/README.md'];
+  // is reachable and that installing from outside that network is not supported. The changelog names
+  // the network but not the address, so the address assertions apply to the install docs only.
+  const docs = ['ADDON.md', 'README.md', 'gui/README.md', 'CHANGELOG.md'];
+  const installDocs = ['ADDON.md', 'README.md', 'gui/README.md'];
 
   it('never calls the add-on public or installable by anyone', async () => {
     for (const file of docs) {
@@ -280,7 +282,7 @@ describe('add-on install claim is honest about reachability (F1)', () => {
   });
 
   it('says the address resolves only on the home network and outside install is unsupported', async () => {
-    for (const file of docs) {
+    for (const file of installDocs) {
       const text = await fs.readFile(path.join(repoRoot, file), 'utf8');
       assert.match(text, /\.lan/, `${file} names the .lan address`);
       assert.match(text, /(only inside that network|only there|only on the author's home network|from anywhere else is not supported|outside that network is not supported)/i, `${file} states the reachability limit`);
@@ -288,7 +290,7 @@ describe('add-on install claim is honest about reachability (F1)', () => {
   });
 
   it('states the home network address 192.168.178.20 in every place that says where it comes from', async () => {
-    for (const file of [...docs, 'config.yaml', 'repository.yaml']) {
+    for (const file of [...installDocs, 'config.yaml', 'repository.yaml']) {
       const text = await fs.readFile(path.join(repoRoot, file), 'utf8');
       assert.match(text, /192\.168\.178\.20/, `${file} names the home network address`);
     }

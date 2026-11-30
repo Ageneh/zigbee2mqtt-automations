@@ -67,10 +67,9 @@ A request may change something in exactly one of three ways.
    memory, so restarting the add-on forgets them, and an administrator can revoke a forwarded link
    before then (`DELETE /api/grants/:id`).
 
-Anything else gets `403` with this sentence: _This request is not allowed to change anything. Open
-the console from the Home Assistant sidebar as an administrator, or send "Authorization: Bearer
-<token>" with the token set in Z2M_GUI_TOKEN._ The add-on itself sets no token, so inside Home
-Assistant ingress is the only way in.
+Anything else gets `403` with this sentence: _You cannot change anything from this console — open it
+from the Home Assistant sidebar as an administrator._ The add-on itself sets no token, so inside
+Home Assistant ingress is the only way in.
 
 ## Options
 
